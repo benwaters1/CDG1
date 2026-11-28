@@ -422,6 +422,10 @@ ENDPOINT_ARGS = {
     ("register_fiche_page", "fiche_id"): ("police_register", "id"),
     ("register_sign_at_desk", "kind"): "booking",
     ("register_sign_at_desk", "fiche_id"): ("police_register", "id"),
+    # A stay's register, for the guest to check and sign on the house's
+    # phone: which register is a word, the stay an id.
+    ("desk_checkin", "kind"): "booking",
+    ("desk_checkin", "stay_id"): ("bookings", "id"),
     ("workshop_calendar_ics", "manage_token"): ("workshop_bookings", "manage_token"),
     ("workshop_confirmation", "manage_token"): ("workshop_bookings", "manage_token"),
     ("workshop_manage", "manage_token"): ("workshop_bookings", "manage_token"),

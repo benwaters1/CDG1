@@ -1,0 +1,239 @@
+<!doctype html>
+{#- CHECKING IN ON THE HOUSE'S PHONE (owner, 28 November 2026: "on arrival i can
+    give them my phone and they just check their details and sign").
+
+    Handed to a guest at the door, so it is a page of its own rather than a
+    staff page or a public one: no staff header with the owner's name, the bell
+    and Log out; no site menu to wander off into. The house's look, from the
+    public stylesheet, and nothing to tap but the form.
+
+    The same boxes as the online check-in (stay_checkin.html), read by the same
+    reader (read_checkin_person): for each person a name and a nationality, and
+    only from somebody who is not French what the fiche lists and a signature.
+    The script hides those boxes for a French national and the blocks of
+    children under 15; with no script every box shows and the server reads only
+    what applies, and the typed name is the signature.
+
+    EVERY BOX autocomplete="off". This is the owner's phone: a browser offering
+    to fill in "your" name, address and mobile would show the owner's own to
+    the guest, one tap from going on the guest's fiche. -#}
+{% from '_signature_pad.html' import signature_pad %}
+{%- set f = form -%}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Guest register · Château de Gudanes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='gudanes.css') }}">
+<style>
+  body{ margin:0; }
+  .dk-house{ font-family:'Cormorant Garamond', serif; font-size:1.15rem; letter-spacing:.14em;
+             text-transform:uppercase; margin:0 0 var(--s4); color:var(--ink-soft, #5a5248); }
+  .dk-person{ border-top:1px solid var(--line, #ddd); padding-top:var(--s3); margin-top:var(--s5); }
+  .dk-person[hidden]{ display:none; }
+  .dk-person .g-panel__h{ margin-top:0; }
+  .dk-onfile{ list-style:none; padding:0; margin:var(--s2) 0 0; }
+  .dk-onfile li{ padding:6px 0; border-bottom:1px solid var(--line, #ddd); display:flex;
+                 flex-wrap:wrap; gap:4px 12px; align-items:center; justify-content:space-between; }
+  .dk-onfile form{ margin:0; }
+  .dk-handback{ font-size:1.35rem; line-height:1.4; margin:var(--s3) 0 var(--s5); }
+  .dk-forhouse{ margin-top:var(--s6); border-top:1px solid var(--line, #ddd); padding-top:var(--s3); }
+  .dk-forhouse summary{ cursor:pointer; min-height:44px; display:flex; align-items:center; }
+  .dk-links{ display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:var(--s3); }
+  .dk-links a{ min-height:44px; display:inline-flex; align-items:center; }
+  .dk-submit{ margin-top:var(--s3); }
+  @media (max-width:600px){ .dk-submit{ width:100%; } }
+</style>
+</head>
+<body class="g">
+<main class="g-short"><div class="g-wrap">
+  <p class="dk-house">Château de Gudanes</p>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}
+  <div class="flash flash-{{ category }}" role="{{ 'alert' if category in ('error', 'danger', 'warning') else 'status' }}" style="margin-bottom:var(--s4);">{{ message }}</div>
+  {% endfor %}{% endwith %}
+
+  {% if not stay.live %}
+  <h1 class="g-place" style="margin:0;">Nothing to sign</h1>
+  <p>This {{ 'place' if stay.kind == 'workshop' else 'stay' }} is not confirmed, so there is nothing on the register for it.</p>
+
+  {% elif open_items %}
+  <h1 class="g-place" style="margin:0;">Welcome to Gudanes</h1>
+  <p class="g-hint" style="margin:var(--s1) 0 var(--s4);">
+    {{ stay.stay_name }}
+    {%- if stay.arrival_date %} · {{ stay.arrival_date|date_short }}{% if stay.departure_date %} to {{ stay.departure_date|date_short }}{% endif %}{% endif %}
+    · {{ stay.reference_code }}
+  </p>
+  <p>Please check your details{% if blocks|length > 1 %}, everyone's,{% endif %} and sign. French law asks a guest house to keep a signed form, the fiche de police, for each guest who is not French. Of a French national it asks only a name.</p>
+  <p class="g-hint" style="margin-bottom:var(--s5);">Kept for six months after your stay and then deleted. We will look at your passport or identity card, and keep no copy.</p>
+  {% if stay.done %}
+  <p class="g-hint">Already on the register: {% for d in stay.done %}{{ d['first_names'] }} {{ d['surname'] }}{{ ', ' if not loop.last }}{% endfor %}.</p>
+  {% endif %}
+
+  <form method="post" class="g-form" id="dk_form" autocomplete="off" data-french="{{ french_words|join('|') }}" data-new-count="{{ stay.new|length }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="seen" value="{{ stay.seen }}">
+    <datalist id="dk_nats">
+      <option value="French">
+      {%- for n in nationalities %}{% if n != 'French' %}<option value="{{ n }}">{% endif %}{% endfor %}
+    </datalist>
+
+    {% if stay.max_kids %}
+    <p class="g-field">
+      <label for="dk_kids">{% if stay.fiches %}Of the {{ stay.new|length }} not yet on the register, how many are under 15?{% else %}How many of the {{ stay.party }} of you are under 15?{% endif %}</label>
+      <select id="dk_kids" name="children_under_15">
+        {%- for k in range(0, stay.max_kids + 1) %}
+        <option value="{{ k }}" {{ 'selected' if (f.get('children_under_15', '0')|string) == (k|string) }}>{{ k }}</option>
+        {%- endfor %}
+      </select>
+      <span class="g-hint">A child under 15 goes on an adult's form and needs nothing of their own.</span>
+    </p>
+    {% endif %}
+
+    {% set new_seen = namespace(i=0) %}
+    {% for n, block in blocks %}
+    {%- set what, item = block -%}
+    {%- set p = 'p' ~ n ~ '_' -%}
+    {%- if what == 'sign' -%}
+      {%- set v = {'first_names': item['first_names'], 'surname': item['surname'], 'nationality': item['nationality'],
+                   'born_on': item['born_on'], 'born_at': item['born_at'], 'home': item['home_address'],
+                   'phone': item['phone'], 'email': item['email']} -%}
+    {%- else -%}
+      {%- set new_seen.i = new_seen.i + 1 -%}
+      {%- set v = {'first_names': item.get('first_names'), 'surname': item.get('surname'), 'nationality': item.get('nationality'),
+                   'born_on': '', 'born_at': '', 'home': item.get('home_address'),
+                   'phone': item.get('phone'), 'email': item.get('email')} -%}
+    {%- endif -%}
+    {%- set named = ((v.first_names or '') ~ ' ' ~ (v.surname or ''))|trim -%}
+    <section class="dk-person" data-person{% if what == 'add' %} data-new="{{ new_seen.i }}"{% endif %}>
+      <h2 class="g-panel__h">{{ named or ('Guest ' ~ n) }}</h2>
+      {% if what == 'sign' %}<p class="g-hint">Written in at the house. Please check it and sign.</p>{% endif %}
+      <div class="g-row g-namerow">
+        <p class="g-field">
+          <label for="{{ p }}first">First name(s)</label>
+          <input type="text" id="{{ p }}first" name="{{ p }}first_names" autocomplete="off" spellcheck="false" autocapitalize="words"
+                 value="{{ f.get(p ~ 'first_names', v.first_names or '') }}">
+        </p>
+        <p class="g-field">
+          <label for="{{ p }}last">Surname</label>
+          <input type="text" id="{{ p }}last" name="{{ p }}surname" autocomplete="off" spellcheck="false" autocapitalize="words"
+                 value="{{ f.get(p ~ 'surname', v.surname or '') }}">
+        </p>
+      </div>
+      <p class="g-field">
+        <label for="{{ p }}nat">Nationality</label>
+        <input type="text" id="{{ p }}nat" name="{{ p }}nationality" list="dk_nats" autocomplete="off" data-nat
+               value="{{ f.get(p ~ 'nationality', v.nationality or '') }}">
+      </p>
+      <div data-fiche>
+        <p class="g-hint">If not French:</p>
+        <div class="g-row">
+          <p class="g-field">
+            <label for="{{ p }}dob">Date of birth</label>
+            <input type="date" id="{{ p }}dob" name="{{ p }}born_on" autocomplete="off" value="{{ f.get(p ~ 'born_on', v.born_on or '') }}">
+          </p>
+          <p class="g-field">
+            <label for="{{ p }}pob">Place of birth</label>
+            <input type="text" id="{{ p }}pob" name="{{ p }}born_at" autocomplete="off" value="{{ f.get(p ~ 'born_at', v.born_at or '') }}">
+          </p>
+        </div>
+        <p class="g-field">
+          <label for="{{ p }}home">Home address</label>
+          <input type="text" id="{{ p }}home" name="{{ p }}home" autocomplete="off" value="{{ f.get(p ~ 'home', v.home or '') }}">
+        </p>
+        <div class="g-row">
+          <p class="g-field">
+            <label for="{{ p }}tel">Mobile</label>
+            <input type="tel" inputmode="tel" id="{{ p }}tel" name="{{ p }}phone" autocomplete="off"
+                   value="{{ f.get(p ~ 'phone', v.phone or '') }}">
+          </p>
+          <p class="g-field">
+            <label for="{{ p }}email">Email</label>
+            <input type="email" id="{{ p }}email" name="{{ p }}email" autocomplete="off"
+                   value="{{ f.get(p ~ 'email', v.email or '') }}">
+          </p>
+        </div>
+        {{ signature_pad(p ~ 'signature', p ~ 'signed_name', p ~ 'sig', 'Signature') }}
+      </div>
+    </section>
+    {% endfor %}
+
+    <label class="g-check" style="margin-top:var(--s5);">
+      <input type="checkbox" name="agree" value="on" required>
+      <span class="g-check__t">These details are right. They are kept for the register French law asks for, as our <a href="{{ url_for('privacy_page') }}" target="_blank" rel="noopener">privacy notice</a> says.</span>
+    </label>
+    <button type="submit" class="g-btn g-btn--solid dk-submit">Sign and finish</button>
+  </form>
+<script>
+(function(){
+  var form = document.getElementById('dk_form'); if (!form) return;
+  var french = (form.getAttribute('data-french') || '').split('|');
+  var newCount = parseInt(form.getAttribute('data-new-count') || '0', 10);
+  var kids = document.getElementById('dk_kids');
+  function isFrench(v){
+    v = (v || '').trim().toLowerCase().replace(/\.$/, '');
+    return french.indexOf(v) !== -1;
+  }
+  function refresh(){
+    var adultsNew = newCount - (kids ? parseInt(kids.value || '0', 10) : 0);
+    form.querySelectorAll('[data-person]').forEach(function(block){
+      var i = parseInt(block.getAttribute('data-new') || '0', 10);
+      block.hidden = i > adultsNew;
+      var nat = block.querySelector('[data-nat]');
+      var fiche = block.querySelector('[data-fiche]');
+      if (fiche) fiche.hidden = isFrench(nat && nat.value);
+    });
+  }
+  if (kids) kids.addEventListener('change', refresh);
+  form.querySelectorAll('[data-nat]').forEach(function(i){ i.addEventListener('input', refresh); });
+  refresh();
+})();
+</script>
+
+  {% else %}
+  {% if just_done %}
+  <h1 class="g-place" style="margin:0;">Thank you</h1>
+  <p class="dk-handback">You are on the register. Please hand the phone back.</p>
+  {% else %}
+  <h1 class="g-place" style="margin:0;">All signed</h1>
+  <p>Everyone on this {{ 'place' if stay.kind == 'workshop' else 'stay' }} is on the register{% if stay.fiches|selectattr('signed_at')|list %}, and every fiche that needs a signature has one{% endif %}.</p>
+  {% endif %}
+  {% endif %}
+
+  {#- THE HOUSE'S HALF. Closed while the guest has the phone, open once it is
+      back: whose passport has been looked at, and the way back. -#}
+  <details class="dk-forhouse"{% if stay.live and not open_items and not just_done %} open{% endif %}>
+    <summary class="g-hint">For the house</summary>
+    <p class="g-hint" style="margin:var(--s2) 0 0;">{{ stay.guest_name or 'This stay' }} · {{ stay.reference_code }}
+      {%- if stay.kind == 'booking' and stay.row['checked_in_at'] %} · checked in {{ local_time_str(stay.row['checked_in_at']) }}{% endif %}</p>
+    {% if stay.fiches %}
+    <ul class="dk-onfile">
+      {% for x in stay.fiches %}
+      <li>
+        <span>{{ x['first_names'] }} {{ x['surname'] }} <span class="g-hint">· {{ x['nationality'] }}{% if x['children_under_15'] %} · with {{ x['children_under_15'] }} under 15{% endif %}
+          {%- if x['french'] %} · no fiche needed{% elif x['signed_at'] %} · signed{% else %} · not signed{% endif %}</span></span>
+        {% if not x['french'] %}
+          {% if x['id_checked_at'] %}<span class="g-hint">passport seen</span>
+          {% else %}<form method="post" action="{{ url_for('register_passport_seen', kind=stay.kind, fiche_id=x['id']) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="back" value="{{ here }}">
+            <button type="submit" class="g-btn g-btn--sm">Passport seen</button>
+          </form>{% endif %}
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <div class="dk-links">
+      <a href="{{ url_for('front_desk') }}">The front desk</a>
+      <a href="{{ url_for('police_register_page') }}">The register</a>
+      {% if stay.kind != 'workshop' %}<a href="{{ back }}">The {{ 'booking' if stay.kind == 'booking' else 'Booking.com stay' }}</a>{% endif %}
+    </div>
+  </details>
+</div></main>
+</body>
+</html>

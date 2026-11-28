@@ -10949,6 +10949,8 @@ NAV_AREAS = {
         # printed fiches and the hand-over export.
         "register_passport_seen", "register_sign_at_desk", "register_fiche_page",
         "register_print", "register_export_csv",
+        # The guest checking and signing their own on the house's phone.
+        "desk_checkin",
         # The front door: who may open it, and opening it from the office.
         "door_lock_page", "save_door_settings", "open_door_now", "set_stay_door_access",
         "make_channel_door_link",
@@ -83857,6 +83859,9 @@ def admin_booking(booking_id):
     # What they cannot eat and whether they are a VIP, by the link or the
     # email, as the Arrivals sheet reads it: this page showed neither.
     stay_flag = stay_flags(conn, [booking_id]).get(booking_id, {})
+    # The register, once they are due: who is still to go on it or sign, and
+    # the page to hand them on the house's phone.
+    register = register_todo(conn, "booking", booking_id)
     conn.close()
 
     if not arrival or not departure:
@@ -83881,6 +83886,7 @@ def admin_booking(booking_id):
 
     return render_template(
         "admin_booking.html", b=booking, bill=bill, refund=refund, nights=nights,
+        register=register,
         reserved_until_words=reservation_held_until(booking),
         payment_methods=MANUAL_PAYMENT_METHODS,
         extras=extras, live_extras=live_extras, addable=addable,
@@ -87544,6 +87550,9 @@ def register_rows(conn, start, end):
         (start, end)).fetchall()]
     today = house_today().isoformat()
     for r in rows:
+        # The stay the fiche is on, whichever register: what the desk page
+        # (desk_checkin) is addressed by.
+        r["stay_id"] = r[POLICE_REGISTERS[r["kind"]][1]]
         r["french"] = is_french_national(r["nationality"])
         r["arrived"] = (r["arrival_date"] or "9999") <= today
         # What is still owed on this fiche, in the words the chips use. A
@@ -87684,6 +87693,305 @@ def register_sign_at_desk(kind, fiche_id):
         return redirect(url_for("police_register_page"))
     conn.close()
     return render_template("register_sign.html", fiche=fiche, kind=kind)
+
+
+# ---------------------------------------------------------------------------
+# CHECKING IN ON THE HOUSE'S PHONE (owner, 28 November 2026: "on arrival i can
+# give them my phone and they just check their details and sign").
+#
+# The register's gaps were filled by somebody typing a fiche in off a passport
+# on the register page, then opening each fiche in turn and turning the screen
+# round for a signature -- a staff page, with the owner's name, the bell and
+# Log out across the top. Now one page per stay, in the house's own look and
+# with nothing on it to tap but the form: what the house already knows filled
+# in (the lead guest's name, home and how to reach them from the booking, the
+# nationality suggested from their country, an atelier's party by name), a
+# block for each person the register is still owed and for each fiche typed at
+# the door that nobody has signed, and a signature box on each that needs one.
+# The guest checks, corrects, signs, and hands the phone back to a page that
+# says so, with the passport-seen buttons for the house underneath.
+#
+# The same reader as the online check-in (read_checkin_person), so a fiche
+# signed here asks and refuses exactly what one signed at home does, and the
+# same insert as every register. Recorded under whoever handed the phone over:
+# they were there, and they are the one who looks at the passport.
+# ---------------------------------------------------------------------------
+
+def _person_key(first_names, surname=""):
+    """A name as the desk page compares names: spaces and case ignored."""
+    return " ".join(f"{first_names or ''} {surname or ''}".split()).casefold()
+
+
+def desk_checkin_stay(conn, kind, stay_id):
+    """One stay's register, as the desk page needs it, or None.
+
+    Counted by the same three functions the "waiting to be filled in" list and
+    the owner home count with, so the page asks for exactly the gap they
+    report. The fiches already there are split into `done` -- signed, or a
+    French national's line, which needs no signature -- and `to_sign`, a
+    foreign guest's fiche nobody has signed; `new` is one dict of boxes to
+    fill in for each person still owed. `seen` is the register as the page was
+    drawn, so a form sent after somebody else changed it is not written over
+    what they did.
+    """
+    if kind == "booking":
+        row = conn.execute(
+            """SELECT bookings.*, rooms.name AS room_name FROM bookings
+                 LEFT JOIN rooms ON rooms.id = bookings.room_id
+                WHERE bookings.id = ?""", (stay_id,)).fetchone()
+        if not row:
+            return None
+        state = police_register_needed(conn, stay_id)
+        info = {"stay_name": row["room_name"] or "Your room", "live": row["status"] == "confirmed",
+                "children_asked": True, "names": [row["guest_name"] or ""],
+                "reference_code": row["reference_code"], "source": row}
+    elif kind == "channel":
+        row = conn.execute(
+            """SELECT ota_reservations.*, rooms.name AS room_name FROM ota_reservations
+                 LEFT JOIN rooms ON rooms.id = ota_reservations.room_id
+                WHERE ota_reservations.id = ?""", (stay_id,)).fetchone()
+        if not row:
+            return None
+        channel = OTA_CHANNEL_LABELS.get(row["channel"], row["channel"])
+        state = channel_register_needed(conn, dict(
+            row, ota_reservation_id=row["id"], party_size=row["guests"], channel=channel,
+            reference_code=row["reservation_number"]))
+        # Booking.com spells a country its own way; the nationality is
+        # suggested from the house's spelling of it.
+        info = {"stay_name": row["room_name"] or row["room_label"] or "Your room",
+                "live": row["status"] == "confirmed", "children_asked": True,
+                "names": [row["guest_name"] or ""], "reference_code": row["reservation_number"],
+                "source": dict(row, guest_country=house_country_name(row["guest_country"]))}
+    elif kind == "workshop":
+        row = conn.execute(
+            """SELECT workshop_bookings.*, workshop_sessions.start_date,
+                      workshop_sessions.end_date,
+                      workshop_sessions.cancelled_at AS session_cancelled_at,
+                      workshops.title
+                 FROM workshop_bookings
+                 JOIN workshop_sessions ON workshop_sessions.id = workshop_bookings.session_id
+                 JOIN workshops ON workshops.id = workshop_sessions.workshop_id
+                WHERE workshop_bookings.id = ?""", (stay_id,)).fetchone()
+        if not row:
+            return None
+        state = workshop_register_needed(conn, row)
+        names = [r["guest_name"] for r in conn.execute(
+            """SELECT guest_name FROM workshop_booking_guests WHERE workshop_booking_id = ?
+                ORDER BY is_lead DESC, id""", (stay_id,)).fetchall()]
+        # Ateliers are for adults (owner), so nobody is asked about children.
+        info = {"stay_name": row["title"] or "Your atelier",
+                "live": row["status"] == "confirmed" and not row["session_cancelled_at"],
+                "children_asked": False, "names": names or [row["guest_name"] or ""],
+                "reference_code": row["reference_code"], "source": row}
+    else:
+        return None
+    fiches = [dict(f, french=is_french_national(f["nationality"])) for f in state["fiches"]]
+    to_sign = [f for f in fiches if not f["french"] and not f["signed_at"]]
+    done = [f for f in fiches if f not in to_sign]
+    # The people still owed: the lead guest's boxes filled from the booking when
+    # nobody is on the register yet, then whoever else the booking names and
+    # the register does not, and their home -- a party usually shares one, and
+    # it is a box they are reading, not a fact written down unseen.
+    lead = fiche_prefill(info["source"])
+    on_file = {_person_key(f["first_names"], f["surname"]) for f in fiches}
+    left = [n for n in info["names"] if (n or "").strip() and _person_key(n) not in on_file]
+    new = []
+    for i in range(state["outstanding"]):
+        if i == 0 and not fiches:
+            boxes = dict(lead)
+        else:
+            boxes = {"home_address": lead.get("home_address") or ""}
+            if i < len(left):
+                named = fiche_prefill({"guest_name": left[i]})
+                boxes.update(surname=named["surname"], first_names=named["first_names"])
+        new.append(boxes)
+    # Children under fifteen go on an adult's fiche (R. 814-2), so one of the
+    # people still owed may be a child -- all of them, if an adult is already
+    # on the register.
+    max_kids = 0
+    if info["children_asked"] and state["party"] > 1 and new:
+        max_kids = len(new) - (0 if fiches else 1)
+    booking = state["booking"]
+    return dict(info, kind=kind, id=stay_id, row=row, party=state["party"],
+                party_known=state.get("party_known", True),
+                guest_name=booking["guest_name"],
+                arrival_date=booking["arrival_date"], departure_date=booking["departure_date"],
+                fiches=fiches, done=done, to_sign=to_sign, new=new, max_kids=max(0, max_kids),
+                seen=",".join(f"{f['id']}:{1 if f['signed_at'] else 0}" for f in fiches))
+
+
+def register_todo(conn, kind, stay_id, today=None):
+    """What a stay's register still wants, for a page to offer the desk
+    check-in beside it: {"owed", "unsigned", "kind", "stay_id"}, or None
+    before the arrival day and for a stay that is not confirmed. Owed is
+    people still to go on it; unsigned, fiches of foreign guests nobody has
+    signed. Both 0 once it is complete, so a page can say so.
+
+    The page's address is the template's to make (url_for('desk_checkin',
+    kind=..., stay_id=...)), not this: front_desk_day is read outside a
+    request too, and url_for there is a crash."""
+    stay = desk_checkin_stay(conn, kind, stay_id)
+    day = (today or house_today()).isoformat()
+    if not stay or not stay["live"] or (stay["arrival_date"] or "9999") > day:
+        return None
+    return {"owed": len(stay["new"]), "unsigned": len(stay["to_sign"]),
+            "kind": kind, "stay_id": stay_id}
+
+
+def desk_checkin_blocks(stay, kids=0):
+    """The form's blocks in order, numbered from 1: each unsigned fiche, then
+    each adult still owed. [(n, "sign", fiche) | (n, "add", boxes)]. The page
+    and the reader both lay the form out with this, so block 3 is the same
+    person on the screen and in the answer."""
+    adults = stay["new"][:len(stay["new"]) - kids] if kids else stay["new"]
+    return list(enumerate([("sign", f) for f in stay["to_sign"]]
+                          + [("add", b) for b in adults], start=1))
+
+
+def read_desk_checkin(form, stay):
+    """The desk page's form, read and checked: (values, problem).
+
+    values: {"sign": [(fiche_id, person)], "add": [person], "kids": n,
+    "kids_on": ("sign"|"add", index) or ("fiche", id)}. Which fiche a block
+    signs is the server's to say, from the layout, never the form's: a fiche
+    signed already, or another stay's, cannot be reached by editing the page.
+    """
+    kids = 0
+    if stay["max_kids"]:
+        raw = (form.get("children_under_15") or "0").strip()
+        if not raw.isdigit() or int(raw) > stay["max_kids"]:
+            return None, "The number of children under 15 could not be read."
+        kids = int(raw)
+    signed, added = [], []
+    for n, (what, item) in desk_checkin_blocks(stay, kids):
+        # A refusal names the person by what is typed in their block: on a
+        # page of three, "guest 2" is a riddle and "Ada Lovelace" is not.
+        name = " ".join(f"{form.get(f'p{n}_first_names') or ''} "
+                        f"{form.get(f'p{n}_surname') or ''}".split())
+        person, problem = read_checkin_person(
+            form, n, name or ("you" if n == 1 else f"guest {n}"))
+        if problem:
+            return None, problem
+        if what == "sign":
+            signed.append((item["id"], person))
+        else:
+            added.append(person)
+    if not signed and not added and not kids:
+        return None, "There is nothing on this page to sign."
+    if form.get("agree") != "on":
+        return None, "Please tick the box to say these details are right."
+    # The children go on the fiche that would be handed over: the first adult
+    # who is not French, of those on this page, then of those already on the
+    # register; with nobody foreign, on the first adult's line.
+    kids_on = None
+    if kids:
+        here = ([("add", i, p) for i, p in enumerate(added)]
+                + [("sign", i, p) for i, (_id, p) in enumerate(signed)])
+        pick = next((x for x in here if not is_french_national(x[2]["nationality"])), None)
+        if pick is None:
+            earlier = [f for f in stay["fiches"] if f["id"] not in {i for i, _p in signed}]
+            foreign = next((f for f in earlier if not is_french_national(f["nationality"])), None)
+            if foreign:
+                kids_on = ("fiche", foreign["id"])
+            elif here:
+                pick = here[0]
+            elif earlier:
+                kids_on = ("fiche", earlier[0]["id"])
+        if pick is not None:
+            kids_on = (pick[0], pick[1])
+    return {"sign": signed, "add": added, "kids": kids, "kids_on": kids_on}, None
+
+
+def record_desk_checkin(conn, stay, values, user_id):
+    """Write what the desk page read: the fiches signed, the people added,
+    the children on the right fiche -- and, for a room stay on its arrival
+    day or after, the check-in, since the guest is standing at the desk.
+    The caller commits. Returns (signed, added)."""
+    table, column = POLICE_REGISTERS[stay["kind"]]
+    now = datetime.now(timezone.utc).isoformat()
+    kids, kids_on = values["kids"], values["kids_on"]
+    for i, (fiche_id, p) in enumerate(values["sign"]):
+        extra = kids if kids_on == ("sign", i) else 0
+        # Everything a French line does not carry is cleared with it: a fiche
+        # the desk typed as British and the guest corrects to French is a name
+        # and a nationality, nothing more.
+        conn.execute(
+            f"""UPDATE {table}
+                   SET surname = ?, first_names = ?, nationality = ?, born_on = ?, born_at = ?,
+                       home_address = ?, phone = ?, email = ?, signature = ?,
+                       signature_kind = ?, signed_at = ?,
+                       children_under_15 = COALESCE(children_under_15, 0) + ?
+                 WHERE id = ? AND {column} = ? AND signed_at IS NULL""",
+            (p["surname"], p["first_names"], p["nationality"], p.get("born_on"),
+             p.get("born_at"), p.get("home_address"), p.get("phone"), p.get("email"),
+             p.get("signature"), p.get("signature_kind"), p.get("signed_at"), extra,
+             fiche_id, stay["id"]))
+    for i, p in enumerate(values["add"]):
+        insert_police_fiche(conn, stay["kind"], stay["id"], dict(
+            p, children_under_15=kids if kids_on == ("add", i) else 0,
+            recorded_at=now, recorded_by_user_id=user_id))
+    if kids and kids_on and kids_on[0] == "fiche":
+        conn.execute(f"UPDATE {table} SET children_under_15 = COALESCE(children_under_15, 0) + ? "
+                     f"WHERE id = ? AND {column} = ?", (kids, kids_on[1], stay["id"]))
+    if stay["kind"] == "booking":
+        b, today = stay["row"], house_today_iso()
+        if (b["status"] == "confirmed" and not b["checked_in_at"] and not b["checked_out_at"]
+                and (b["arrival_date"] or "") <= today < (b["departure_date"] or "")):
+            cur = conn.execute("UPDATE bookings SET checked_in_at = ? WHERE id = ? "
+                               "AND checked_in_at IS NULL", (now, b["id"]))
+            if cur.rowcount:
+                log_audit(conn, "booking_checked_in", target=b["reference_code"],
+                          via="the register, on the house's phone")
+    return len(values["sign"]), len(values["add"])
+
+
+@app.route("/admin/register/check-in/<kind>/<int:stay_id>", methods=["GET", "POST"])
+@owner_required
+def desk_checkin(kind, stay_id):
+    """The register for one stay, on the house's phone, for the guest to
+    check and sign at arrival; then a page that asks for the phone back."""
+    conn = get_db()
+    stay = desk_checkin_stay(conn, kind, stay_id)
+    if not stay:
+        conn.close()
+        abort(404)
+    here = url_for("desk_checkin", kind=kind, stay_id=stay_id)
+    open_items = stay["live"] and bool(stay["to_sign"] or stay["new"])
+    form = {}
+    if request.method == "POST" and open_items:
+        if (request.form.get("seen") or "") != stay["seen"]:
+            conn.close()
+            flash("The register for this stay changed while the page was open, so here it "
+                  "is as it now stands. Please check it and sign again.", "error")
+            return redirect(here)
+        values, problem = read_desk_checkin(request.form, stay)
+        if problem:
+            flash(problem, "error")
+            form = request.form
+        else:
+            me = current_user()
+            signed, added = record_desk_checkin(conn, stay, values, me["id"] if me else None)
+            # The act, not the people: names in the audit trail would outlive
+            # the six months the register keeps them for.
+            log_audit(conn, "desk_checkin_done", target=stay["reference_code"],
+                      details=f"{added} added, {signed} signed",
+                      via="the guest, on the house's phone")
+            conn.commit()
+            conn.close()
+            return redirect(url_for("desk_checkin", kind=kind, stay_id=stay_id, done=1))
+    elif request.method == "POST":
+        conn.close()
+        return redirect(here)
+    conn.close()
+    back = ({"booking": url_for("admin_booking", booking_id=stay_id),
+             "channel": url_for("channel_stay_page", reservation_id=stay_id),
+             "workshop": url_for("police_register_page")})[kind]
+    return render_template(
+        "desk_checkin.html", stay=stay, form=form, here=here, back=back,
+        blocks=desk_checkin_blocks(stay), open_items=open_items,
+        just_done=request.args.get("done") == "1",
+        french_words=sorted(FRENCH_NATIONALITY_WORDS),
+        nationalities=sorted(set(NATIONALITY_BY_COUNTRY.values())))
 
 
 @app.route("/admin/register/<kind>/<int:fiche_id>/fiche")
@@ -104829,9 +105137,11 @@ def channel_stay_page(reservation_id):
         if r["id"] not in {h["room_id"] for h in held}]
     candidates = (channel_stay_candidates(conn, stay)
                   if stay["status"] == "confirmed" else [])
+    register = register_todo(conn, "channel", reservation_id)
     conn.close()
     return render_template(
         "channel_stay.html", stay=stay, address=address, fiches=fiches, mail_count=mail,
+        register=register,
         nights=_nights_between(stay["arrival_date"], stay["departure_date"]),
         held=held, rooms_label=" + ".join(h["name"] for h in held) or None,
         room_choices=room_choices, candidates=candidates,
@@ -105135,6 +105445,58 @@ def direct_checkin_url(kind, manage_token):
     return url_for(endpoint, manage_token=manage_token, _external=True)
 
 
+def read_checkin_person(form, n, who):
+    """One adult's block of a check-in form, read and checked: (person, problem).
+
+    p<n>_surname, p<n>_first_names and p<n>_nationality from everybody; and
+    only where the nationality is not French, what the fiche lists --
+    p<n>_born_on, p<n>_born_at, p<n>_home, p<n>_phone, p<n>_email -- and the
+    signature, p<n>_signature drawn or p<n>_signed_name typed. Whatever a
+    French adult's block carries beyond the first three is not read, so
+    nothing the law does not ask is kept because a box happened to be filled.
+
+    Shared by the guest's own online check-in and the one they do on the
+    house's phone at the desk (desk_checkin), so a fiche asks the same things
+    and refuses the same gaps whichever screen it was signed on. `who` is how
+    a refusal names the person: "you", "guest 2", or their name.
+    """
+    def got(key, limit):
+        return (form.get(f"p{n}_{key}") or "").strip()[:limit]
+    person = {"surname": got("surname", 100), "first_names": got("first_names", 120),
+              "nationality": got("nationality", 60)}
+    if not person["surname"] or not person["first_names"]:
+        return None, f"Please give the first name and surname of {who}."
+    if not person["nationality"]:
+        return None, f"Please give the nationality of {who}."
+    if is_french_national(person["nationality"]):
+        return person, None
+    born_on = parse_date(got("born_on", 10))
+    born_at, home = got("born_at", 120), got("home", 300)
+    phone, email = got("phone", 40), got("email", 200).lower()
+    if not born_on or born_on > house_today():
+        return None, (f"For {who}, not being French, the law asks for a date of "
+                      "birth, and that one could not be read.")
+    if not born_at:
+        return None, f"For {who}, not being French, the law asks for a place of birth."
+    if not home:
+        return None, f"For {who}, not being French, the law asks for a home address."
+    if email and not EMAIL_RE.match(email):
+        return None, f"The email address for {who} does not look right."
+    # R. 814-1: the fiche is signed by the guest it is about.
+    signature, kind, trouble = read_signature(
+        form.get(f"p{n}_signature"), form.get(f"p{n}_signed_name"),
+        f"{person['first_names']} {person['surname']}")
+    if trouble:
+        return None, trouble if who == "you" else f"For {who}: {trouble}"
+    if not signature:
+        return None, (f"For {who}, not being French, the law asks for the fiche to be "
+                      "signed: sign in the box, or type the full name.")
+    person.update(born_on=born_on.isoformat(), born_at=born_at, home_address=home,
+                  phone=phone or None, email=email or None, signature=signature,
+                  signature_kind=kind, signed_at=datetime.now(timezone.utc).isoformat())
+    return person, None
+
+
 def read_direct_checkin(form, stay):
     """The check-in form, read and checked: (values, problem).
 
@@ -105156,41 +105518,9 @@ def read_direct_checkin(form, stay):
     adults = party - under_15
     people = []
     for n in range(1, adults + 1):
-        def got(key, limit):
-            return (form.get(f"p{n}_{key}") or "").strip()[:limit]
-        who = "you" if n == 1 else f"guest {n}"
-        person = {"surname": got("surname", 100), "first_names": got("first_names", 120),
-                  "nationality": got("nationality", 60)}
-        if not person["surname"] or not person["first_names"]:
-            return None, f"Please give the first name and surname of {who}."
-        if not person["nationality"]:
-            return None, f"Please give the nationality of {who}."
-        if not is_french_national(person["nationality"]):
-            born_on = parse_date(got("born_on", 10))
-            born_at, home = got("born_at", 120), got("home", 300)
-            phone, email = got("phone", 40), got("email", 200).lower()
-            if not born_on or born_on > house_today():
-                return None, (f"For {who}, not being French, the law asks for a date of "
-                              "birth, and that one could not be read.")
-            if not born_at:
-                return None, f"For {who}, not being French, the law asks for a place of birth."
-            if not home:
-                return None, f"For {who}, not being French, the law asks for a home address."
-            if email and not EMAIL_RE.match(email):
-                return None, f"The email address for {who} does not look right."
-            # R. 814-1: the fiche is signed by the guest it is about.
-            signature, kind, trouble = read_signature(
-                form.get(f"p{n}_signature"), form.get(f"p{n}_signed_name"),
-                f"{person['first_names']} {person['surname']}")
-            if trouble:
-                return None, trouble if n == 1 else f"For guest {n}: {trouble}"
-            if not signature:
-                return None, (f"For {who}, not being French, the law asks for the fiche to be "
-                              "signed: sign in the box, or type the full name.")
-            person.update(born_on=born_on.isoformat(), born_at=born_at, home_address=home,
-                          phone=phone or None, email=email or None, signature=signature,
-                          signature_kind=kind,
-                          signed_at=datetime.now(timezone.utc).isoformat())
+        person, problem = read_checkin_person(form, n, "you" if n == 1 else f"guest {n}")
+        if problem:
+            return None, problem
         people.append(person)
     if form.get("agree") != "on":
         return None, "Please confirm the details are right."
@@ -123115,9 +123445,16 @@ def front_desk_day(conn, today=None):
             tally = prep.setdefault((kind, t["owner"]), {"open": 0, "done": 0})
             tally["done" if t["status"] == "done" else "open"] += 1
     occasions = occasion_states(conn, ids)
+    asked = set()
     for x in arriving:
         x["prep"] = prep.get((x["kind"], x["id"]))
         x["occasion_prep"] = occasions.get(x["id"]) if x["kind"] == "stay" else None
+        # The register, to hand them on the house's phone: once for a
+        # Booking.com reservation of two rooms, on its first row.
+        kind = "booking" if x["kind"] == "stay" else "channel"
+        x["register"] = (register_todo(conn, kind, x["id"], today)
+                         if (kind, x["id"]) not in asked else None)
+        asked.add((kind, x["id"]))
     # The house as a whole tonight, room by room.
     by_room = []
 

@@ -173,6 +173,15 @@
       {#- Online check-in, from their booking page: what it gave and where the
           rest went -- the fiches to the register, the note to the kitchen. #}
       <dt>Online check-in</dt><dd>{% if b['checkin_done_at'] %}done {{ b['checkin_done_at']|house_day|date_short }} <span class="upload-hint">· <a href="{{ url_for('police_register_page') }}">the register</a></span>{% elif b['checked_in_at'] %}<span class="upload-hint">checked in at the door instead</span>{% else %}<span class="upload-hint">not yet{% if b['checkin_letter_sent_at'] %} · link emailed {{ b['checkin_letter_sent_at']|house_day|date_short }}{% endif %} · it is on their booking page</span>{% endif %}</dd>
+      {#- The police register, from the arrival day: who is still to go on it
+          or sign, and the page to hand them on the house's phone. -#}
+      {% if register %}
+      <dt>Guest register</dt><dd>{% if register.owed or register.unsigned %}<span class="upload-hint">
+        {%- if register.owed %}{{ register.owed }} still to go on it{% endif %}{% if register.owed and register.unsigned %} · {% endif %}
+        {%- if register.unsigned %}{{ register.unsigned }} to sign{% endif %}</span>
+        <a href="{{ url_for('desk_checkin', kind=register.kind, stay_id=register.stay_id) }}" class="btn-mini">Hand them the phone to sign</a>
+        {%- else %}complete <span class="upload-hint">· <a href="{{ url_for('police_register_page') }}">the register</a></span>{% endif %}</dd>
+      {% endif %}
       {% if b['transfer_flight_number'] or b['transfer_arrival_time'] or b['transfer_notes'] %}
       <dt>Transfer</dt><dd>{{ b['transfer_flight_number'] or 'flight to be confirmed' }}{% if b['transfer_arrival_time'] %}, landing {{ b['transfer_arrival_time'] }}{% endif %}{% if b['transfer_notes'] %} — {{ b['transfer_notes'] }}{% endif %}</dd>
       {% endif %}
