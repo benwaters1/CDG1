@@ -748,6 +748,9 @@ SUITES = [
     # 26 November 2026 (owner: "I don't like the homepage on the mobile"): fifteen screens to six and a little,
     # the one choice asked once, the rooms and the quotes to swipe, every photograph's copy twice its drawn width.
     "test_home_on_a_phone",
+    # 28 November 2026 (owner, of the estate from the air opening the rooms: "this photo is all fuzzy"): a
+    # photograph cropped to fill a taller box is fetched for the width it is drawn at, not its box's.
+    "test_cover_photo_sizes",
     # 27 November 2026 (owner: yes to a shorter footer on a phone): Visit and Help each a button over its list
     # below 600px, the newsletter on one row, the drawing smaller; 1,955px to about 1,224 on every page.
     "test_footer_on_a_phone",

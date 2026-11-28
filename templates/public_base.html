@@ -767,14 +767,43 @@ window.houseDay = (function () {
    house's photographs say "auto, <a guess>"; where auto is not understood the guess is used, and the guesses ran
    low, so the browser fetched a file narrower than the space it filled. This gives it the width it is drawn at. */
 (function(){
-  /* No reliable test for auto exists (sizes is a plain string), and the drawn width is what auto would use. */
+  /* No reliable test for auto exists (sizes is a plain string), and the drawn width is what auto would use.
+     28 Nov 2026 (owner, of the estate from the air at the head of the rooms on the home page: "this photo is all
+     fuzzy"): auto is the width of the picture's BOX. A photograph cropped to fill its box (object-fit: cover) is
+     drawn wider than that whenever the box is a taller shape than the photograph, and only the middle shows. The
+     aerial is a 4:3 photograph in a card 366 by 812 at 1280px: drawn 1,082 wide, it was sent the 480px file and
+     stretched it to more than twice its size. So where the drawn width runs past the box, sizes says the drawn
+     width and drops auto, which the browser would otherwise read in its place; data-drawn keeps such a picture
+     found when the window changes. Chrome also holds a picture with auto to contain: size (a 150px floor on its
+     height), and dropping auto would drop that too and move the picture, alone among its row: the tiles on
+     /workshops. So whatever containment the browser was giving it, it keeps. Only the file fetched changes.
+     test_cover_photo_sizes holds it. */
+  function one(i){
+    var r = i.getBoundingClientRect(), w = r.width, cs = getComputedStyle(i);
+    var nw = +i.getAttribute('width') || i.naturalWidth, nh = +i.getAttribute('height') || i.naturalHeight;
+    if (nw && nh && r.height && cs.objectFit === 'cover') w = Math.max(w, r.height * nw / nh);
+    w = Math.ceil(w);
+    if (w <= 0) return;
+    var wider = w > Math.ceil(r.width) + 1;
+    if (wider && !i.hasAttribute('data-drawn')) {
+      if (/size|strict/.test(cs.contain || '')) {
+        i.style.contain = cs.contain; i.style.containIntrinsicSize = cs.containIntrinsicSize;
+      }
+      i.setAttribute('data-drawn', '');
+    }
+    var v = (wider || i.hasAttribute('data-drawn') ? '' : 'auto, ') + w + 'px';
+    if (i.getAttribute('sizes') !== v) i.sizes = v;     /* the same value again would start the picture over */
+  }
   function fit(){
-    document.querySelectorAll('img[srcset][sizes^="auto"]').forEach(function(i){
-      var w = Math.ceil(i.getBoundingClientRect().width);
-      if (w > 0) i.sizes = 'auto, ' + w + 'px';
-    });
+    document.querySelectorAll('img[srcset][sizes^="auto"], img[srcset][data-drawn]').forEach(one);
   }
   fit(); window.addEventListener('load', fit);
+  /* A picture whose tag does not say its shape is measured again once it has loaded and the browser knows it. */
+  document.addEventListener('load', function(e){
+    var i = e.target;
+    if (i.tagName === 'IMG' && i.hasAttribute('srcset') && !i.getAttribute('height')
+        && (/^auto/.test(i.getAttribute('sizes') || '') || i.hasAttribute('data-drawn'))) one(i);
+  }, true);
   var t; window.addEventListener('resize', function(){ clearTimeout(t); t = setTimeout(fit, 200); });
 })();
 </script>

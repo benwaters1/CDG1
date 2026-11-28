@@ -22,7 +22,8 @@ WHAT IS HELD
     and so does one that has come under the budget and is still on the list.
   - SHARPNESS, at 1400px. No house photograph (one pic() sizes from the file)
     drawn wider than 1.25 times the widest file it has. And every lazy one asks
-    for the width it is drawn at (sizes="auto, ..."): the components guessed,
+    for the width it is drawn at (sizes="auto, ...", or for one cropped wider
+    than its box the figure public_base measured, marked data-drawn): the components guessed,
     and a retreat photograph said 389px and was drawn at 686, so the browser
     took a file half the width it needed and the page looked soft.
   - THE PHONE, at 320, 375 and 390px with a touch screen emulated, on the home
@@ -182,7 +183,9 @@ PROBE = r"""
         var drawn = i.getBoundingClientRect().width;
         if (widest && drawn > widest * %(sharp)s)
           out.soft.push(i.getAttribute('alt') + ' drawn ' + Math.round(drawn) + 'px from a ' + widest + 'px file');
-        if (i.loading === 'lazy' && !/^auto\b/.test(i.getAttribute('sizes') || ''))
+        /* A photograph cropped wider than its box is given the width it is really drawn at by public_base's
+           script, in place of auto, and marked data-drawn (28 Nov 2026; test_cover_photo_sizes). */
+        if (i.loading === 'lazy' && !/^auto\b/.test(i.getAttribute('sizes') || '') && !i.hasAttribute('data-drawn'))
           out.guess.push(i.getAttribute('alt') + ' sizes="' + i.getAttribute('sizes') + '"');
       });
     } else {
