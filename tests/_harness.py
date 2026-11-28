@@ -1390,6 +1390,40 @@ def house_today():
     return m.house_today()
 
 
+def _signed_in_like_the_app(original):
+    """A test that puts user_id in a session signs that person in, so it gets
+    what sign_in_session gives a real sign-in: the account's generation of
+    sign-ins at that moment (28 Nov 2026).
+
+    Without it every test session carried none and read as 0, and the first
+    suite to change or reset somebody's password moved that person on to 1 --
+    after which every later suite's client for them was signed out, and the
+    run filled with redirects to /login from pages that work. The app is not
+    loosened to suit the tests: a session it did not sign in still has to match.
+    A test that sets "epoch" itself keeps what it set.
+    """
+    from contextlib import contextmanager
+
+    @contextmanager
+    def session_transaction(self, *args, **kwargs):
+        with original(self, *args, **kwargs) as sess:
+            yield sess
+            uid = sess.get("user_id")
+            if uid is not None and "epoch" not in sess:
+                conn = db()
+                try:
+                    row = conn.execute("SELECT session_epoch FROM users WHERE id = ?",
+                                       (uid,)).fetchone()
+                finally:
+                    conn.close()
+                sess["epoch"] = (row[0] or 0) if row else 0
+    return session_transaction
+
+
+from flask.testing import FlaskClient  # noqa: E402
+FlaskClient.session_transaction = _signed_in_like_the_app(FlaskClient.session_transaction)
+
+
 def clients():
     """Logged-in test clients: (owner, employee)."""
     ensure_owner()

@@ -657,6 +657,7 @@ FR = {
     "Nothing on the list right now.": "Rien sur la liste pour le moment.",
     "Ask HR": "Contacter les RH",
     "Goes straight to the owner — nobody else on the team can see this.": "Va directement au propriétaire — personne d'autre dans l'équipe ne peut le voir.",
+    "Goes straight to the owners, {names} — nobody else on the team can see this.": "Va directement aux propriétaires, {names} — personne d'autre dans l'équipe ne peut le voir.",
     "Send privately": "Envoyer en privé",
     "Reply from the owner": "Réponse du propriétaire",
     "What's on your mind?": "Qu'avez-vous en tête ?",
@@ -1007,6 +1008,17 @@ FR = {
     "My Hours": "Mes heures",
     "When you cannot work": "Quand vous ne pouvez pas travailler",
     "A stretch of days you cannot do, like a course or a family visit?": "Plusieurs jours où vous ne pouvez pas venir, pour une formation ou une visite de famille ?",
+    # Owner or staff, on a person's page (28 Nov 2026).
+    'What they can open': "Ce qu'ils peuvent ouvrir",
+    '{name} is an owner: every page, every profile, pay and the owner home, the same as you.': "{name} est propriétaire : chaque page, chaque profil, la paie et l'accueil du propriétaire, comme vous.",
+    'Make them staff': 'En faire un membre du personnel',
+    'Staff, on the {level} access level.': "Personnel, au niveau d'accès {level}.",
+    'Staff, with the staff menu: their own shifts, hours, time off and the day’s work.': 'Personnel, avec le menu du personnel : ses services, ses heures, ses congés et le travail du jour.',
+    'Access level': "Niveau d'accès",
+    'Staff menu only': 'Menu du personnel uniquement',
+    'What each level opens': 'Ce que chaque niveau ouvre',
+    'Make them an owner': 'En faire un propriétaire',
+    'owner': 'propriétaire',
 }
 
 ES = {
@@ -1621,6 +1633,7 @@ ES = {
     "Nothing on the list right now.": "Nada en la lista ahora mismo.",
     "Ask HR": "Consultar a RRHH",
     "Goes straight to the owner — nobody else on the team can see this.": "Va directamente al propietario — nadie más del equipo puede verlo.",
+    "Goes straight to the owners, {names} — nobody else on the team can see this.": "Va directamente a los propietarios, {names} — nadie más del equipo puede verlo.",
     "Send privately": "Enviar en privado",
     "Reply from the owner": "Respuesta del propietario",
     "What's on your mind?": "¿Qué desea comentar?",
@@ -1856,6 +1869,17 @@ ES = {
     "My Hours": "Mis horas",
     "When you cannot work": "Cuándo no puede trabajar",
     "A stretch of days you cannot do, like a course or a family visit?": "¿Varios días que no puede venir, por un curso o una visita familiar?",
+    # Owner or staff, on a person's page (28 Nov 2026).
+    'What they can open': 'Lo que pueden abrir',
+    '{name} is an owner: every page, every profile, pay and the owner home, the same as you.': '{name} es propietario: todas las páginas, todos los perfiles, la nómina y el inicio del propietario, igual que usted.',
+    'Make them staff': 'Hacerle personal',
+    'Staff, on the {level} access level.': 'Personal, con el nivel de acceso {level}.',
+    'Staff, with the staff menu: their own shifts, hours, time off and the day’s work.': 'Personal, con el menú del personal: sus turnos, horas, días libres y el trabajo del día.',
+    'Access level': 'Nivel de acceso',
+    'Staff menu only': 'Solo el menú del personal',
+    'What each level opens': 'Lo que abre cada nivel',
+    'Make them an owner': 'Hacerle propietario',
+    'owner': 'propietario',
 }
 
 # The public pages' own prose, kept in its own file because it is 1,900

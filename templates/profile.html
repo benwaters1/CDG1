@@ -57,6 +57,54 @@
     </div>
     {% endif %}
 
+    {% if user['role'] == 'owner' and person['id'] != user['id'] %}
+    {# WHAT THEY CAN OPEN, on their own page (28 Nov 2026). Owner or staff was
+       set once, when the account was made, and nothing could change it; the
+       access level lived on a settings page nobody connected with the person.
+       The job title further down is only a title: it grants nothing. #}
+    <div class="detail-card" id="access">
+      <h3>{{ t('What they can open') }}</h3>
+      {% if person['role'] == 'owner' %}
+      <p class="pay-disclaimer" style="margin-top:0;">{{ t('{name} is an owner: every page, every profile, pay and the owner home, the same as you.', name=person['name'].split(' ')[0]) }}</p>
+      <form method="post" action="{{ url_for('set_account_role', user_id=person['id']) }}" style="margin:0;"
+            onsubmit="return confirm('They will see the staff menu only, until you give them an access level. Continue?')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="role" value="employee">
+        <button type="submit" class="btn-mini">{{ t('Make them staff') }}</button>
+      </form>
+      {% else %}
+      <p class="pay-disclaimer" style="margin-top:0;">
+        {% if person_level %}{{ t('Staff, on the {level} access level.', level=person_level['name']) }}
+        {% else %}{{ t('Staff, with the staff menu: their own shifts, hours, time off and the day’s work.') }}{% endif %}
+      </p>
+      <form method="post" action="{{ url_for('assign_access_preset') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0 0 12px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="user_id" value="{{ person['id'] }}">
+        <input type="hidden" name="back" value="profile">
+        <div>
+          <label class="field-label" for="profile-access">{{ t('Access level') }}</label>
+          <select id="profile-access" name="access_preset">
+            <option value="">{{ t('Staff menu only') }}</option>
+            {% for p in access_presets if not p['is_full_access'] %}
+            <option value="{{ p['slug'] }}"{% if person['access_preset'] == p['slug'] %} selected{% endif %}>{{ p['name'] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="btn-mini">{{ t('Save') }}</button>
+        <a href="{{ url_for('admin_access_levels') }}" class="btn-mini">{{ t('What each level opens') }}</a>
+      </form>
+      {% if person['status'] == 'active' %}
+      <form method="post" action="{{ url_for('set_account_role', user_id=person['id']) }}" style="margin:0;"
+            onsubmit="return confirm('An owner sees everything you see, pay and every profile included. Continue?')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="role" value="owner">
+        <button type="submit" class="btn-mini">{{ t('Make them an owner') }}</button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+
     {% if user['role'] == 'owner' %}
     {# The PIN they use on the shared iPad by the door. Set here rather than by
        the staff member, because it is what puts them on the timesheet — if they

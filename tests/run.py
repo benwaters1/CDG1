@@ -28,6 +28,7 @@ SUITES = [
     "test_campaign_news_address",
     "test_way_back_in",
     "test_access_levels",
+    "test_user_management",
     "test_booking_quote",
     "test_booking_bill",
     "test_booking_lifecycle",
@@ -925,7 +926,6 @@ COVERAGE_KNOWN_GAPS = {
     # are named in _harness._SUCCESS_IS_BAD_NEWS with the reason, beside
     # logout, and that list is checked both ways too.
     "add_bill_share",
-    "assign_access_preset",
     "assistant_say_route",
     "bulk_tag_guests",
     "edit_menu_day",

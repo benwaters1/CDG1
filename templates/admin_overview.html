@@ -80,7 +80,7 @@
   {% include "_task_add_form.html" %}
   <form method="post" action="{{ url_for('new_task') }}" class="search-bar" style="margin-top:0;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="assigned_to_user_id" value="{{ sheet.owner_id }}">
+    <input type="hidden" name="assigned_to_user_id" value="{{ user['id'] }}">
     <div style="flex:2 1 220px;">
       <label class="field-label" for="admin_overview-title">My task (owner)</label>
       <input id="admin_overview-title" type="text" name="title" placeholder="e.g. Pay the electricity bill" required>
