@@ -104,6 +104,37 @@ def _run(s, oc, owner):
     s.check("the add form calls it Job title", ">Job title<" in form)
     s.check("and no longer Role", ">Role<" not in form)
 
+    s.section("Owner or staff is a dropdown on the edit form")
+    # The owner asked for it after "Owner" typed into a text box gave nothing.
+    pick = _person("Dropdown Test")
+    form = oc.get(f"/directory/{pick['id']}/edit").get_data(as_text=True)
+    s.check("the edit form has an Owner or staff list", 'name="account_role"' in form)
+    s.check("showing what they are now",
+            '<option value="employee" selected>Staff</option>' in form)
+    r = oc.post(f"/directory/{pick['id']}/edit",
+                data={"name": pick["name"], "job_role": "Owner", "account_role": "owner"},
+                follow_redirects=True)
+    s.check("choosing Owner makes them one", _row(pick["id"])["role"] == "owner", r)
+    s.check("and the page says so",
+            any("is now an owner" in f for f in flashes(r)), detail=str(flashes(r)))
+    form = oc.get(f"/directory/{owner['id']}/edit").get_data(as_text=True)
+    s.check("an owner's own form has no such list", 'name="account_role"' not in form)
+    away = _person("Gone Dropdown Test", status="inactive")
+    r = oc.post(f"/directory/{away['id']}/edit",
+                data={"name": away["name"], "status": "inactive", "account_role": "owner"},
+                follow_redirects=True)
+    s.check("somebody inactive is not made an owner",
+            _row(away["id"])["role"] == "employee", r)
+    s.check("and the page says why",
+            any("Saved, except owner or staff" in f for f in flashes(r)),
+            detail=str(flashes(r)))
+    full_dd = _person("Full Dropdown Test", preset="owner")
+    target = _person("Target Dropdown Test")
+    _client_for(full_dd).post(f"/directory/{target['id']}/edit",
+                              data={"name": target["name"], "account_role": "owner"})
+    s.check("staff on the full level cannot use it to make an owner",
+            _row(target["id"])["role"] == "employee")
+
     s.section("Nobody but an owner makes an owner")
     full = _person("Full Level Test", preset="owner")
     fc = _client_for(full)
@@ -126,6 +157,25 @@ def _run(s, oc, owner):
     s.check("an owner is never marked inactive from the Team page",
             _row(owner["id"])["status"] == "active" and r.status_code == 404,
             detail=f"HTTP {r.status_code}")
+
+    s.section("The basics: a first level for somebody learning the app")
+    conn = db()
+    basics = conn.execute("SELECT * FROM access_presets WHERE slug = 'basics'").fetchone()
+    conn.close()
+    s.check("there is a level called The basics", bool(basics) and basics["name"] == "The basics")
+    learner = _row(_person("Learner Test", preset="basics")["id"])
+    opens = {ep: m.can_reach(learner, ep) for ep in (
+        "admin_bookings", "admin_workshops", "event_guest_list_page", "admin_transactions",
+        "directory", "admin_settings", "export_payroll_csv")}
+    s.check("it opens the room bookings, workshops, events and the money",
+            all(opens[ep] for ep in ("admin_bookings", "admin_workshops",
+                                     "event_guest_list_page", "admin_transactions")),
+            detail=str(opens))
+    s.check("and not the team, the settings or pay",
+            not any(opens[ep] for ep in ("directory", "admin_settings", "export_payroll_csv")),
+            detail=str(opens))
+    menu = _client_for(learner).get("/admin/bookings")
+    s.check("their page opens", menu.status_code == 200, detail=f"HTTP {menu.status_code}")
 
     s.section("Staff on the full level cannot lock the owner out")
     # The hole: the last-full-access check counted the member of staff as the

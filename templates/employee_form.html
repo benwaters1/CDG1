@@ -55,7 +55,16 @@
        page; the job title is only a title. #}
     <label class="field-label" for="employee_form-job-role">Job title</label>
     <input id="employee_form-job-role" type="text" name="job_role" placeholder="e.g. Head Housekeeper" value="{{ employee['job_role'] if employee else (prefill_job_role or '') }}">
-    <p class="upload-hint" style="margin-top:2px;">Only a title. It does not change what they can open{% if employee and user['role'] == 'owner' and employee['id'] != user['id'] %}: that is <a href="{{ url_for('profile', user_id=employee['id']) }}#access">on their page</a>{% endif %}.</p>
+    <p class="upload-hint" style="margin-top:2px;">Only a title. It does not change what they can open.</p>
+
+    {% if employee and user['role'] == 'owner' and employee['id'] != user['id'] %}
+    <label class="field-label" for="employee_form-account-role">Owner or staff</label>
+    <select id="employee_form-account-role" name="account_role">
+      <option value="employee"{% if employee['role'] != 'owner' %} selected{% endif %}>Staff</option>
+      <option value="owner"{% if employee['role'] == 'owner' %} selected{% endif %}>Owner</option>
+    </select>
+    <p class="upload-hint" style="margin-top:2px;">An owner sees everything you do, pay and HR included. Staff see the staff menu, plus any access level given <a href="{{ url_for('profile', user_id=employee['id']) }}#access">on their page</a>.</p>
+    {% endif %}
 
     {% if not employee %}
     {% set levels = grantable_access_levels() %}

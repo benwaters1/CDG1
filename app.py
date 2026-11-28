@@ -18452,6 +18452,13 @@ DEFAULT_ACCESS_PRESETS = [
     ("karina", "Karina",
      "STARTING POINT — guessed, please edit. The team and the house: staff, rotas, estate.",
      "team,rota,estate", False, 4),
+    # 28 Nov 2026, the owner's: a first level for somebody learning the app --
+    # the room bookings, workshops, events and the money, and nothing else to
+    # get lost in. Made for the owner's mother; any level can be given to her
+    # instead, or "Owner" chosen on her edit form once she is at home in it.
+    ("basics", "The basics",
+     "Room bookings, workshops, events and the money. A first level for somebody new to the app.",
+     "guests,workshops,events,financial", False, 5),
 ]
 
 
@@ -45970,6 +45977,16 @@ def edit_employee(user_id):
         maybe_seed_offboarding(conn, user_id, person["status"], status)
         if status == "inactive":
             spend_invitation(conn, user_id)
+        # OWNER OR STAFF, chosen from a list (28 Nov 2026). The owner asked for
+        # it after typing "Owner" into the old free-text "Role" box, which
+        # gave nothing. Only drawn for an owner editing somebody else; a value
+        # sent by anybody else is refused by change_account_role.
+        role_done, role_message = False, None
+        account_role = request.form.get("account_role", "")
+        if account_role in ("owner", "employee"):
+            fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            role_done, role_message = change_account_role(
+                conn, current_user(), fresh, account_role)
         if (person["pay_rate"] or None) != (pay_rate or None) or (person["pay_type"] or None) != (pay_type or None):
             conn.execute(
                 """INSERT INTO pay_rate_history
@@ -45987,6 +46004,10 @@ def edit_employee(user_id):
         if status_kept:
             flash(f"Saved, except the status: {person['name']} is the only active "
                   "owner, and an inactive owner cannot sign in to undo it.", "error")
+        elif role_message and not role_done:
+            flash(f"Saved, except owner or staff: {role_message}", "error")
+        elif role_message:
+            flash(f"Profile updated. {role_message}", "success")
         else:
             flash("Profile updated.", "success")
         # The profile is the owner's or the person's own to read; anybody else
@@ -46140,41 +46161,46 @@ def set_account_role(user_id):
     if not person:
         conn.close()
         abort(404)
-    back = redirect(url_for("profile", user_id=user_id))
+    done, message = change_account_role(conn, me, person, role)
+    conn.commit()
+    conn.close()
+    if message:
+        flash(message, "success" if done else "error")
+    return redirect(url_for("profile", user_id=user_id))
+
+
+def change_account_role(conn, me, person, role):
+    """Owner or staff: the rules, in one place. Returns (changed, sentence).
+
+    Called by the buttons on a person's page and by the dropdown on their edit
+    form, so neither can do what the other refuses. Writes but does not
+    commit. A sentence of None means there was nothing to change.
+    """
+    if me["role"] != "owner":
+        return False, "Only an owner can make somebody an owner or staff."
     if person["id"] == me["id"]:
-        conn.close()
-        flash("Your own account is changed by another owner, not by you.", "error")
-        return back
+        return False, "Your own account is changed by another owner, not by you."
     if person["role"] == role:
-        conn.close()
-        return back
+        return False, None
     if role == "employee" and is_last_active_owner(conn, person):
-        conn.close()
-        flash(f"{person['name']} is the only active owner, so they stay one.", "error")
-        return back
+        return False, f"{person['name']} is the only active owner, so they stay one."
     if role == "owner" and person["status"] != "active":
-        conn.close()
-        flash(f"{person['name']} is marked inactive. Mark them active first.", "error")
-        return back
+        return False, f"{person['name']} is marked inactive. Mark them active first."
     # The level goes with the change. An owner on a narrow level is narrowed by
     # it (user_access reads the level first), which is exactly the half-owner
     # this replaces; made staff, they start on the staff menu and are given a
     # level on purpose rather than keeping an owner's.
     conn.execute("UPDATE users SET role = ?, access_preset = NULL WHERE id = ?",
-                 (role, user_id))
+                 (role, person["id"]))
     log_audit(conn, "role_changed", target=person["name"],
               details=f"{person['role']} -> {role}"
                       + (f" (level {person['access_preset']} cleared)"
                          if person["access_preset"] else ""))
-    conn.commit()
-    conn.close()
     if role == "owner":
-        flash(f"{person['name']} is now an owner: everything you can see, they can see, "
-              "from their next page.", "success")
-    else:
-        flash(f"{person['name']} is now staff, on the staff menu. Give them an access "
-              "level below if they need more.", "success")
-    return back
+        return True, (f"{person['name']} is now an owner: everything you can see, "
+                      "they can see, from their next page.")
+    return True, (f"{person['name']} is now staff, on the staff menu. Give them an "
+                  "access level on their page if they need more.")
 
 
 @app.route("/directory/<int:user_id>/email", methods=["POST"])
