@@ -34,6 +34,9 @@
           <td data-label="Who">
             <span>{{ a.booking['guest_name'] }}</span>
             <div class="upload-hint">{{ a.booking['reference_code'] }}</div>
+            {#- An agreed early check-in is the hour the walk has to be done by. -#}
+            {%- if a.early and a.early.approved %}<div><strong>Wanted by {{ a.early.agreed_time }}</strong> <span class="upload-hint">· early check-in</span></div>
+            {%- elif a.early and a.early.waiting %}<div class="upload-hint">Early check-in asked, not answered</div>{% endif %}
           </td>
           <td>
             {% if a.state == 'unchecked' %}

@@ -82,6 +82,7 @@ SUITES = [
     "test_operations",
     "test_areas",
     "test_arrivals_sheet",
+    "test_early_checkin",
     "test_occasion_prep",
     "test_approvals_money",
     "test_closing_loops",

@@ -1,0 +1,178 @@
+{#- EARLY CHECK-IN, SAID ONE WAY on every page that prepares a room or greets a
+    guest (owner, 28 November 2026: "we need a way to approve early check in
+    requests"). `mark` is the chip beside a name -- the desk, the arrivals
+    sheet, room checks, the list. `panel` is the whole of it on a stay's own
+    page: what they asked, the room the night before, and the answer.
+
+    Requests come from early_checkin_panel / early_checkins_for in app.py; the
+    answer posts to answer_early_checkin, which is decide_early_checkin -- the
+    same helper the list and a day's "approve them all" call. -#}
+
+{% macro mark(ec) -%}
+{%- if ec and ec.shows %}
+{%- if ec.approved %}<span class="mini-status status-confirmed" title="Early check-in agreed{{ ', by ' ~ ec.decided_by if ec.decided_by }}">Early check-in {{ ec.agreed_time }}</span>
+{%- elif ec.waiting %}<span class="mini-status status-pending" title="They asked: {{ ec.asked_words }}">Early check-in asked · not answered</span>
+{%- else %}<span class="mini-status status-past">Early check-in declined · from {{ check_in_time }}</span>{% endif %}
+{%- endif %}
+{%- endmacro %}
+
+{#- What a guest was told about it, in words. -#}
+{% macro told_words(r) -%}
+{%- if r.told == 'sent' %}The guest was sent the answer.
+{%- elif r.told == 'held' %}The letter is held at <a href="{{ url_for('admin_guest_emails') }}">Guest emails</a> until its wording is approved there.
+{%- elif r.told == 'no address' %}There was no address to write to: tell them yourself.
+{%- elif r.state in ('approved', 'declined') %}The guest has not been written to.{% endif %}
+{%- endmacro %}
+
+{#- The facts about the room, each with how much it matters. -#}
+{% macro facts(items, live=False) -%}
+<ul class="ec-facts"{% if live %} data-ec-live aria-live="polite"{% endif %}>
+  {%- for lvl, words in items %}<li class="ec-fact ec-fact--{{ lvl }}">{{ words }}</li>{% endfor %}
+</ul>
+{%- endmacro %}
+
+{#- The answer: a time, a note for the house, whether to tell the guest, and
+    the buttons. `compact` for a row of the list. The time-dependent warnings
+    redraw as the time is changed (the script below); the server says the
+    same again in the message after. -#}
+{% macro answer_form(r, pic, offered, warnings, back, compact=False) -%}
+<form method="post" action="{{ url_for('answer_early_checkin', request_id=r.id) }}"
+      class="ec-answer{{ ' ec-answer--compact' if compact }}" data-ec
+      data-out="{{ (pic.out_by if pic else '') or '' }}" data-checkin="{{ check_in_time }}"
+      data-rota='{{ (pic.rota if pic else [])|tojson }}' data-rota-known="{{ 1 if pic and pic.rota_known else 0 }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <div class="ec-answer__row">
+    <p class="g-field ec-answer__time">
+      <label for="ec-time-{{ r.id }}">Room ready from</label>
+      <input type="time" id="ec-time-{{ r.id }}" name="agreed_time" value="{{ offered }}" step="900" required data-ec-time>
+    </p>
+    {% if not compact %}
+    <p class="g-field ec-answer__note">
+      <label for="ec-note-{{ r.id }}">Note for the house <span class="upload-hint">· not sent to the guest</span></label>
+      <input type="text" id="ec-note-{{ r.id }}" name="note" maxlength="300" placeholder="e.g. bags in the hall until the room is done">
+    </p>
+    {% endif %}
+  </div>
+  {{ facts(warnings, live=True) }}
+  <label class="ec-tell"><input type="checkbox" name="tell_guest" value="1" checked> Tell the guest by letter</label>
+  <div class="ec-answer__buttons">
+    <button type="submit" name="decision" value="approve" class="{{ 'btn-mini' if compact else 'btn-primary' }}">{{ 'Change the time' if r.approved else 'Approve' }}</button>
+    {% if r.state != 'declined' %}<button type="submit" name="decision" value="decline" class="btn-mini btn-mini-danger" formnovalidate>Decline</button>{% endif %}
+    {% if not r.waiting %}<button type="submit" name="decision" value="reopen" class="btn-mini" formnovalidate>Open it again</button>{% endif %}
+  </div>
+</form>
+{%- endmacro %}
+
+{% macro panel(p, back) %}
+{%- if p %}
+{%- set r = p.request %}
+<section id="early-checkin" class="detail-card{{ ' bk-alert' if r and r.waiting and p.open }}">
+  <h3>Early check-in</h3>
+  {% if not r %}
+  <p class="upload-hint">They have not asked. Their room is theirs from {{ check_in_time }}.</p>
+  {% if p.open %}
+  <details class="bk-fold">
+    <summary>They asked on the telephone, by email or at the desk</summary>
+    <form method="post" action="{{ url_for('record_early_checkin_route') }}" class="ec-record">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="kind" value="{{ p.kind }}">
+      <input type="hidden" name="stay_id" value="{{ p.stay_id }}">
+      <p class="g-field">
+        <label for="ec-words-{{ p.stay_id }}">What they asked for</label>
+        <input type="text" id="ec-words-{{ p.stay_id }}" name="words" maxlength="120" placeholder="e.g. about 12:30, on the train from Toulouse">
+      </p>
+      <p class="g-field">
+        <label for="ec-how-{{ p.stay_id }}">How they asked</label>
+        <select id="ec-how-{{ p.stay_id }}" name="how">
+          <option value="phone">On the telephone</option>
+          <option value="email">By email</option>
+          <option value="desk">At the desk</option>
+        </select>
+      </p>
+      <button type="submit" class="btn-mini">Write it down</button>
+    </form>
+  </details>
+  {% endif %}
+  {% else %}
+  <p class="ec-state">
+    {% if r.shows %}{{ mark(r) }}{% else %}<span class="mini-status status-past">Withdrawn</span>{% endif %}
+    {% if r.approved %}<strong>Their room is ready from {{ r.agreed_time }}</strong>, instead of {{ check_in_time }}.
+    {% elif r.state == 'declined' %}Their room is ready from {{ check_in_time }}, as usual.
+    {% elif r.waiting %}Nobody has answered yet.
+    {% else %}They no longer need one: it does not need an answer.{% endif %}
+  </p>
+  <p class="upload-hint">They asked: <q>{{ r.asked_words }}</q> · {{ r.asked_via }} · {{ local_datetime_str(r.asked_at) }}</p>
+  {% if r.decided_at and not r.waiting %}
+  <p class="upload-hint">
+    {%- if r.state == 'withdrawn' %}Withdrawn by the guest, {{ local_datetime_str(r.decided_at) }}.
+    {%- else %}{{ 'Approved' if r.approved else 'Declined' }} by {{ r.decided_by or 'somebody no longer on the staff' }}, {{ local_datetime_str(r.decided_at) }}. {{ told_words(r) }}{% endif %}</p>
+  {% endif %}
+  {% if r.note %}<p class="upload-hint"><strong>Note for the house:</strong> {{ r.note }}</p>{% endif %}
+  {% if p.picture %}
+  <h4 class="ec-sub">The room that morning</h4>
+  {{ facts(p.picture.facts) }}
+  {% endif %}
+  {% if p.open and r.state != 'withdrawn' %}
+  {{ answer_form(r, p.picture, p.offered, p.warnings, back) }}
+  <p class="upload-hint">A letter goes through Guest emails, like every letter the house writes by itself: while its wording is not approved there, it waits.</p>
+  {% elif p.open %}
+  <form method="post" action="{{ url_for('record_early_checkin_route') }}" class="ec-record">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="{{ p.kind }}">
+    <input type="hidden" name="stay_id" value="{{ p.stay_id }}">
+    <input type="hidden" name="words" value="{{ r.asked_words }}">
+    <input type="hidden" name="how" value="phone">
+    <button type="submit" class="btn-mini">They asked again</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</section>
+{{ live_script() }}
+{%- endif %}
+{%- endmacro %}
+
+{#- Redraws the warnings that depend on the hour as somebody changes it: the
+    same sentences early_checkin_warnings writes. Once per page. -#}
+{% macro live_script() -%}
+<script>
+(function () {
+  if (window.__earlyCheckinLive) return;
+  window.__earlyCheckinLive = true;
+  function mins(t) { var m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+  function gap(n) {
+    n = Math.max(0, n); var h = Math.floor(n / 60), m = n % 60, p = [];
+    if (h) p.push(h + ' hour' + (h === 1 ? '' : 's'));
+    if (m) p.push(m + ' minute' + (m === 1 ? '' : 's'));
+    return p.join(' ') || 'no time';
+  }
+  var FACT = {ok: 'ec-fact ec-fact--ok', info: 'ec-fact ec-fact--info', warn: 'ec-fact ec-fact--warn'};
+  function li(lvl, text) { var e = document.createElement('li'); e.className = FACT[lvl]; e.textContent = text; return e; }
+  function redraw(form) {
+    var box = form.querySelector('[data-ec-time]'), list = form.querySelector('[data-ec-live]');
+    if (!box || !list) return;
+    var at = (box.value || '').slice(0, 5);
+    list.innerHTML = '';
+    if (!at) return;
+    var ci = form.getAttribute('data-checkin');
+    if (ci && at >= ci) list.appendChild(li('warn', at + ' is not before check-in at ' + ci + ', so there is nothing early to approve.'));
+    var out = form.getAttribute('data-out');
+    if (out && at < out) list.appendChild(li('warn', at + ' is before the guest in the room the night before has to be out, at ' + out + '.'));
+    else if (out) list.appendChild(li('info', 'That leaves ' + gap(mins(at) - mins(out)) + ' between their check-out and this arrival to turn the room round.'));
+    var rota = [];
+    try { rota = JSON.parse(form.getAttribute('data-rota') || '[]'); } catch (e) { rota = []; }
+    if (form.getAttribute('data-rota-known') === '1') {
+      var on = rota.filter(function (s) { return s.start && s.end && s.start <= at && at < s.end; });
+      if (on.length) list.appendChild(li('ok', 'On the rota at ' + at + ': ' + on.map(function (s) { return s.who + ' (' + s.start + '–' + s.end + ')'; }).join(', ') + '.'));
+      else list.appendChild(li('warn', 'Nobody on the rota is working at ' + at + ' that day.'));
+    } else {
+      list.appendChild(li('info', 'Nobody is on the rota for that day yet.'));
+    }
+  }
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t && t.matches && t.matches('[data-ec-time]')) { var f = t.closest('[data-ec]'); if (f) redraw(f); }
+  });
+})();
+</script>
+{%- endmacro %}

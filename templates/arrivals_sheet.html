@@ -2,6 +2,7 @@
 {% block title %}Arrivals{% endblock %}
 {% block content %}
 {% from "_stay_bits.html" import arrival_line, flags %}
+{% from "_early_checkin.html" import mark as early_mark with context %}
 
 {# EACH DAY, ON ONE PAGE. The arrival card is per booking and the incomplete
    list says only what is missing; neither is the thing somebody wants at
@@ -207,7 +208,9 @@
         <th scope="row">{{ c.room }}</th>
         <td class="arr-ready__whocell">
           {%- for n in c.leaving %}<span class="arr-ready__who">{{ n }} <span class="upload-hint">leaves</span></span>{% endfor %}
-          {%- for a in c.arriving %}<span class="arr-ready__who">{{ a.guest }} <span class="upload-hint">arrives{% if a.time %} about {{ a.time }}{% else %}, time not given{% endif %}</span></span>{% endfor %}
+          {%- for a in c.arriving %}<span class="arr-ready__who">{{ a.guest }} <span class="upload-hint">arrives{% if a.time %} about {{ a.time }}{% else %}, time not given{% endif %}</span>
+            {%- if a.ready_by %} <strong class="arr-ready__by">ready by {{ a.ready_by }}: early check-in</strong>
+            {%- elif a.early_waiting %} <span class="upload-hint">· early check-in asked, not answered</span>{% endif %}</span>{% endfor %}
           {%- for n in c.staying %}<span class="arr-ready__who">{{ n }} <span class="upload-hint">in the house</span></span>{% endfor -%}
         </td>
         {%- if c.turnover %}
@@ -257,7 +260,8 @@
         <span class="mini-status {{ 'status-confirmed' if r.checked_in_online else 'status-pending' }}">{{ 'checked in online' if r.checked_in_online else 'not checked in online' }}</span>
       </p>
     </div>
-    <p class="arr-card__when">{{ arrival_line(w) }}</p>
+    <p class="arr-card__when">{{ arrival_line(w, early=r.early) }}</p>
+    {%- if r.early %}<p class="arr-card__when">{{ early_mark(r.early) }}</p>{% endif %}
     {{ flags(occasion=r.occasion, prep=r.occasion_prep, dietary=r.dietary, access=r.access_needs,
              caution=(r.caution['caution'] if r.caution else ''), no_shows=r.prior_no_shows) }}
 
@@ -416,7 +420,7 @@
         <th scope="row">{{ st['guest_name'] }}{% if t and t['checkin_done_at'] %} <span class="mini-status status-confirmed">checked in online</span>{% endif %}</th>
         <td data-label="Room">{{ st['room_name'] or 'not stated' }}</td>
         <td data-label="Party">{{ st['party_size'] or 'not stated' }}</td>
-        <td data-label="Arrives">{{ arrives_cell(t['estimated_arrival_time'] if t else '') }}</td>
+        <td data-label="Arrives">{{ arrives_cell(t['estimated_arrival_time'] if t else '') }}{% if st.early %} {{ early_mark(st.early) }}{% endif %}</td>
         <td data-label="Telephone">{% if t and t['guest_phone'] %}<a href="tel:{{ t['guest_phone']|replace(' ', '') }}">{{ t['guest_phone'] }}</a>{% else %}<span class="upload-hint">not given</span>{% endif %}</td>
         <td data-label="They told us">
           {%- if t and t['dietary_notes'] %}<span class="ws-diet">Cannot eat: {{ t['dietary_notes'] }}</span>{% endif %}

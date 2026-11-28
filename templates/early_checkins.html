@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% from "_early_checkin.html" import mark, facts, answer_form, told_words, live_script with context %}
+{% block title %}Early check-ins{% endblock %}
+{% block content %}
+{#
+  EARLY CHECK-INS (owner, 28 November 2026: "we need a way to approve early
+  check in requests"). Every request, the ones waiting first, by the day the
+  guest arrives -- each with the room it needs and what stands between the
+  room and being ready at that hour. A day's whole set can be approved at
+  once; every answer, one or many, is decide_early_checkin, and a bulk one is
+  reported by bulk_message, naming what was not done.
+#}
+<div class="page-head">
+  <div>
+    <h1>Early check-ins</h1>
+    <p class="upload-hint" style="margin:4px 0 0;">Check-in is from {{ check_in_time }} and check-out by {{ check_out }}. A guest asks by choosing an early arrival on the booking form, their booking page or online check-in, or by telling the house. Unanswered within {{ answer_days }} days of arriving, it goes on the owner home and the calendar.</p>
+  </div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <a href="{{ url_for('front_desk') }}" class="btn-ghost">Front desk</a>
+    <a href="{{ url_for('arrivals_sheet_page') }}" class="btn-ghost">Arrivals sheet</a>
+    <a href="{{ url_for('admin_guest_emails') }}" class="btn-ghost">The letters</a>
+  </div>
+</div>
+
+{% with cells = overview %}{% include "_overview_band.html" %}{% endwith %}
+
+{% with lv = view %}{% include "_list_toolbar.html" %}{% endwith %}
+
+{#- The ticked rows, answered together. The boxes sit in the rows and belong
+    to this form by its id. -#}
+<form id="ec-bulk" method="post" action="{{ url_for('bulk_answer_early_checkins') }}" class="ec-bulk">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="next" value="{{ request.full_path }}">
+  <span data-ec-count>Tick requests to answer them together</span>
+  <label for="ec-bulk-time" class="field-label">Room ready from</label>
+  <input type="time" id="ec-bulk-time" name="agreed_time" step="900">
+  <label class="ec-tell"><input type="checkbox" name="tell_guest" value="1" checked> Tell them by letter</label>
+  <button type="submit" name="decision" value="approve" class="btn-mini">Approve ticked</button>
+  <button type="submit" name="decision" value="decline" class="btn-mini btn-mini-danger">Decline ticked</button>
+</form>
+
+{% if not days %}
+  <div class="empty-state">
+    {%- if view.filtered or view.defaulted %}No request matches: <a href="{{ url_for('early_checkins_page', state='all') }}">see every request</a>.
+    {%- else %}Nobody has asked for an early check-in.{% endif %}
+  </div>
+{% endif %}
+
+{% for d in days %}
+<section id="day-{{ d.day }}">
+  <h2 class="section-heading">{{ d.day|date_human }}{% if d.day == today.isoformat() %} · today{% endif %} — {{ d.rows|length }} request{{ '' if d.rows|length == 1 else 's' }}</h2>
+  {% if d.waiting|length > 1 %}
+  {#- The day's whole set, at one time: each answered by the same helper as
+      one alone, and anything not done named in the message after. -#}
+  <form method="post" action="{{ url_for('bulk_answer_early_checkins') }}" class="ec-dayform">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ request.full_path }}">
+    {% for r in d.waiting %}<input type="hidden" name="request_ids" value="{{ r.id }}">{% endfor %}
+    <span>All {{ d.waiting|length }} waiting for {{ d.day|date_short }}:</span>
+    <label for="ec-day-{{ d.day }}" class="field-label">room ready from</label>
+    <input type="time" id="ec-day-{{ d.day }}" name="agreed_time" step="900" required>
+    <label class="ec-tell"><input type="checkbox" name="tell_guest" value="1" checked> Tell them by letter</label>
+    <button type="submit" name="decision" value="approve" class="btn-mini">Approve all {{ d.waiting|length }}</button>
+    <button type="submit" name="decision" value="decline" class="btn-mini btn-mini-danger" formnovalidate>Decline all {{ d.waiting|length }}</button>
+  </form>
+  {% endif %}
+  <div class="table-wrap">
+    <table class="data-table phone-cards ec-table">
+      <thead><tr><th scope="col"><span class="visually-hidden">Tick</span></th><th scope="col">Guest</th><th scope="col">They asked</th><th scope="col">The room that morning</th><th scope="col">Answer</th></tr></thead>
+      <tbody>
+      {% for r in d.rows %}
+      {% set live = r.arrival_date >= today.isoformat() and r.state != 'withdrawn' %}
+      <tr>
+        <td data-label="Tick">{% if r.waiting and live %}<input type="checkbox" form="ec-bulk" name="request_ids" value="{{ r.id }}" data-ec-tick aria-label="Tick {{ r.guest_name }}">{% endif %}</td>
+        <td data-label="Guest">
+          <a href="{{ r.link }}#early-checkin"><strong>{{ r.guest_name }}</strong></a>
+          {% if r.channel %}<span class="mini-status status-upcoming">Booking.com</span>{% endif %}
+          {% if r.stay_status == 'pending' %}<span class="mini-status status-pending">not confirmed</span>{% endif %}
+          <span class="cell-note">{{ r.room_name }} · {{ r.reference_code }}</span>
+          <span class="cell-note">{{ r.party_size or '?' }} guest{{ '' if r.party_size == 1 else 's' }} · until {{ r.departure_date|date_short }}</span>
+        </td>
+        <td data-label="They asked" class="ec-wide">
+          <q>{{ r.asked_words }}</q>
+          <span class="cell-note">{{ r.asked_via }} · {{ local_datetime_str(r.asked_at) }}</span>
+          {% if r.eta and r.eta != r.asked_words %}<span class="cell-note">Arrival time now: {{ r.eta }}</span>{% endif %}
+        </td>
+        <td data-label="The room that morning" class="ec-wide">
+          {% if r.picture %}{{ facts(r.picture.facts) }}{% else %}<span class="upload-hint">{{ 'Over.' if not live else '' }}</span>{% endif %}
+        </td>
+        <td data-label="Answer" class="ec-wide">
+          {% if r.shows %}{{ mark(r) }}{% else %}<span class="mini-status status-past">Withdrawn</span>{% endif %}
+          {% if not r.waiting and r.decided_at %}
+          <span class="cell-note">{% if r.state == 'withdrawn' %}by the guest{% else %}{{ r.decided_by or 'somebody no longer on the staff' }}{% endif %}, {{ local_datetime_str(r.decided_at) }}</span>
+          {% if r.state in ('approved', 'declined') %}<span class="cell-note">{{ told_words(r) }}</span>{% endif %}
+          {% endif %}
+          {% if r.note %}<span class="cell-note"><strong>Note:</strong> {{ r.note }}</span>{% endif %}
+          {% if live %}{{ answer_form(r, r.picture, r.offered, r.warnings, 'list', compact=True) }}{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+
+{{ live_script() }}
+<script>
+(function () {
+  var label = document.querySelector('[data-ec-count]');
+  function count() {
+    var n = document.querySelectorAll('[data-ec-tick]:checked').length;
+    if (label) label.textContent = n ? n + ' ticked' : 'Tick requests to answer them together';
+  }
+  document.querySelectorAll('[data-ec-tick]').forEach(function (cb) { cb.addEventListener('change', count); });
+})();
+</script>
+{% endblock %}
