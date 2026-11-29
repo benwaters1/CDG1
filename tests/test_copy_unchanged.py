@@ -260,7 +260,11 @@ m = _harness.m
 # 28 Nov 2026: moved to 96c121f, the dinner follow-ups merged with main: Les Gîtes de Beille "next door, a short walk
 # up our lane" (owner, 27 Nov). Against d68ee89 it listed /events/weddings, /events/private and /events/photoshoots,
 # each only at the gîtes' line, and nothing else. Was: "d68ee89"
-COPY_BASE = "96c121f"
+# 29 Nov 2026: moved to c43680f, the retreat cards (owner: "why doesnt it have the full date range very clearly"
+# and "it should just say all inclusive"). Against 96c121f it listed /workshops alone: each card's itemised line
+# ("Every meal, the wine, a wine tasting, transfers and excursions") to "All inclusive", and each card's first
+# day ("5 December 2026") to the whole stay ("5 – 9 December 2026"). Was: "96c121f"
+COPY_BASE = "c43680f"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
