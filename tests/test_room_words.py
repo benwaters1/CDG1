@@ -28,7 +28,7 @@ MUST = {
     "The King Suite": ("king bed", "wooden four-poster", "bath and a basin", "mountains"),
     "The Marquis Suite": ("grandest bedroom", "gilded four-poster", "emperor bed", "70 m²", "fireplace"),
     "The Family Suite": ("Chambre Bleue", "Chambre des Fleurs", "140 m²", "children of eight and over", "wallpaper"),
-    "The Twin Room (Ground Floor)": ("queen bed and a double bed", "ground floor", "reached by stairs", "next door"),
+    "The Twin Room (Ground Floor)": ("Two double beds", "ground floor", "reached by stairs", "next door"),
 }
 FOUR_POSTERS = ("The King Suite", "The Marquis Suite")
 

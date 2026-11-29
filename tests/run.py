@@ -785,6 +785,10 @@ SUITES = [
     # 29 November 2026 (owner: "a little bit" of another house's discipline): nine headings and openers, one clear
     # line per section, nothing said twice, in all three languages.
     "test_copy_polish_29_nov",
+    # 29 November 2026 (owner: "theres errors here"): a table's headings on top of it, not pinned over its first row.
+    "test_table_headings_on_top",
+    # 29 November 2026 (owner: "the ground floor is 2 doubles"): La Chambre Marie Curie's beds and its line.
+    "test_marie_curie_two_doubles",
 ]
 
 

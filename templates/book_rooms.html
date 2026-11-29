@@ -244,7 +244,7 @@
       {%- for _s, _a in ROOM_PHOTOS.get(_nm, []) + ROOM_EXTRA.get(_nm, []) %}{% if _a == 'The view from your window' %}{% set _ = _tail.append((_s, _a)) %}{% endif %}{% endfor -%}
       {#- The bathrooms have their own section below the rooms, with every photograph of them; a photograph appears once
           on a page (test_page_pictures), so the cards end with the room's view. -#}
-      <div class="g-card__media">{{ room_carrousel(room_name(room['name'])|trim, _first|trim, room_name(room['name'])|trim, skip='family-suite-two-beds.jpg', tail=_tail) }}</div>{#- 9 Nov: skip the photograph the header shows (the Family Suite's two beds since 18 Oct, the floral bedroom's since 26 Nov; this still named the blue bedroom once, so the same picture was on the page twice) -#}
+      <div class="g-card__media">{{ room_carrousel(room_name(room['name'])|trim, _first|trim, room_name(room['name'])|trim, tail=_tail) }}</div>{#- 9 Nov to 29 Nov this skipped the photograph the header shows, the Family Suite's two beds. 29 Nov (owner: "why didnt u change this photo to the one on the homepage ... of the 2 beds"; asked, "two beds in both"): the card leads with the two beds as the home page's does, and the banner keeps them too. test_page_pictures allows that one photograph twice here and nothing else. -#}
       <div class="g-card__b">
         {{ emblem(room['name']) }}
         {{ room_heading(room['name'], cls='g-card__name') }}

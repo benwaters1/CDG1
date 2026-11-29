@@ -10266,6 +10266,9 @@ def init_db():
     apply_room_titles_2026_11_23(conn)
     # The line under La Chambre Marie Curie's title (site review, 24 November), once.
     apply_room_labels_2026_11_24(conn)
+    # And that line, its beds and its words as the owner gave them on 29 November
+    # (two double beds), once, after the line above so a fresh database gets both.
+    apply_room_marie_curie_2026_11_29(conn)
     # "The house" out of the booking terms and the tour's description (the
     # owner's words rule of 9 November), once, where the words are unchanged.
     apply_no_house_2026_11_24(conn)
@@ -17556,13 +17559,15 @@ DEFAULT_ROOMS = [
         "sort_order": 6,
         "max_adults": 2,
         "max_children": 0,
-        "bed_setup": "Queen bed and double bed",
+        # Two double beds (owner, 29 Nov 2026); a queen and a double until then.
+        # ROOM_MARIE_CURIE_2026_11_29 brings a database seeded with the old ones up to date.
+        "bed_setup": "Two double beds",
         "bathroom": "private",
         "outlook": "mountain",
         "floor": "Ground floor",
         "workshop_room": 1,
         "active": 0,
-        "description": ("A queen bed and a double bed, with a private bathroom of its own "
+        "description": ("Two double beds, with a private bathroom of its own "
                         "next door. On the ground floor, though still reached by stairs."),
     },
 ]
@@ -68942,7 +68947,7 @@ ROOM_LINEUP_WORDS = {
     # it is here so this table has every room. DEFAULT_ROOMS carries the same
     # sentence, because it is defined above this and seeds the room by it;
     # test_room_lineup holds the two together.
-    "The Twin Room (Ground Floor)": "A queen bed and a double bed, with a private "
+    "The Twin Room (Ground Floor)": "Two double beds, with a private "
                                     "bathroom of its own next door. On the ground "
                                     "floor, though still reached by stairs.",
 }
@@ -69441,6 +69446,45 @@ def apply_room_labels_2026_11_24(conn):
     conn.commit()
     if changed:
         log_line(f"[rooms] the line under the title, 24 November: {changed} room(s)")
+    return changed
+
+
+# LA CHAMBRE MARIE CURIE, AS THE OWNER HAS IT (29 November 2026). On Stay's
+# comparison table and its card: "it should say queen twin ground floor", "its
+# also 2 doubles", "the ground floor is 2 doubles". The room was seeded on 17
+# October as a queen bed and a double, and its line under the title given on 24
+# November said "The Queen Room (ground floor)". Each field moves only where it
+# still holds exactly what the house wrote, so anything the owner has typed in
+# Admin > Rooms since is left as it is. The room keeps its name: Booking.com,
+# the rates and every photograph stay matched on that. Once, by a flag.
+ROOM_MARIE_CURIE_2026_11_29 = {
+    "name": "The Twin Room (Ground Floor)",
+    # field: (what the house wrote before, what the owner has now)
+    "website_label": ("The Queen Room (ground floor)", "The Queen Twin Room (Ground Floor)"),
+    "bed_setup": ("Queen bed and double bed", "Two double beds"),
+    "description": ("A queen bed and a double bed, with a private bathroom of its own next door. "
+                    "On the ground floor, though still reached by stairs.",
+                    "Two double beds, with a private bathroom of its own next door. "
+                    "On the ground floor, though still reached by stairs."),
+}
+
+
+def apply_room_marie_curie_2026_11_29(conn):
+    """Once: La Chambre Marie Curie's line and beds as the owner gave them. Returns fields changed."""
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = 'room_marie_curie_2026_11_29'").fetchone():
+        return 0
+    name = ROOM_MARIE_CURIE_2026_11_29["name"]
+    changed = 0
+    for field in ("website_label", "bed_setup", "description"):
+        was, now = ROOM_MARIE_CURIE_2026_11_29[field]
+        changed += conn.execute(
+            f"UPDATE rooms SET {field} = ? WHERE name = ? AND TRIM(COALESCE({field}, '')) = ?",
+            (now, name, was)).rowcount
+    conn.execute("INSERT INTO app_settings (key, value) VALUES ('room_marie_curie_2026_11_29', ?)",
+                 (datetime.now(timezone.utc).isoformat(),))
+    conn.commit()
+    if changed:
+        log_line(f"[rooms] La Chambre Marie Curie, two double beds and its line, 29 November: {changed} field(s)")
     return changed
 
 
@@ -136687,7 +136731,9 @@ ACCESS_NEEDS_RETENTION_MONTHS = 12
 # "Two double beds" and "Queen and doubles" are the Twin Room and the Family
 # Suite (owner, 15 October 2026); a room's own value is offered as well, so
 # a bed the list does not name is never lost on a save. "Queen bed and double
-# bed" is The Twin Room (Ground Floor) (owner, 17 October 2026, z28 item 5).
+# bed" was The Twin Room (Ground Floor) (owner, 17 October 2026, z28 item 5);
+# it is "Two double beds" since 29 November (ROOM_MARIE_CURIE_2026_11_29), and
+# the old value stays on the list so nothing typed with it is lost.
 # The last is the Family Suite since 18 October (FAMILY_SUITE_BEDS).
 BED_SETUPS = ["Emperor bed", "King bed", "Queen bed", "Double bed", "Two double beds",
               "Twin beds", "Twin or double", "Queen and doubles", "Queen bed and double bed",

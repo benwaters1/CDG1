@@ -28,7 +28,7 @@
   'The King Suite':    'A king bed in luxury French linen beneath the canopy of a wooden four-poster, with a bath and a basin in the room itself, bespoke flooring, and the mountains beyond the windows. Your private bathroom is on the ground floor.',
   'The Marquis Suite':   'The château’s grandest bedroom: a gilded four-poster with an emperor bed made up in luxury French linen, armchairs drawn up to the fireplace, bespoke flooring, and 70 m² to yourselves.',
   'The Family Suite': 'Two bedrooms for a family, the Chambre Bleue and the Chambre des Fleurs, across 140 m², with bespoke flooring and every bed made up in luxury French linen. One of the two bedrooms has its original wallpaper, printed anew by Antoinette Poisson, in Paris, from its original templates. There are two double beds in one bedroom and three in the other, and children of eight and over are welcome.',
-  'The Twin Room (Ground Floor)': 'A queen bed and a double bed, both in luxury French linen, in a quiet room on the ground floor, though still reached by stairs. It has bespoke flooring, its own private bathroom right next door, and the mountains outside the window.'
+  'The Twin Room (Ground Floor)': 'Two double beds, both in luxury French linen, in a quiet room on the ground floor, though still reached by stairs. It has bespoke flooring, its own private bathroom right next door, and the mountains outside the window.'
 } -%}
 {{- RM_DESC.get(name) or fallback -}}
 {%- endmacro %}
@@ -66,12 +66,14 @@
   'The King Suite':    'a king bed, with a bath in the room',
   'The Marquis Suite':   'an emperor bed, with a private bathroom',
   'The Family Suite': 'for a family, with a private bathroom',
-  'The Twin Room (Ground Floor)': 'a queen bed and a double bed, with a private bathroom next door'
+  'The Twin Room (Ground Floor)': 'two double beds, with a private bathroom next door'
 } -%}
 {{- MAP.get(db_name, '') -}}
 {%- endmacro %}
 
-{#- 17 Oct (owner): a sixth room, The Twin Room (Ground Floor) - a queen and a double, sleeps 2, mountain view, EUR270, open
+{#- 29 Nov 2026 (owner: "its also 2 doubles", "the ground floor is 2 doubles"): two double beds, not the queen and the
+    double of 17 Oct; its line under the title is "The Queen Twin Room (Ground Floor)" (app.py, ROOM_MARIE_CURIE_2026_11_29).
+    17 Oct (owner): a sixth room, The Twin Room (Ground Floor) - a queen and a double, sleeps 2, mountain view, EUR270, open
     in winter. It is on the ground floor but STILL REACHED BY STAIRS (owner: "make that clear"), so nothing may call it
     step-free, and its private bathroom is next door rather than downstairs. No more than five rooms are let on any one
     night (the chambres d'hotes limit; owner's choice of 17 Oct) - that is enforced by the app, not by these pages.

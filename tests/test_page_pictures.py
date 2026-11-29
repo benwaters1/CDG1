@@ -26,6 +26,12 @@ from test_home_pictures import picture_key
 
 m = _harness.m
 
+# The one photograph a page may show twice, and on which page, each by the owner's own decision. Each is allowed
+# exactly twice: a third copy is still caught, and so is any other photograph shown twice.
+# 29 Nov 2026 (owner: "why didnt u change this photo to the one on the homepage ... of the 2 beds"; asked whether the
+# banner should change too, "two beds in both"): Stay's banner and its Family Suite card are both the two beds.
+TWICE_BY_CHOICE = {"/book": {"more/family-suite-two-beds.jpg"}}
+
 # The retreats /workshops knows by a word in their titles (WS_CARD_IMG and WS_PIC in workshops_public.html).
 NAMED = ("Antique", "Noël", "Cooking", "Seven")
 TAG = "ZZPP"
@@ -377,8 +383,12 @@ def run():
                     continue
                 listed.add((in_list.group(1), key))
             keys.append(key)
-        twice = sorted({k for k in keys if keys.count(k) > 1})
+        chosen = TWICE_BY_CHOICE.get(path, set())
+        twice = sorted({k for k in keys if keys.count(k) > (2 if k in chosen else 1)})
         s.check("no photograph twice, by what it is", not twice, detail=", ".join(twice[:4]))
+        for k in sorted(chosen):
+            s.check(f"the one shown twice by the owner's choice is there twice, no more: {k}", keys.count(k) == 2,
+                    detail=f"{keys.count(k)} times")
         same = same_pictures(dict.fromkeys(keys))
         s.check("nor the same photograph under two names, by what is in it", not same,
                 detail="; ".join(" = ".join(pair) for pair in same[:3]))
