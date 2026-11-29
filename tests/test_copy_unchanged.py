@@ -272,7 +272,11 @@ m = _harness.m
 # occasions; /workshops, the comparison's retreat line (ending open, "the valley and more", test_retreats_end_open)
 # and "In their own words, after a few days at the château."; /events/photoshoots, "At Gudanes" to "Shoots at the
 # Château"; /restoration, "Restoring the Château" to "The Family’s Own Work". Was: "c43680f"
-COPY_BASE = "8aee2ec"
+# 29 Nov 2026: moved to 41b81e6, the room features (owner: "we need to expand on the room features"). Against 8aee2ec
+# it listed /book and the five room pages alone: on /book each room card's highlights first among its features
+# ("Two gilded beds", "An old tapestry"); on each room's page "Size" among its facts, the block of the bed, the room
+# and the bathroom under them, and the free-text tags at the foot gone. Was: "8aee2ec"
+COPY_BASE = "41b81e6"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
