@@ -1,0 +1,109 @@
+{#- 29 Nov 2026 (owner: "we need to expand on the room features" - more features per room, and a richer layout of
+    them). Each room's features, grouped, for the block under its facts on its own page, and its two or three
+    highlights for its card on /book.
+
+    Nothing here is new. Every line is a fact the site already states, gathered from where it is said:
+      - the beds, four-posters, linen, tapestry, floors, wallpaper, fireplace and 70 m2 / 140 m2: the owner-confirmed
+        room words (_room_words.html, whose comment names each source), never more than they say
+      - the views: the /book cards (22 Oct, owner): the Marquis Suite and the Family Suite look to the mountains and over
+        the front, every other room to the mountains (test_card_copy_2026_10_22)
+      - the bathrooms: the Bathrooms section on /book - every one private and on the ground floor (the Twin Room (Ground
+        Floor)'s next door), the three suites' larger, with a bath; fine linen; shampoo, conditioner and bath gel
+      - warmth: the /book questions - an electric blanket and a space heater in every bedroom
+    Never: "ensuite", a claw-foot bath in a room in NO_CLAWFOOT_BATH, a four-poster but the King Suite's and the
+    Marquis Suite's, a bathroom upstairs. test_room_features holds every room to this. -#}
+
+{%- from '_chipicons.html' import ci -%}
+{%- set _LINEN = 'Luxury French linen' -%}
+{%- set _WARM = 'Electric blanket and space heater' -%}
+{%- set _BATH_KIT = 'Fine linen, with shampoo, conditioner and bath gel' -%}
+
+{%- set ROOM_FEATURES = {
+  'The Twin Room': {
+    'bed': ['Two gilded double beds', 'An old tapestry above them', _LINEN],
+    'room': ['The mountains at the window', 'Old wooden floorboards, laid in 2021', 'Named the Chambre Jeanne d’Arc'],
+    'bath': [_BATH_KIT],
+    'highlights': ['Two gilded beds', 'An old tapestry'],
+  },
+  'The King Room': {
+    'bed': ['A king bed', _LINEN],
+    'room': ['The mountains at the window', 'Its original floor and ceiling', 'Named the Chambre Olympe de Gouges'],
+    'bath': [_BATH_KIT],
+    'highlights': ['Original floor and ceiling'],
+  },
+  'The King Suite': {
+    'bed': ['A king bed', 'Beneath the canopy of a wooden four-poster', _LINEN],
+    'room': ['The mountains at the windows', 'Bespoke flooring'],
+    'bath': ['One of the larger bathrooms, with a bath', _BATH_KIT],
+    'highlights': ['Wooden four-poster', 'A bath in the room'],
+  },
+  'The Marquis Suite': {
+    'bed': ['An emperor bed', 'In a gilded four-poster', _LINEN],
+    'room': ['The château’s grandest bedroom: 70 m²', 'Armchairs drawn up to the fireplace', 'Mountain and front views', 'Bespoke flooring'],
+    'bath': ['One of the larger bathrooms, with a bath', _BATH_KIT],
+    'highlights': ['Gilded four-poster', 'Fireplace and armchairs'],
+  },
+  'The Family Suite': {
+    'bed': ['The Chambre Bleue and the Chambre des Fleurs', _LINEN],
+    'room': ['Original wallpaper, printed anew by Antoinette Poisson', 'Mountain and front views', 'Children from eight'],
+    'bath': ['One of the larger bathrooms, with a bath', _BATH_KIT],
+    'highlights': ['Two bedrooms', 'Antoinette Poisson wallpaper'],
+  },
+  'The Twin Room (Ground Floor)': {
+    'bed': ['Two double beds', _LINEN],
+    'room': ['Ground floor, still reached by stairs', 'The mountains outside the window', 'Bespoke flooring'],
+    'bath': [_BATH_KIT],
+    'highlights': ['Ground floor', 'Bathroom next door'],
+  },
+} -%}
+
+{#- The groups, in the order the page shows them, each with its heading and its small line icon (_chipicons.html). -#}
+{%- set FEATURE_GROUPS = [
+  ('bed', 'The bed', 'bed'),
+  ('room', 'The room', 'size'),
+  ('bath', 'Your bathroom', 'bath'),
+] -%}
+
+{#- What every room has, whichever it is, added to its bed's row: the same in all six, so it is said once here rather
+    than six times above. Wi-Fi is in a common area only (the /book questions), so it is not a room's feature.
+    Breakfast, the size, the bed and the King Suite's bath are in the facts above, so not said again here (29 Nov:
+    the room pages are held to 9,000px at a desk, test_public_pages_measured; the Family Suite's sat at 8,850). -#}
+{%- set FEATURE_EVERY_ROOM = [_WARM] -%}
+
+{#- The room's size: its own column first, else a size typed among its features in Admin ("25 sq m"). Nothing when
+    neither says, rather than a guess. -#}
+{% macro room_size(room) -%}
+{%- if room['size_sqm'] -%}{{ room['size_sqm']|int }} m²
+{%- else -%}{%- set _found = [] -%}
+{%- for _t in (room['amenities'] or '').split(',') -%}{%- set _w = _t.strip() -%}
+{%- if not _found and (_w.endswith(' sq m') or _w.endswith(' m²')) and _w.split(' ')[0].isdigit() %}{% set _ = _found.append(_w.split(' ')[0]) %}{% endif -%}
+{%- endfor -%}
+{%- if _found %}{{ _found[0] }} m²{% endif -%}
+{%- endif -%}
+{%- endmacro %}
+
+{#- The block under a room's facts on its own page. -#}
+{% macro room_features(db_name) -%}
+{%- set F = ROOM_FEATURES.get(db_name) -%}
+{%- if F %}
+<div class="g-rfeat" data-room-features>
+  <h2 class="g-rfeat__h g-vh">What is in the room</h2>
+  <div class="g-rfeat__grid">
+    {%- for _key, _label, _icon in FEATURE_GROUPS %}
+    {%- set _items = (F.get(_key, []) + FEATURE_EVERY_ROOM) if _key == 'bed' else F.get(_key, []) %}
+    {%- if _items %}
+    <section class="g-rfeat__g" aria-label="{{ _label }}">
+      <h3 class="g-rfeat__k">{{ ci(_icon) }}{{ _label }}</h3>
+      <ul class="g-rfeat__l">{% for _i in _items %}<li>{{ _i }}</li>{% endfor %}</ul>
+    </section>
+    {%- endif %}
+    {%- endfor %}
+  </div>
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{#- A room's highlights, for its card on /book. -#}
+{% macro room_highlights(db_name) -%}
+{%- for _h in ROOM_FEATURES.get(db_name, {}).get('highlights', []) %}<li class="g-tags__hl">{{ ci('star') }}{{ _h }}</li>{% endfor -%}
+{%- endmacro %}

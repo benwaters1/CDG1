@@ -10820,6 +10820,26 @@ html:has(.g-bookbar), html:has(.g-stickybar){ scroll-padding-bottom: 112px; }
 .g .g-glance{ border-bottom: 1px solid var(--gilt-leaf); padding: var(--s2) 0; row-gap: var(--s1); }
 .g .g-glance > div{ border-bottom: 0; padding: var(--s2) var(--s4) var(--s2) 0; }
 
+/* 29 Nov - WHAT IS IN THE ROOM (owner: "expand on the room features"). Under the facts: three groups - the bed, the
+   room, the bathroom - one to a row, a gilt heading with its line icon on the left and the features run on beside
+   it, each after a small gilt lozenge. Rows rather than columns because the block runs the width of the page, and as
+   columns it cost the room pages 350px against their 9,000px budget. On a phone
+   the heading sits over its features. Built from _room_features.html. */
+.g .g-rfeat{ margin: var(--s2) 0 0; border-top: 1px solid var(--gilt-leaf); border-bottom: 1px solid var(--gilt-leaf); }
+.g .g-rfeat__grid{ display: grid; grid-template-columns: minmax(0,1fr); }
+.g .g-rfeat__g{ padding: .35rem 0; min-width: 0; }
+.g .g-rfeat__g + .g-rfeat__g{ border-top: 1px solid var(--line); }
+@media (min-width: 40rem){ .g .g-rfeat__g{ display: grid; grid-template-columns: 11rem minmax(0,1fr); column-gap: var(--s4); align-items: baseline; } }
+.g .g-rfeat__k{ display: flex; align-items: center; gap: 8px; margin: 0 0 .2rem; font-family: var(--ui); font-size: var(--t-xs);
+  font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--gilt); }
+.g .g-rfeat__k .g-ci{ flex: none; width: 18px; height: 18px; color: var(--gilt-deep, #73562d); }
+.g .g-rfeat__l{ list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; column-gap: 1.1rem; row-gap: .1rem; }
+.g .g-rfeat__l li{ position: relative; padding: 0 0 0 .85rem; margin: 0; font-family: var(--serif); font-size: var(--t-base);
+  line-height: 1.3; color: var(--blue-deep); overflow-wrap: anywhere; }
+.g .g-rfeat__l li::before{ content: ""; position: absolute; left: 0; top: .5em; width: 5px; height: 5px; transform: rotate(45deg);
+  background: var(--gilt-leaf); }
+.g .g-tags--icons li.g-tags__hl{ font-style: italic; }
+
 /* 5 Oct - THE BOOKING CARD, REDESIGNED (owner: "the design is not nice and text isn't fitting"). One card, no box inside
    it; stay details compact; price lines in sentence case, the tax detail legible; a clear total; then Pay & book. */
 .g .g-dossier{ padding: var(--s5) var(--s5) var(--s5); }

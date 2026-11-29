@@ -672,6 +672,7 @@ SUITES = [
     "test_hero_sizes",
     # 9 November 2026: each room's own words on its page, and its bathroom on the ground floor.
     "test_room_words",
+    "test_room_features",
     # 10 November 2026: a night is a bed and breakfast, the retreats have the gourmet chefs.
     "test_bnb_comparisons",
     # 10 November 2026: a room marked ready in one tap from the Today page.

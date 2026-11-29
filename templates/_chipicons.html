@@ -10,5 +10,7 @@
 {%- elif kind == 'cup' %}<path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 10.5h1.5a2.5 2.5 0 0 1 0 5H16M8 3.5c0 1 1 1.5 1 2.5M11.5 3.5c0 1 1 1.5 1 2.5"/>
 {%- elif kind == 'size' %}<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 4v3M12 4v3M16 4v3M4 8h3M4 12h3M4 16h3"/>
 {%- elif kind == 'nights' %}<rect x="4" y="5" width="16" height="15" rx="1.5"/><path d="M4 9.5h16M8 3v4M16 3v4"/>
+{#- 29 Nov (room features): a small star for a room's highlights on its card. -#}
+{%- elif kind == 'star' %}<path d="M12 3.5l2.4 5.6 6 .5-4.6 4 1.4 5.9L12 16.4l-5.2 3.1 1.4-5.9-4.6-4 6-.5z"/>
 {%- endif %}</svg>
 {%- endmacro %}

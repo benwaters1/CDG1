@@ -6,6 +6,7 @@
 {% from '_phone.html' import phone_field %}
 {% from '_occupancy.html' import party_fields with context %}
 {% from '_room_copy.html' import room_copy, room_name, room_note, room_bath_where, room_stairs, room_sleeps, room_heading %}
+{% from '_room_features.html' import room_features, room_size %}
 {% from '_room_words.html' import room_words %}
 {#- 9 Nov (the image layout brief, 4.4): the room's photographs as one large photograph and a strip of small ones, a
     bathroom by the bathroom, Bruce by his line. Through the picture components (_pictures.html); not one word changes. -#}
@@ -469,6 +470,10 @@
     <dl class="g-glance">
       <div><dt>Sleeps</dt><dd>{% if 'Family' in room['name'] and (room['max_children'] or 0)|int > 0 %}{{ room['max_adults'] }} adults and {{ room['max_children'] }} children{% else %}{{ room_sleeps(room) }}{% endif %}</dd></div>
       {% if _bl %}<div><dt>The bed</dt><dd>{{ _bl }}</dd></div>{% endif %}
+      {#- 29 Nov (owner: "expand on the room features"): its size, as the /book cards and the rooms side by side give it;
+          a room whose size is not set says nothing rather than a guess. The view is in the features below. -#}
+      {%- set _sz = room_size(room)|trim %}
+      {% if _sz %}<div><dt>Size</dt><dd>{{ _sz }}</dd></div>{% endif %}
       {% if _rn == 'The King Suite' %}<div><dt>In the room</dt><dd>A bath and a basin of its own</dd></div>{% endif %}
       {#- 17 Oct: where the bathroom is comes from _room_copy (next door for The Twin Room (Ground Floor)); the upstairs
           powder room is only worth saying to a room upstairs. -#}
@@ -479,6 +484,8 @@
       <div><dt>Stairs</dt><dd>{{ room_stairs(_rn) }}</dd></div>
     </dl>
     <p class="g-room__note">Walls left as the centuries made them &mdash; under Class I protection, they stay that way. Within them, antiques from the brocantes sit beside what has to be new: the beds and the bathrooms.</p>
+    {#- 29 Nov (owner: "expand on the room features"): everything in the room, grouped, from _room_features.html. -#}
+    {{ room_features(_rn|trim) }}
     {% if not (arrival and departure) %}<p class="g-roomtop__cta"><a href="#book" class="g-btn g-btn--solid">Choose your dates</a></p>{% endif %}
 
   {#- 6 Oct (owner: "make sure the bedroom ones are correct and they show them well"): every photograph of the room, not
@@ -510,9 +517,8 @@
   {%- set _rcopy = room_copy(room['name'], room['description'] or '')|trim %}
   {# (the room's one-line description repeated the bed and bathroom - shown in the table above) #}
 
-  {% if room['amenities'] %}
-  <ul class="g-tags">{% for tag in room['amenities'].split(',') %}<li>{{ tag.strip() }}</li>{% endfor %}</ul>
-  {% endif %}
+  {#- 29 Nov: the free-text features typed in Admin (amenities) were listed here as tags; the room's features above
+      say all of it (its size, view, breakfast) and more, so the page no longer says it twice. /book's cards keep them. -#}
   </section>
 </div>
 
