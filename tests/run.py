@@ -752,6 +752,9 @@ SUITES = [
     # 28 November 2026 (owner, of the estate from the air opening the rooms: "this photo is all fuzzy"): a
     # photograph cropped to fill a taller box is fetched for the width it is drawn at, not its box's.
     "test_cover_photo_sizes",
+    # 29 November 2026 (owner, of the home page: "hard to see these drop downs"): the header's white over a
+    # photograph reached the dropdown panel's links, white on cream; navy now, whatever the header is doing.
+    "test_subnav_legible",
     # 27 November 2026 (owner: yes to a shorter footer on a phone): Visit and Help each a button over its list
     # below 600px, the newsletter on one row, the drawing smaller; 1,955px to about 1,224 on every page.
     "test_footer_on_a_phone",

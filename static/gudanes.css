@@ -4398,6 +4398,13 @@ main .g-hero p, main td p, main th p{ max-width: none; }
 }
 .g .g-subnav a:hover{ background: rgba(196,160,106,.2); }
 .g .g-subnav a:focus-visible{ outline: 2px solid var(--gilt); outline-offset: -2px; }
+/* 29 Nov 2026 (owner, with a screenshot of the home page: "hard to see these drop downs"). Over a photograph the
+   header's links are white (body.has-hero .g-top:not(.is-solid) .g-nav a, .g.has-hero.at-top .g-nav a), and the
+   panel's links are links in the header, so they went white on the panel's cream: Weddings, Private Retreats and
+   Photoshoots all but vanished. The panel is cream whatever the header is doing, so its words are navy whatever
+   the header is doing. The page you are on keeps its gilt (#73562D, which reads on cream), so it is left out.
+   test_subnav_legible holds it. */
+.g .g-subnav a:not([aria-current="page"]){ color: var(--blue-deep) !important; }
 
 /* Below the row breakpoint the panel handles navigation, so the submenu is
    not needed and would only overlap. */
