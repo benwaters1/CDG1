@@ -196,7 +196,7 @@ def _naming_rule(s, anon, conn):
     # being under the Retreats heading and on the retreat's own column of the short comparison.
     s.check("in the comparison: a night, a room and breakfast; a retreat, every meal from the château's chefs",
             "A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days "
-            "given to the brocantes, the restoration and the valley." in page)
+            "given to the brocantes, the restoration, the valley and more." in page)
     s.check("and on the retreat's own column of the short comparison",
             "The full château experience, over three to seven nights." in home)
     s.check("on the page a stray address lands on",

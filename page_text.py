@@ -62,9 +62,10 @@ FR = {
         'L’expérience complète du château, de trois à sept nuits.',
     'The full château experience, over three to seven nights.':
         'L’expérience complète du château, sur trois à sept nuits.',
-    # 29 Nov 2026 (BRIEF-copy-polish-29-nov): the comparison's retreat line, said once and plainly.
-    'A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days given to the brocantes, the restoration and the valley.':
-        'Une nuit : une chambre et le petit-déjeuner. Un séjour : chaque repas préparé par les chefs du château, boissons comprises, et des journées consacrées aux brocantes, à la restauration et à la vallée.',
+    # 29 Nov 2026 (BRIEF-copy-polish-29-nov): the comparison's retreat line, said once and plainly, and still ending
+    # open (owner, 24 Nov: what a retreat holds is "absolutely not limited to that"; test_retreats_end_open).
+    'A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days given to the brocantes, the restoration, the valley and more.':
+        'Une nuit : une chambre et le petit-déjeuner. Un séjour : chaque repas préparé par les chefs du château, boissons comprises, et des journées consacrées aux brocantes, à la restauration, à la vallée et bien plus encore.',
     'Everything you have booked with us — stays, dinners, retreats — in one place. Tell us your email and we will send you a link. No password to remember.':
         'Tout ce que vous avez réservé chez nous — nuits, dîners, séjours — au même endroit. Indiquez votre adresse e-mail et nous vous enverrons un lien. Aucun mot de passe à retenir.',
     'The retreats are held in the middle of this work, not around it —':
@@ -126,9 +127,9 @@ ES = {
         'La experiencia completa del castillo, de tres a siete noches.',
     'The full château experience, over three to seven nights.':
         'La experiencia completa del castillo, durante tres a siete noches.',
-    # 29 Nov 2026 (BRIEF-copy-polish-29-nov): the comparison's retreat line, said once and plainly.
-    'A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days given to the brocantes, the restoration and the valley.':
-        'Una noche: una habitación y el desayuno. Un retiro: cada comida de los chefs del castillo, bebidas incluidas, y días dedicados a las brocantes, la restauración y el valle.',
+    # 29 Nov 2026 (BRIEF-copy-polish-29-nov): the comparison's retreat line, said once and plainly, ending open.
+    'A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days given to the brocantes, the restoration, the valley and more.':
+        'Una noche: una habitación y el desayuno. Un retiro: cada comida de los chefs del castillo, bebidas incluidas, y días dedicados a las brocantes, la restauración, el valle y mucho más.',
     'Everything you have booked with us — stays, dinners, retreats — in one place. Tell us your email and we will send you a link. No password to remember.':
         'Todo lo que ha reservado con nosotros — estancias, cenas, retiros — en un solo lugar. Indíquenos su correo electrónico y le enviaremos un enlace. Sin contraseña que recordar.',
     'The retreats are held in the middle of this work, not around it —':

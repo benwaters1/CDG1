@@ -54,13 +54,15 @@ CHANGES = [
      "Un cumpleaños, un aniversario, un reencuentro o ningún motivo en absoluto: el castillo es suyo durante toda su "
      "estancia, y ningún otro grupo comparte su techo.",
      "If There Is a Reason The château is yours"),
+    # The brief ended this line "the restoration and the valley."; it ends open instead, "the valley and more", because
+    # the owner asked on 24 Nov that every description of what a retreat holds does (test_retreats_end_open).
     ("/workshops",
      "A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days "
-     "given to the brocantes, the restoration and the valley.",
+     "given to the brocantes, the restoration, the valley and more.",
      "Une nuit : une chambre et le petit-déjeuner. Un séjour : chaque repas préparé par les chefs du château, "
-     "boissons comprises, et des journées consacrées aux brocantes, à la restauration et à la vallée.",
+     "boissons comprises, et des journées consacrées aux brocantes, à la restauration, à la vallée et bien plus encore.",
      "Una noche: una habitación y el desayuno. Un retiro: cada comida de los chefs del castillo, bebidas incluidas, "
-     "y días dedicados a las brocantes, la restauración y el valle.",
+     "y días dedicados a las brocantes, la restauración, el valle y mucho más.",
      "with its gourmet chefs, every meal, and drinks included"),
     ("/workshops",
      "What Retreat Guests Say In their own words, after a few days at the château.",
