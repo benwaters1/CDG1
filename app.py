@@ -85434,7 +85434,8 @@ def language_address_for_this_page():
     endpoint = request.endpoint
     in_path = request.environ.get("gudanes.lang_path")
     if in_path and endpoint not in LANGUAGE_PAGES:
-        if endpoint is None or endpoint == "static":
+        # An old address answers for itself, keeping the language (in_the_address_language, 29 Nov 2026).
+        if endpoint is None or endpoint == "static" or endpoint in LEGACY_ENDPOINTS:
             return None
         session["lang"] = in_path
         return redirect(request.full_path.rstrip("?") if request.query_string else request.path, code=302)
@@ -142492,6 +142493,30 @@ def legacy_atelier_target(words):
     return url_for("workshops_public")
 
 
+# The endpoints register_legacy_paths wires, so language_address_for_this_page can let them answer.
+LEGACY_ENDPOINTS = set()
+
+
+def in_the_address_language(path):
+    """`path` at its address in the language the old link was followed in (29 Nov 2026).
+
+    /fr/retreats landed on the English retreats page. language_address_for_this_page sent every /fr/
+    address that is not a language page to its bare address first -- /retreats, the language kept only
+    in the session -- and the old address then answered with /workshops on www, a full address, which
+    language_addresses_on_the_page leaves as it is. A browser holding the cookie got to /fr/workshops in
+    three hops; a search engine, which holds no cookie, ended on English, as /es/retreats did. Now the old
+    address keeps the language itself: /fr/retreats is one 301 to /fr/workshops. With French and Spanish
+    switched off there is no such address, so it goes where it always went, the language kept as before.
+    """
+    code = request.environ.get("gudanes.lang_path") if has_request_context() else None
+    if not code:
+        return path
+    session["lang"] = code
+    if len(languages_offered()) < 2:
+        return path
+    return language_address(path, code)
+
+
 def register_legacy_paths():
     """Wire up LEGACY_PATHS, refusing to shadow anything that already exists.
 
@@ -142513,22 +142538,24 @@ def register_legacy_paths():
             continue
 
         def view(_endpoint=endpoint, _permanent=permanent, **_rest):
-            target = _with_query(at_house_address(url_for(_endpoint)))
+            target = _with_query(at_house_address(in_the_address_language(url_for(_endpoint))))
             return redirect(target, code=301 if _permanent else 302)
 
         name = re.sub(r"[^a-z0-9]+", "_", path.replace("<path:_rest>", "any").lower())
         app.add_url_rule(path, "legacy" + name.rstrip("_"), view)
+        LEGACY_ENDPOINTS.add("legacy" + name.rstrip("_"))
         wired.append(path)
     for path, words in LEGACY_ATELIERS:
         if path in taken:
             continue
 
         def atelier_view(_words=words):
-            return redirect(_with_query(at_house_address(legacy_atelier_target(_words))),
+            return redirect(_with_query(at_house_address(in_the_address_language(legacy_atelier_target(_words)))),
                             code=302)
 
         name = re.sub(r"[^a-z0-9]+", "_", path.lower())
         app.add_url_rule(path, "legacy_atelier" + name.rstrip("_"), atelier_view)
+        LEGACY_ENDPOINTS.add("legacy_atelier" + name.rstrip("_"))
         wired.append(path)
     return wired
 
@@ -142882,7 +142909,9 @@ def not_found(e):
     # against the old addresses -- never a guess at a page of this site.
     plain = request.path.rstrip("/").lower()
     if plain and plain != request.path and plain in LEGACY_LOOKUP:
-        return redirect(_with_query(plain), code=301)
+        # /fr/StayNow keeps its /fr/, so the old address it lands on can keep the language too (29 Nov 2026).
+        in_path = request.environ.get("gudanes.lang_path")
+        return redirect(_with_query(("/" + in_path if in_path else "") + plain), code=301)
     # One of this site's own pages with a slash on the end: /press/, /contact/,
     # /history/. Squarespace printed its links that way, and /press/ alone was
     # asked for 122 times in October and November 2026 and answered "not
