@@ -41,6 +41,59 @@
     return originalFetch(input, init);
   };
 })();
+
+/* ---- The way back, in the home-screen app -------------------------------
+   Installed on a phone the app runs with no browser round it (manifest
+   "display": "standalone"), so it has no back button, and on an iPhone no
+   swipe that can be relied on. The header has one of its own, and whether
+   it shows is decided HERE, before anything is drawn, and written on <html>
+   for the stylesheet: decided at the foot of the page, a phone could paint a
+   long page first and the header would jump as the control arrived.
+
+   Shown only when the page runs as the installed app -- `display-mode:
+   standalone`, or navigator.standalone, which is how an iPhone said so
+   before it understood the media query -- because a browser tab has a back
+   button of its own. data-back on <html> says what it does: "history" when
+   this app has a page behind this one, "home" (a link to the page the app
+   opens on) when it has none, and nothing on that page itself with nothing
+   behind. The sign-in page is not somewhere to go back to: after a session
+   runs out, back would land on it and bounce straight home again. */
+(function () {
+  var d = document.documentElement;
+  var home = {{ url_for('phone_home')|tojson }}, signin = {{ url_for('login')|tojson }};
+  function inApp() {
+    return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+        || window.navigator.standalone === true;
+  }
+  function ours(url) {
+    try {
+      var u = new URL(url, location.href);
+      return u.origin === location.origin && u.pathname !== signin;
+    } catch (e) { return false; }
+  }
+  // Is there a page of this app behind this one? The Navigation API knows
+  // exactly; where a phone has not got it, a same-origin referrer and a
+  // history longer than this page are the best evidence there is.
+  function somewhereBehind() {
+    var nav = window.navigation;
+    if (nav && typeof nav.canGoBack === 'boolean') {
+      if (!nav.canGoBack) return false;
+      var list = nav.entries ? nav.entries() : [];
+      var at = nav.currentEntry ? nav.currentEntry.index : -1;
+      return at > 0 && list[at - 1] ? ours(list[at - 1].url) : true;
+    }
+    return history.length > 1 && !!document.referrer && ours(document.referrer);
+  }
+  function decide() {
+    if (!inApp()) { d.classList.remove('in-app'); d.removeAttribute('data-back'); return; }
+    d.classList.add('in-app');
+    d.setAttribute('data-back',
+                   somewhereBehind() ? 'history' : (location.pathname === home ? '' : 'home'));
+  }
+  decide();
+  // A page brought back from the back-forward cache keeps its old answer.
+  window.addEventListener('pageshow', function (ev) { if (ev.persisted) decide(); });
+})();
 </script>
 </head>
 <body class="staff-shell">
@@ -49,11 +102,27 @@
 {% if user %}
 <header class="topbar">
   <div class="topbar-inner">
+    {# THE WAY BACK, in the home-screen app only. Installed on a phone the app
+       runs with no browser around it (manifest "display": "standalone"), so
+       there is no back button, and on an iPhone no swipe that can be relied
+       on: the owner found no way back at all. Drawn hidden, so a browser tab,
+       which has its own back button, never shows a second one; the script in
+       <head> decides whether this page is the app, before it is drawn. With
+       somewhere in the app behind this page it goes back there; with nothing
+       behind (opened from a notification, say) it is a link to the page the
+       app opens on; on that page itself, with nothing behind, it is not
+       shown. #}
+    <a href="{{ url_for('phone_home') }}" class="app-back" id="app-back" hidden
+       data-home="{{ url_for('phone_home') }}"
+       data-label-back="{{ t('Go back') }}" data-label-home="{{ t('Back to the home screen') }}"
+       aria-label="{{ t('Go back') }}" title="{{ t('Go back') }}">
+      <svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.5 4L6.5 10l6 6"/></svg>
+    </a>
     <button type="button" class="sidebar-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="app-sidebar" onclick="toggleSidebar()">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg>
     </button>
     <div class="brand">
-      <span class="crest">Château de Gudanes</span>
+      <span class="crest"><span class="crest-lead">Château de </span>Gudanes</span>
       <span class="app-name">Staff</span>
     </div>
     {% if user['role'] == 'owner' %}
@@ -374,6 +443,45 @@ document.addEventListener('click', function(ev) {
   var link = ev.target.closest('a');
   if (link && sidebar.contains(link)) closeSidebar();
 });
+
+/* ---- The way back, in the home-screen app ------------------------------
+   Decided in <head> before anything was drawn (see there), and written on
+   <html> as data-back. Here the control itself is brought into line with
+   that -- not hidden, named for what it does -- and given its tap. */
+(function () {
+  var back = document.getElementById('app-back');
+  if (!back) return;
+  var home = back.getAttribute('data-home');
+  function sync() {
+    var d = document.documentElement;
+    var way = d.classList.contains('in-app') ? (d.getAttribute('data-back') || '') : '';
+    back.setAttribute('data-way', way);
+    back.hidden = !way;
+    var label = back.getAttribute(way === 'home' ? 'data-label-home' : 'data-label-back');
+    back.setAttribute('aria-label', label);
+    back.setAttribute('title', label);
+  }
+  back.addEventListener('click', function (ev) {
+    if (back.getAttribute('data-way') !== 'history') return;   // the link home
+    ev.preventDefault();
+    var nav = window.navigation;
+    if (nav && typeof nav.canGoBack === 'boolean') { history.back(); return; }
+    // Without the Navigation API the referrer was only evidence. If going
+    // back does nothing, go home rather than leave a control that does
+    // nothing when tapped. "Nothing" means the page never even began to
+    // leave: beforeunload comes at the start of a step back, before the
+    // network, so a slow connection cannot be mistaken for nowhere to go.
+    var moved = false, mark = function () { moved = true; };
+    ['beforeunload', 'pagehide', 'popstate', 'hashchange'].forEach(function (e) {
+      window.addEventListener(e, mark, {once: true});
+    });
+    history.back();
+    setTimeout(function () { if (!moved) location.href = home; }, 1500);
+  });
+  sync();
+  // After the decision in <head> has been taken again, which was listening first.
+  window.addEventListener('pageshow', function (ev) { if (ev.persisted) sync(); });
+})();
 
 function togglePasswordVisibility(inputId, btn) {
   var input = document.getElementById(inputId);

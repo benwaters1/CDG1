@@ -189,6 +189,9 @@ FR = {
     "Password": "Mot de passe",
     "Change sign-in address": "Changer l'adresse de connexion",
     "Log out": "Déconnexion",
+    # The back control in the staff header, shown only in the home-screen app.
+    "Go back": "Retour",
+    "Back to the home screen": "Retour à l'écran d'accueil",
     "charged in EUR": "débité en EUR",
     "Ariège · French Pyrénées · Restored since 2013":
         "Ariège · Pyrénées françaises · En restauration depuis 2013",
@@ -1171,6 +1174,9 @@ ES = {
     "Password": "Contraseña",
     "Change sign-in address": "Cambiar la dirección de acceso",
     "Log out": "Cerrar sesión",
+    # The back control in the staff header, shown only in the home-screen app.
+    "Go back": "Volver",
+    "Back to the home screen": "Volver a la pantalla de inicio",
     "charged in EUR": "cobrado en EUR",
     "Ariège · French Pyrénées · Restored since 2013":
         "Ariège · Pirineos franceses · En restauración desde 2013",
