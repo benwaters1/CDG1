@@ -197,7 +197,9 @@
             clearly"): each date as its whole stay, first day to last ("5 – 9 December 2026"), one to a line, in the
             card's ink rather than the grey. It was the first day alone, so a guest could not see when it ended. -#}
         {% if rows %}
-        <p class="g-wscard__dates">{% for r in rows[:3] %}<span>{{ date_range(r.session['start_date'], r.session['end_date']) }}</span>{% endfor %}</p>
+        {#- One to a line with <br>, not a <span> each: gudanes.css holds every span in main to the small size
+            (main span:not(...)), so in spans the dates stayed at 15px whatever the paragraph said. -#}
+        <p class="g-wscard__dates">{% for r in rows[:3] %}{{ date_range(r.session['start_date'], r.session['end_date']) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
         {% endif %}
       </div>
       {#- 26 Oct (owner): each retreat's card line, from the deck. -#}

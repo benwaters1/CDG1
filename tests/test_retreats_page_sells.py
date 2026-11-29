@@ -296,7 +296,8 @@ def run():
             continue
         dated += 1
         at = block.find('class="g-wscard__dates"')
-        shown = re.findall(r"<span>(.*?)</span>", block[at:block.find("</p>", at)]) if at > -1 else []
+        inner = block[block.find(">", at) + 1:block.find("</p>", at)] if at > -1 else ""
+        shown = [words(x) for x in re.split(r"<br\s*/?>", inner)] if inner.strip() else []
         want = [m.format_date_range(r["start_date"], r["end_date"]) for r in rows[:3]]
         s.check(f"card {t}: each date from its first day to its last, one to a line", shown == want,
                 detail=f"shows {shown}, should be {want}")

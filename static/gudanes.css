@@ -3094,9 +3094,12 @@ main > .g-sec:last-of-type{ padding-bottom: clamp(48px, 6vw, 84px); }
 .g .g-chip, .g .g-wscard__dates{ font-size: 15px; }   /* was 14 */
 /* 29 Nov 2026 (owner, of Noël's card: "why doesnt it have the full date range very clearly"): each date on a retreat's
    card is its whole stay now ("5 – 9 December 2026"), one to a line, and set to be read: the card's navy and a step
-   up, where it was the first day alone in small grey. */
-.g .g-wscard__dates{ font-size: 18px; font-weight: 500; line-height: 1.4; color: var(--blue-deep); }
-.g .g-wscard__dates span{ display: block; }
+   up, where it was the first day alone in small grey. The same day (owner: "make the dates larger theyre tiny"):
+   18px was still small print under a 42px name, so the dates are a heading of their own now, the card-heading
+   size in the name's own face. (The 18px had never shown: each date was in a <span>, and main span:not(...) below
+   holds every span to the small size. They are one to a line with <br> now, so the paragraph's size is theirs.) */
+.g .g-wscard__dates{ font-family: var(--display); font-size: var(--t-h3); font-weight: 500; line-height: 1.2;
+  color: var(--blue-deep); }
 .g .g-quote-band__t{ font-size: var(--t-h2); }
 .g .g-gloss__word{ font-size: var(--t-h2); }  /* was 44 */
 
