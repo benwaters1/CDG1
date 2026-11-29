@@ -46,7 +46,7 @@ WEDDING_ORDER = [
     "The Whole Château, Not a Room In It",
     "All Inclusive",
     "A Wedding in a Château",
-    "Weddings at Gudanes",
+    "Candlelight and Long Tables",   # "Weddings at Gudanes" until the copy polish, 29 Nov 2026
     "How Many, and Where",
     "A Church Ceremony, If You Wish",
     "At the Château’s Tables",
@@ -180,7 +180,10 @@ def run():
     s.section("7A. All Inclusive, in four groups")
     incl = section(wed, "g-wed-incl")
     s.check("the section is there", bool(incl))
-    s.check("for every day of the wedding", "All inclusive, for every day of your wedding." in visible_text(incl))
+    # 29 Nov 2026 (copy polish): the heading already says All Inclusive, so the line under it says what is.
+    s.check("for every day of the wedding",
+            "The meals, the drinks and the flowers, for every day of your wedding." in visible_text(incl)
+            and "All inclusive, for every day" not in visible_text(incl))
     groups, photos = groups_of(incl)
     s.check("four groups, in the brochure's order", list(groups) == list(GROUPS), detail=str(list(groups)))
     for name, items in GROUPS.items():

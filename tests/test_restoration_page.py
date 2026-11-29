@@ -72,7 +72,7 @@ def run():
             "what is believed to be the château as it once was, beside the bridge that can still be seen "
             "from the window" in said)
     at = {k: page.find(k) for k in ("Why the Walls Stay", 'id="paintings"', 'id="how"')}
-    s.check("it comes after Why the Walls Stay and before Restoring the Château",
+    s.check("it comes after Why the Walls Stay and before The Family’s Own Work",
             -1 not in at.values() and at["Why the Walls Stay"] < at['id="paintings"'] < at['id="how"'],
             detail=str(at))
 
@@ -99,7 +99,7 @@ def run():
     medallion = [x for x in every if MEDALLION in x or MEDALLION_ASSET in x]
     s.check("the medallion by the ladder is on the page once, in the new section",
             len(medallion) == 1 and any(MEDALLION in x for x in srcs), detail=str(medallion))
-    s.check("and the second half of Restoring the Château has a photograph of its own",
+    s.check("and the second half of The Family’s Own Work has a photograph of its own",
             len(re.findall(r'class="g-sp[^"]*">\s*<div class="g-sp__text">\s*<ul class="g-how">', page)) == 2
             and "img/retreats/restorer-painted-wall" in _section(page, "how"))
 

@@ -91,8 +91,9 @@ def run():
                         "gourmet chefs" in retreat and "every meal, and drinks included" in retreat, detail=retreat[:200])
 
             table = _block(pages["/workshops"], 'id="compare"', "</section>")
-            s.check("/workshops: above the table, the retreat's every meal, and drinks included",
-                    "every meal, and drinks included" in visible_text(table))
+            # 29 Nov 2026 (copy polish): the line above the table says it once, "every meal from the château's chefs".
+            s.check("/workshops: above the table, the retreat's every meal from the chefs, drinks included",
+                    "every meal from the château’s chefs, drinks included" in visible_text(table))
             s.check("/workshops: the table calls the night a room and breakfast",
                     '<span class="g-vs__t">Room and breakfast</span>' in table and "a room and breakfast." in visible_text(table))
             meals = re.search(r'<th scope="row">Lunch and dinner</th><td>(.*?)</td><td class="g-vs__full">(.*?)</td>', table, re.S)

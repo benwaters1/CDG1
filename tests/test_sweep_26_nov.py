@@ -192,8 +192,11 @@ def _naming_rule(s, anon, conn):
     home = m.app.test_client().get("/").get_data(as_text=True)
     s.check("under La Vie de Château on the home page",
             re.search(r'id="full-h">La Vie de Château</h2>\s*<p class="g-full__p"><em>' + FULL, home) is not None)
-    s.check("in the comparison: a night, a room and breakfast; a retreat, the full château experience",
-            "A night: a room and breakfast. A retreat: the full château experience" in page)
+    # 29 Nov 2026 (BRIEF-copy-polish-29-nov): the comparison's line names what a retreat holds instead, the phrase
+    # being under the Retreats heading and on the retreat's own column of the short comparison.
+    s.check("in the comparison: a night, a room and breakfast; a retreat, every meal from the château's chefs",
+            "A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days "
+            "given to the brocantes, the restoration and the valley." in page)
     s.check("and on the retreat's own column of the short comparison",
             "The full château experience, over three to seven nights." in home)
     s.check("on the page a stray address lands on",

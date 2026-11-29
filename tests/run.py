@@ -781,6 +781,9 @@ SUITES = [
     "test_reach_and_allergies",
     # And the small things said wrong: here now, breakfast's two counts, bare x buttons, words.
     "test_said_plainly",
+    # 29 November 2026 (owner: "a little bit" of another house's discipline): nine headings and openers, one clear
+    # line per section, nothing said twice, in all three languages.
+    "test_copy_polish_29_nov",
 ]
 
 

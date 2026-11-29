@@ -84,7 +84,7 @@ PAGES = {
     ],
     "/restoration": [
         ("As We Found It: the fifteen as a contact sheet", r'class="g-bande g-bande--contact', 1),
-        ("Restoring the Chateau: the long list in two halves, each beside a photograph", r'class="g-sp[^"]*">\s*<div class="g-sp__text">\s*<ul class="g-how">', 2),
+        ("The Family's Own Work: the long list in two halves, each beside a photograph", r'class="g-sp[^"]*">\s*<div class="g-sp__text">\s*<ul class="g-how">', 2),
         ("The Work, Room by Room: a slider", r'aria-label="The work, room by room"', 1),
         ("The Wallpaper: framed, and in a museum mount", r'<div class="g-pair"><figure class="g-cadre g-cadre--rect.*?<figure class="g-pp ', 1),
         ("Then and Now keeps its three sliders", r'data-slider', 3),
