@@ -46,6 +46,14 @@
     </div>
   </div>
 
+  {# THE GUEST DOES IT, on the house's phone (28 Nov 2026): what the booking
+     says filled in, the rest theirs to type, and their signature. Typing it in
+     yourself is still here, underneath, for a guest with no time for it. #}
+  {% set dk_kind = 'channel' if st.channel else ('workshop' if st.kind == 'workshop' else 'booking') %}
+  <p style="margin:8px 0;"><a href="{{ url_for('desk_checkin', kind=dk_kind, stay_id=st.booking['ota_reservation_id'] if st.channel else st.booking['id']) }}" class="btn-primary">Hand them your phone</a>
+    <span class="upload-hint">They check what the booking says, fill in the rest and sign.</span></p>
+  <details>
+  <summary class="small-link">Or type a fiche in yourself</summary>
   <form method="post" action="{{ url_for('add_channel_police_fiche', reservation_id=st.booking['ota_reservation_id']) if st.channel else (url_for('add_workshop_police_fiche', registration_id=st.booking['id']) if st.kind == 'workshop' else url_for('add_police_fiche', booking_id=st.booking['id'])) }}"
         class="upload-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -126,6 +134,7 @@
     </div>
     <button type="submit" class="btn-mini" style="margin-top:8px;">Add to the register</button>
   </form>
+  </details>
 
   {% if st.fiches %}
   <div class="table-wrap" style="margin-top:10px;">
@@ -202,7 +211,7 @@
       <td>{{ r['departure_date']|date_short }}</td>
       <td>{% if r['french'] %}<span class="upload-hint">not needed</span>
         {% elif r['signed_at'] %}<span class="mini-status status-confirmed">signed</span><br><span class="upload-hint">{{ r['signed_at']|house_day|date_short }}{% if r['signature_kind'] == 'typed' %}, typed{% endif %}</span>
-        {% else %}<a href="{{ url_for('register_sign_at_desk', kind=r['kind'], fiche_id=r['id']) }}" class="btn-mini">Sign at the desk</a>{% endif %}</td>
+        {% else %}<a href="{{ url_for('desk_checkin', kind=r['kind'], stay_id=r['stay_id']) }}" class="btn-mini">Hand them the phone to sign</a>{% endif %}</td>
       <td>{% if r['id_checked_at'] %}<span class="mini-status status-confirmed">seen</span><br><span class="upload-hint">{{ r['id_checked_at']|house_day|date_short }}{% if r['id_checked_by'] %}, {{ r['id_checked_by'] }}{% endif %}</span>
         {% else %}<form method="post" action="{{ url_for('register_passport_seen', kind=r['kind'], fiche_id=r['id']) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
