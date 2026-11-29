@@ -3092,6 +3092,11 @@ main > .g-sec:last-of-type{ padding-bottom: clamp(48px, 6vw, 84px); }
    be different — but these were components inventing sizes one or two points
    from an existing step, which reads as drift rather than hierarchy. */
 .g .g-chip, .g .g-wscard__dates{ font-size: 15px; }   /* was 14 */
+/* 29 Nov 2026 (owner, of Noël's card: "why doesnt it have the full date range very clearly"): each date on a retreat's
+   card is its whole stay now ("5 – 9 December 2026"), one to a line, and set to be read: the card's navy and a step
+   up, where it was the first day alone in small grey. */
+.g .g-wscard__dates{ font-size: 18px; font-weight: 500; line-height: 1.4; color: var(--blue-deep); }
+.g .g-wscard__dates span{ display: block; }
 .g .g-quote-band__t{ font-size: var(--t-h2); }
 .g .g-gloss__word{ font-size: var(--t-h2); }  /* was 44 */
 

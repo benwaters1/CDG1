@@ -26,7 +26,9 @@ replaced it:
   reserves it, then the per-night figure. Nothing says "a night" above what
   is included. "10% reserves your place" (the retreat's own percent) on every
   card -- and on a date inside the balance window, where the whole amount is
-  taken at booking, the truth instead (reserve_line).
+  taken at booking, the truth instead (reserve_line). Since 29 Nov (owner)
+  the card's line is "All inclusive" alone, and its dates are each whole stay,
+  first day to last; the itemised line stays under each date.
 
   THE LOUNGE. Wherever the pool and the tennis court are offered, a glass of
   wine in the lounge (owner, the same day).
@@ -111,7 +113,8 @@ def run():
 
     conn = db()
     today = m.house_today()
-    offer = [w for w, _ in m.workshops_on_offer(conn, today)]
+    on_offer = m.workshops_on_offer(conn, today)
+    offer = [w for w, _ in on_offer]
     conn.close()
     kinds = {w["title"]: kind_of(w["title"]) for w in offer}
     s.check("there are retreats on offer to look at", bool(offer),
@@ -224,9 +227,13 @@ def run():
                     detail=f"included at {inc}, price at {price}")
             s.check(f"{kind_name} {t}: nothing says 'a night' above it", inc > -1 and "a night" not in words(block[:inc]),
                     detail=words(block[:inc])[-120:])
-            if w is not None:
+            line = words(block[block.find(">", inc) + 1:block.find("</p>", inc)]) if inc > -1 else ""
+            if kind_name == "card":
+                # 29 Nov 2026 (owner: "it should just say all inclusive"): the card says only that, as the home
+                # page's Retreats card does; what it is, retreat by retreat, is said under each date (below).
+                s.check(f"card {t}: says All inclusive, and only that", line == "All inclusive", detail=line)
+            elif w is not None:
                 tx, ex = flags(w)
-                line = words(block[block.find(">", inc) + 1:block.find("</p>", inc)])
                 s.check(f"{kind_name} {t}: every meal and the wine", line.startswith("Every meal"), detail=line)
                 s.check(f"{kind_name} {t}: transfers only where it has them", ("transfers" in line) == tx, detail=line)
                 s.check(f"{kind_name} {t}: excursions only where it has them", ("excursions" in line) == ex, detail=line)
@@ -279,8 +286,26 @@ def run():
     s.check("Seven Starry Nights' opening paragraph", LOUNGE in starry and
             "the rare luxury of having nowhere else to be" in starry, detail=starry[-200:])
 
+    s.section("Each card's dates are the whole stay (owner, 29 Nov: \"why doesnt it have the full date range\")")
+    sittings = {w["title"]: rows for w, rows in on_offer}
+    dated = 0
+    for block in cards:
+        t = words((re.search(r'<h3 class="g-wscard__name">(.*?)</h3>', block, re.S) or re.match("", "")).group(0))
+        rows = sittings.get(t) or []
+        if not rows:
+            continue
+        dated += 1
+        at = block.find('class="g-wscard__dates"')
+        shown = re.findall(r"<span>(.*?)</span>", block[at:block.find("</p>", at)]) if at > -1 else []
+        want = [m.format_date_range(r["start_date"], r["end_date"]) for r in rows[:3]]
+        s.check(f"card {t}: each date from its first day to its last, one to a line", shown == want,
+                detail=f"shows {shown}, should be {want}")
+        s.check(f"card {t}: and a range, not a single day", all(" – " in x for x in shown), detail=str(shown))
+    s.check("there were dated cards to read", dated > 0)
+
     s.section("A wine tasting, on every retreat (owner, 23 Nov: \"also include wine tasting for all 3 workshops\")")
-    for kind_name, found, inc_cls in (("card", cards, "g-wscard__inc"), ("date", dates, "g-sit__inc")):
+    # The cards say All inclusive since 29 Nov (owner); each date below still names the wine tasting.
+    for kind_name, found, inc_cls in (("date", dates, "g-sit__inc"),):
         for block in found:
             inc = block.find(f'class="{inc_cls}"')
             line = words(block[block.find(">", inc) + 1:block.find("</p>", inc)]) if inc > -1 else ""
