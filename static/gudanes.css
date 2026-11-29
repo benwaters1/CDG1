@@ -12741,10 +12741,14 @@ body.at-top.has-hero .g-top .g-nav a.is-here, body.at-top.has-hero .g-top .g-nav
    French links fit with 35px to spare. The row may run that far in those two languages only; the fold is still the
    answer on a laptop too narrow for it. */
 html[lang="fr"] .g-top__in, html[lang="es"] .g-top__in{ max-width: max(var(--wrap), 1320px); }
-/* 26 Nov 2026: the bathrooms in rows of four (eight beneath the lead): two across on a phone, four from 40rem. */
-.g .g-baths__row--4{ grid-template-columns: repeat(2, minmax(0, 1fr)); margin: var(--s3) 0 0; }
-.g .g-baths__row--4:last-of-type{ margin-bottom: var(--s6); }
-@media (min-width: 40rem){ .g .g-baths__row--4{ grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* 26 Nov 2026: the bathrooms in rows of four (eight beneath the lead): two across on a phone, four from 40rem.
+   29 Nov 2026 (owner, of /fr/book: "this needs fixing too the layout"): five photographs beneath the lead, one of
+   them wide, are six places, which four columns cannot fill: the second row was two in the middle with a gap either
+   side. One grid of three fills two rows exactly (the wide one and the monogram basin; then three), and on a phone
+   two across fills three (the wide one across, then two and two). Each photograph is a third of the row, about
+   384px at 1,216: larger than the quarter it was, well short of the half-width the upright pair was refused at. */
+.g .g-baths__row--3{ grid-template-columns: repeat(2, minmax(0, 1fr)); margin: var(--s3) 0 var(--s6); }
+@media (min-width: 40rem){ .g .g-baths__row--3{ grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .g .g-baths__f--wide{ grid-column: 1 / -1; }
 .g .g-baths__f--wide .g-baths__img{ aspect-ratio: auto; height: 100%; }
 @media (min-width: 40rem){ .g .g-baths__f--wide{ grid-column: span 2; } }

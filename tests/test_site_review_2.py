@@ -37,6 +37,7 @@ What is held:
     say what she wrote -- in a database that already had the old words.
 """
 import html as htmllib
+import os
 import re
 from datetime import date
 
@@ -490,6 +491,22 @@ def _book_cards(s, anon):
     s.check("and five beneath it: six in all, each once",
             len(baths & set(shown)) >= 4 and len(shown) == 6 and len(set(shown)) == 6,
             detail=str(shown))
+    # 29 Nov 2026 (owner, of /fr/book: "this needs fixing too the layout"): two photographs sat in the middle of a row
+    # of four with a gap either side. The photographs beneath the lead are ONE grid, three across from 40rem and two on
+    # a phone, and the places they take (the wide one two) are a whole number of rows in both: no row is ever short.
+    # On /workshops too, which draws the same section.
+    css = open(os.path.join(_harness.ROOT, "static", "gudanes.css"), encoding="utf-8").read()
+    s.check("the bathrooms' grid is two across on a phone and three from 40rem",
+            ".g .g-baths__row--3{ grid-template-columns: repeat(2, minmax(0, 1fr));" in css
+            and "@media (min-width: 40rem){ .g .g-baths__row--3{ grid-template-columns: repeat(3, minmax(0, 1fr)); } }" in css)
+    for where, html in (("/book", page), ("/workshops", anon.get("/workshops").get_data(as_text=True))):
+        b_at = html.find('<section class="g-sec g-baths-sec"')
+        b_sec = html[b_at:html.find("</div></section>", b_at)] if b_at != -1 else ""
+        grids = re.findall(r'<div class="g-baths__row([^"]*)"', b_sec)
+        places = len(re.findall(r'<figure class="g-baths__f', b_sec)) + len(re.findall(r'g-baths__f--wide', b_sec))
+        s.check(f"{where}: the bathrooms beneath the lead are one grid of three, and fill it",
+                grids == [" g-baths__row--3"] and places and places % 3 == 0 and places % 2 == 0,
+                detail=f"grids {grids}, {places} places")
     points = re.findall(r'<li class="g-baths__pt">.*?<svg', sec, re.S)
     s.check("the owner's eight points, each with its drawing", len(points) == 8, detail=f"{len(points)}")
     words = visible_text(sec)

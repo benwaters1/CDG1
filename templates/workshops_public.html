@@ -291,11 +291,12 @@
     </header>
     <figure class="g-baths__lead">{{ pic(BATH_PHOTOS[BATH_LEAD][0], BATH_PHOTOS[BATH_LEAD][1], sizes='(min-width: 56rem) 62vw, 100vw', cls='g-baths__img g-baths__img--lead') }}</figure>
   </div>
-  {#- 26 Nov 2026 (owner: "i want more bathroom photos"): two rows of four where there was one of three. -#}
+  {#- 26 Nov 2026 (owner: "i want more bathroom photos"): two rows of four where there was one of three. 29 Nov: one
+      grid of three across, two on a phone, so no row is left short (_room_photos.html, BATH_ROWS). -#}
   {%- for _row in BATH_ROWS %}
-  <div class="g-baths__row g-baths__row--4">
+  <div class="g-baths__row g-baths__row--3">
     {%- for _i in _row %}
-    <figure class="g-baths__f{{ ' g-baths__f--wide' if _i == 5 else '' }}">{{ pic(BATH_PHOTOS[_i][0], BATH_PHOTOS[_i][1], sizes='(min-width: 40rem) 50vw, 100vw' if _i == 5 else '(min-width: 40rem) 25vw, 50vw', cls='g-baths__img') }}</figure>
+    <figure class="g-baths__f{{ ' g-baths__f--wide' if _i == 5 else '' }}">{{ pic(BATH_PHOTOS[_i][0], BATH_PHOTOS[_i][1], sizes='(min-width: 40rem) 66vw, 100vw' if _i == 5 else '(min-width: 40rem) 33vw, 50vw', cls='g-baths__img') }}</figure>
     {%- endfor %}
   </div>
   {%- endfor %}
