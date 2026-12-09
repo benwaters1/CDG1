@@ -767,6 +767,8 @@ SUITES = [
     # 26 November 2026, Microsoft 365 on the owner home: a reply kept in any inbox's Sent Items answers
     # an email in any other; who wrote each flag, guests first.
     "test_inbox_replies_everywhere",
+    # A draft left in a house mailbox's own Drafts, never sent (9 Dec 2026).
+    "test_mailbox_drafts",
     # 27 November 2026 (owner: "I don't want all the emails on there" -- "just a notification of guest
     # replies"): the inbox panel off the owner home, and one notification an email from a guest the app knows.
     "test_guest_reply_notice",

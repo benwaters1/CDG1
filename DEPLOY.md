@@ -1016,13 +1016,42 @@ scheduler needed. Flagged emails show up at **Management → Inbox Flags**.
 Without these four variables set, that page just says it isn't connected
 yet — nothing else in the app changes.
 
-**What it can see and do:** read-only, and deliberately minimal. It never
-sends, deletes, moves, or modifies anything in the mailbox — it only lists
-recent Inbox and Sent Items messages to check whether an inbound email
-already got a reply, and reads the subject line and a short preview to look
-for a price or date worth comparing against real data. The full body of an
-email is never fetched or stored — only the sender, subject, and a short
-preview, and only for the messages that actually get flagged.
+**What it can see and do:** the scan is read-only, and deliberately minimal.
+It only lists recent Inbox and Sent Items messages to check whether an
+inbound email already got a reply, and reads the subject line and a short
+preview to look for a price or date worth comparing against real data. The
+full body of an email is never fetched or stored — only the sender, subject,
+and a short preview, and only for the messages that actually get flagged.
+
+The one thing the app ever writes into a mailbox is a draft, and only when
+somebody asks for one (below). It never sends, deletes, or moves anyone's
+mail. The one exception to "deletes": a reply draft Outlook started and then
+refused to fill in is taken out again, so an empty half-reply is not left in
+Drafts looking like somebody's abandoned work.
+
+### Drafts in a house mailbox
+
+**Website & Email → Draft in an Inbox** writes a reply (or a new email) and
+leaves it in that inbox's own Drafts folder, threaded to the guest's email,
+for whoever looks after the inbox to read and send from the right address.
+Nothing is sent from the app. The owner can use every watched inbox; anybody
+else with the Website & Email area cannot use accounts@ (the same rule as
+reading).
+
+It needs one more permission on the same app registration:
+
+1. **portal.azure.com** → App registrations → the mail app ("Gudanes
+   Dashboard Mail Reader") → **API permissions** → **Add a permission** →
+   **Microsoft Graph** → **Application permissions** → check
+   **Mail.ReadWrite** → **Add permissions**
+2. **Grant admin consent for [your organization]** → confirm.
+3. Nothing else: the Application Access Policy from step 6 above still holds
+   the app to the mailboxes in GudanesInboxScanMailboxes, for writing as well
+   as reading. Mail.Read can stay; Mail.ReadWrite includes it.
+
+Until it is granted, Microsoft refuses and the page says so in Microsoft's
+words; what was written is kept on the page. A token already issued keeps
+its old permissions for up to an hour, so allow that long after granting.
 
 ---
 

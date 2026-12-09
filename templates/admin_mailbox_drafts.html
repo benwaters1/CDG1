@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Draft in an Inbox{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>Draft in an Inbox</h1>
+  <a href="{{ url_for('admin_inbox_flags') }}" class="btn-mini">Inbox Flags</a>
+</div>
+<p class="pay-disclaimer" style="margin-top:-10px;">Write a reply, or a new email, and it is left in that inbox's own Drafts folder, so whoever looks after the inbox finds it there, reads it and sends it from the right address. Nothing is ever sent from here.</p>
+
+{% if left %}
+<div class="detail-card" style="max-width:680px; border-left:3px solid var(--gold); margin-bottom:16px;" data-draft-left>
+  <strong>{{ 'A reply' if left.reply else 'A new email' }}{% if left.subject %}, "{{ left.subject }}",{% endif %} is in {{ left.mailbox }}'s Drafts.</strong>
+  <p class="upload-hint" style="margin-top:6px;">It has not been sent.{% if left.web_link %} <a href="{{ left.web_link }}" target="_blank" rel="noopener">Open it in Outlook</a>.{% endif %}</p>
+</div>
+{% endif %}
+
+{% if not connected %}
+<div class="detail-card" style="max-width:680px; border-left:3px solid var(--gold);" data-not-connected>
+  <strong>Not connected yet.</strong>
+  <p class="upload-hint" style="margin-top:6px;">The house's inboxes are not linked to the app, so there is nowhere to leave a draft. Linking them is a one-off job (DEPLOY.md, "Microsoft Graph inbox monitoring").</p>
+</div>
+{% elif not boxes %}
+<p class="upload-hint" data-no-inboxes>There is no inbox here you can leave a draft in.</p>
+{% else %}
+
+<form method="get" action="{{ url_for('admin_mailbox_drafts') }}" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:14px;">
+  <div>
+    <label for="md-mailbox" class="upload-hint">Inbox</label><br>
+    <select id="md-mailbox" name="mailbox" onchange="this.form.submit()">
+      {% for b in boxes %}<option value="{{ b }}" {{ 'selected' if b == mailbox }}>{{ b }}</option>{% endfor %}
+    </select>
+  </div>
+  {# A search of the mailbox at Microsoft, to find the email a reply answers --
+     not a filter over a list this app holds, so not list_view(). #}
+  <div>
+    <label for="md-find" class="upload-hint">Find an email in it</label><br>
+    <input id="md-find" type="search" name="find" value="{{ find }}" placeholder="a name, an address, a subject">
+  </div>
+  <button type="submit" class="btn-mini">Show</button>
+</form>
+
+<form method="post" action="{{ url_for('admin_mailbox_drafts') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="mailbox" value="{{ mailbox }}">
+
+  <fieldset style="border:0; padding:0; margin:0 0 14px;">
+    <legend class="upload-hint">Answering</legend>
+    {% if why %}
+    <div class="flash flash-error" style="margin-bottom:10px;" data-inbox-unread>{{ mailbox }} could not be read: {{ why }}</div>
+    {% endif %}
+    <label class="checkbox-row"><input type="radio" name="reply_to" value="" {{ 'checked' if not kept.reply_to }}> <span>Nothing: a new email</span></label>
+    {% if messages %}
+    <ul style="list-style:none; padding:0; margin:6px 0 0;" data-inbox-list>
+      {% for msg in messages %}
+      {% set sender = ((msg['from'] or {})['emailAddress'] or {}) %}
+      <li style="margin-bottom:6px;">
+        <label class="checkbox-row">
+          <input type="radio" name="reply_to" value="{{ msg['id'] }}" {{ 'checked' if kept.reply_to == msg['id'] }}>
+          <span><strong>{{ msg['subject'] or '(no subject)' }}</strong><br>
+          <span class="upload-hint">{{ sender['name'] or sender['address'] }}{% if sender['address'] and sender['name'] %} &lt;{{ sender['address'] }}&gt;{% endif %}{% if msg['receivedDateTime'] %} · {{ local_datetime_str(msg['receivedDateTime']) }}{% endif %}</span><br>
+          <span class="upload-hint">{{ (msg['bodyPreview'] or '')[:160] }}</span></span>
+        </label>
+      </li>
+      {% endfor %}
+    </ul>
+    {% elif messages is not none %}
+    <p class="upload-hint">{% if find %}Nothing in {{ mailbox }} matches "{{ find }}".{% else %}{{ mailbox }}'s inbox is empty.{% endif %}</p>
+    {% endif %}
+  </fieldset>
+
+  <details class="refund-box" style="margin-bottom:14px;" {{ 'open' if kept.to or kept.cc or kept.subject }}>
+    <summary>Who it goes to (a new email, or to change a reply's)</summary>
+    <label for="md-to" class="upload-hint">To</label>
+    <input id="md-to" type="text" name="to" value="{{ kept.to or '' }}" style="width:100%;" placeholder="Blank on a reply: it goes back to whoever wrote">
+    <label for="md-cc" class="upload-hint">Cc</label>
+    <input id="md-cc" type="text" name="cc" value="{{ kept.cc or '' }}" style="width:100%;">
+    <label for="md-subject" class="upload-hint">Subject (a new email)</label>
+    <input id="md-subject" type="text" name="subject" value="{{ kept.subject or '' }}" maxlength="255" style="width:100%;">
+  </details>
+
+  <label for="md-text" class="upload-hint">What it says{% if signature %} (sign it as {{ signature }}){% endif %}</label>
+  <textarea id="md-text" name="text" rows="12" style="width:100%;" required>{{ kept.text or '' }}</textarea>
+  <p class="upload-hint">A blank line starts a new paragraph. It is put above the email being answered, as Outlook does.</p>
+  <button type="submit" class="btn-mini">Leave in {{ mailbox }}'s Drafts</button>
+</form>
+{% endif %}
+
+{% endblock %}
