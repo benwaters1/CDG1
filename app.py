@@ -10313,6 +10313,8 @@ def init_db():
     # And that line, its beds and its words as the owner gave them on 29 November
     # (two double beds), once, after the line above so a fresh database gets both.
     apply_room_marie_curie_2026_11_29(conn)
+    # And "Queen" out of that line (owner, 9 December), once, after 29 November's.
+    apply_room_marie_curie_line_2026_12_09(conn)
     # "The house" out of the booking terms and the tour's description (the
     # owner's words rule of 9 November), once, where the words are unchanged.
     apply_no_house_2026_11_24(conn)
@@ -69641,6 +69643,81 @@ def apply_room_marie_curie_2026_11_29(conn):
     conn.commit()
     if changed:
         log_line(f"[rooms] La Chambre Marie Curie, two double beds and its line, 29 November: {changed} field(s)")
+    return changed
+
+
+# LA CHAMBRE MARIE CURIE'S LINE, WITHOUT "QUEEN" (9 December 2026). The owner's
+# standing instruction replaces the 29 November wording: the line under the
+# title is "The Twin Room (Ground Floor)", with no "Queen" anywhere. Only the
+# line moves, and only where it still reads exactly what 29 November wrote, so
+# a line the owner has typed in Admin > Rooms since is left as it is (and if
+# this one was typed there first, there is nothing to move). The beds were
+# right and stay two doubles; the name stays, because Booking.com, the rates
+# and the photographs are matched on it.
+#
+# Its French and Spanish are the owner's words too, and they go into the
+# translation memory as 'approved', which the translation job never overwrites.
+# That is where the rest of this room's French and Spanish is kept (its beds,
+# "Deux lits doubles", come from there), and it has to be written over rather
+# than left to the job: the memory holds a machine translation of the new
+# English already, from when the room's name was printed as its title, in
+# words nobody chose. They are filed against the room's own page, so the purge
+# of what was read off a guest's own page passes them by. Not in page_text.py:
+# a key there must be on a page the suite can reach, and a room's line is the
+# house's data, there only on a database that holds the room.
+#
+# Once, by a flag, after the 29 November update so a fresh database ends here too.
+ROOM_MARIE_CURIE_LINE_2026_12_09 = {
+    "name": "The Twin Room (Ground Floor)",
+    # (what 29 November wrote, what the owner has now)
+    "website_label": ("The Queen Twin Room (Ground Floor)", "The Twin Room (Ground Floor)"),
+    # {language: {the English as the page prints it: what a guest reads}}. The
+    # page's title is one run of text with the house's name after it, so it is
+    # filed whole. The French title is "Réserver" and the room's own name
+    # (book_room.html, title_fr), so it carries no line to translate.
+    "translations": {
+        "fr": {
+            "The Twin Room (Ground Floor)": "La chambre twin (rez-de-chaussée)",
+        },
+        "es": {
+            "The Twin Room (Ground Floor)": "La habitación con dos camas dobles (planta baja)",
+            "Book La Chambre Marie Curie, The Twin Room (Ground Floor) — Château de Gudanes":
+                "Reservar La Chambre Marie Curie, la habitación con dos camas dobles (planta baja) — Château de Gudanes",
+        },
+    },
+}
+
+
+def apply_room_marie_curie_line_2026_12_09(conn):
+    """Once: "Queen" out of La Chambre Marie Curie's line, and the owner's
+    French and Spanish for the new one. Returns rooms changed (0 or 1)."""
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = 'room_marie_curie_line_2026_12_09'").fetchone():
+        return 0
+    name = ROOM_MARIE_CURIE_LINE_2026_12_09["name"]
+    was, now = ROOM_MARIE_CURIE_LINE_2026_12_09["website_label"]
+    changed = conn.execute(
+        "UPDATE rooms SET website_label = ? WHERE name = ? AND TRIM(COALESCE(website_label, '')) = ?",
+        (now, name, was)).rowcount
+    stamp = datetime.now(timezone.utc).isoformat()
+    room = conn.execute("SELECT id FROM rooms WHERE name = ?", (name,)).fetchone()
+    seen = f"/book/{room[0]}" if room else "/book"
+    written = 0
+    for lang, lines in ROOM_MARIE_CURIE_LINE_2026_12_09["translations"].items():
+        for source, said in lines.items():
+            conn.execute(
+                """INSERT INTO page_translations
+                       (source_text, lang, translated, status, seen_on, created_at, translated_at)
+                   VALUES (?, ?, ?, 'approved', ?, ?, ?)
+                   ON CONFLICT(source_text, lang) DO UPDATE SET
+                       translated = excluded.translated, status = 'approved',
+                       seen_on = excluded.seen_on, translated_at = excluded.translated_at""",
+                (source, lang, said, seen, stamp, stamp))
+            written += 1
+    conn.execute("INSERT INTO app_settings (key, value) VALUES ('room_marie_curie_line_2026_12_09', ?)",
+                 (stamp,))
+    conn.commit()
+    log_line("[rooms] La Chambre Marie Curie's line, without Queen, 9 December: "
+             f"{changed} room(s), {written} translation(s) approved")
     return changed
 
 
