@@ -14,6 +14,8 @@ Held here:
     the design side as a whole file, so a handover that brings the old banner
     back goes red here.
 """
+import re
+
 from _harness import Suite, db, keep_rows, visible_text
 import _harness
 
@@ -84,6 +86,11 @@ def run():
     s.check("Stay's banner is the two beds side by side under the new wallpaper",
             TWO_BEDS in hero, detail=hero[:200])
     s.check("not the blue bedroom with its peeling paper", "blue-bedroom" not in hero)
+    # 29 Nov (owner: "why didnt u change this photo to the one on the homepage ... of the 2 beds"; "two beds in both").
+    at = stay.find(f'id="room-{room["id"]}"')
+    first_img = re.search(r'<img\b[^>]*\ssrc="([^"]*)"', stay[at:stay.find("</article>", at)]) if at != -1 else None
+    s.check("and the Family Suite's card on Stay leads with the same two beds, as the home page's card does",
+            bool(first_img) and TWO_BEDS in first_img.group(1), detail=first_img.group(1) if first_img else "no card")
     conn.close()
     return s
 

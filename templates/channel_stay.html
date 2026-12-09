@@ -62,6 +62,10 @@
     {% else %}
       <p class="upload-hint">None yet. The online check-in makes one for a guest who is not French; or record it from <a href="{{ url_for('channel_stays_page', q=stay['reservation_number'], when='all') }}">the Booking.com stays page</a>.</p>
     {% endif %}
+    {% if register and (register.owed or register.unsigned) %}
+    <p><a href="{{ url_for('desk_checkin', kind=register.kind, stay_id=register.stay_id) }}" class="btn-mini">Hand them the phone to sign</a>
+      <span class="upload-hint">{% if register.owed %}{{ register.owed }} still to go on it{% endif %}{% if register.owed and register.unsigned %} · {% endif %}{% if register.unsigned %}{{ register.unsigned }} to sign{% endif %}</span></p>
+    {% endif %}
     {% if mail_count %}<p class="upload-hint">{{ mail_count }} email{{ '' if mail_count == 1 else 's' }} from Booking.com about this stay: <a href="{{ url_for('management_booking_com', q=stay['reservation_number']) }}">read them</a>.</p>{% endif %}
   </section>
 </div>

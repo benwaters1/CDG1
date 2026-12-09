@@ -70,7 +70,10 @@
     <thead>
       {#- One Level column: it printed the level's stored key beside a picker
           that already showed the level by name. -#}
-      <tr><th>Name</th><th>Job</th><th>Login</th><th>Level</th></tr>
+      {#- Owner or staff beside the job title (28 Nov 2026): the Job column was
+          the only one, so an account with "Owner" typed as its job title read
+          as an owner here while it signed in as staff. -#}
+      <tr><th>Name</th><th>Owner or staff</th><th>Job title</th><th>Login</th><th>Level</th></tr>
     </thead>
     <tbody>
       {% for person in people %}
@@ -79,20 +82,28 @@
           {{ person['name'] }}
           {% if person['status'] != 'active' %}<span class="mini-status status-inactive">{{ person['status'] }}</span>{% endif %}
         </td>
+        <td>{% if person['role'] == 'owner' %}Owner{% else %}Staff{% endif %}</td>
         <td>{{ person['job_role'] or '—' }}</td>
         <td><span class="upload-hint">{{ person['email'] }}</span></td>
         <td>
+          {% if person['role'] == 'owner' %}
+          {# An owner sees everything; a narrower level on one is refused
+             (assign_access_preset). Made staff on their own page first. #}
+          <span class="upload-hint">Everything{% if person['access_preset'] %} ({{ person['access_preset'] }} level){% endif %}.
+            {% if user['role'] == 'owner' and person['id'] != user['id'] %}<a href="{{ url_for('profile', user_id=person['id']) }}#access">Make them staff</a>{% endif %}</span>
+          {% else %}
           <form method="post" action="{{ url_for('assign_access_preset') }}" class="filter-bar">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="user_id" value="{{ person['id'] }}">
             <select name="access_preset" aria-label="Access level for {{ person['name'] }}">
-              <option value="">Default for their role</option>
+              <option value="">Staff menu only</option>
               {% for p in presets %}
               <option value="{{ p['slug'] }}" {{ 'selected' if person['access_preset'] == p['slug'] }}>{{ p['name'] }}</option>
               {% endfor %}
             </select>
             <button type="submit" class="btn-mini">Set</button>
           </form>
+          {% endif %}
         </td>
       </tr>
       {% endfor %}

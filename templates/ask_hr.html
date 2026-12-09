@@ -5,7 +5,9 @@
 <div class="page-head">
   <h1>{{ t('Ask HR') }}</h1>
 </div>
-<p class="pay-disclaimer" style="margin-top:-10px;">{{ t('Goes straight to the owner — nobody else on the team can see this.') }}</p>
+{# Who reads it, by name once there is more than one owner (28 Nov 2026):
+   "the owner" was a promise, and with two owners it was untrue. #}
+<p class="pay-disclaimer" style="margin-top:-10px;">{% if hr_readers|length > 1 %}{{ t('Goes straight to the owners, {names} — nobody else on the team can see this.', names=hr_readers|join(' & ')) }}{% else %}{{ t('Goes straight to the owner — nobody else on the team can see this.') }}{% endif %}</p>
 
 <div class="detail-card" style="max-width:560px;">
   <form method="post">

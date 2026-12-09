@@ -193,8 +193,13 @@
         {% if w['nights_label'] %}<p class="g-wscard__len">{{ w['nights_label'] }}</p>{% endif %}
         {% endif %}
         <h3 class="g-wscard__name">{{ w['title'] }}</h3>
+        {#- 29 Nov 2026 (owner, of Noël's card reading "5 December 2026": "why doesnt it have the full date range very
+            clearly"): each date as its whole stay, first day to last ("5 – 9 December 2026"), one to a line, in the
+            card's ink rather than the grey. It was the first day alone, so a guest could not see when it ended. -#}
         {% if rows %}
-        <p class="g-wscard__dates">{% for r in rows[:3] %}{{ r.session['start_date']|date_short }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+        {#- One to a line with <br>, not a <span> each: gudanes.css holds every span in main to the small size
+            (main span:not(...)), so in spans the dates stayed at 15px whatever the paragraph said. -#}
+        <p class="g-wscard__dates">{% for r in rows[:3] %}{{ date_range(r.session['start_date'], r.session['end_date']) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
         {% endif %}
       </div>
       {#- 26 Oct (owner): each retreat's card line, from the deck. -#}
@@ -205,7 +210,11 @@
             against a room at €270 before seeing what the retreat includes. The per-night figure (owner, 23 Oct)
             stayed below all three until 27 Nov, when the owner took it off every retreat page: the total per
             person, with nothing to pay at the end, is the price. What is included is this retreat's own (owner, 1 Oct). -#}
-        <p class="g-wscard__inc">{{ ws_includes(w) }}</p>
+        {#- 29 Nov 2026 (owner: "it should just say all inclusive"): the card says All inclusive, as the home page's
+            Retreats card does ("Three to seven nights, all inclusive"). What that is, retreat by retreat -- every
+            meal, the wine, a wine tasting, and the transfers and excursions only where it has them -- is still said
+            under each date below (ws_includes) and on the retreat's own page. -#}
+        <p class="g-wscard__inc">All inclusive</p>
         {% if w['price_per_person'] %}
         {#- The figure is the Admin's, never typed into the words: the owner lowered every price on 26 Oct. -#}
         <p class="g-wscard__price">
@@ -282,11 +291,12 @@
     </header>
     <figure class="g-baths__lead">{{ pic(BATH_PHOTOS[BATH_LEAD][0], BATH_PHOTOS[BATH_LEAD][1], sizes='(min-width: 56rem) 62vw, 100vw', cls='g-baths__img g-baths__img--lead') }}</figure>
   </div>
-  {#- 26 Nov 2026 (owner: "i want more bathroom photos"): two rows of four where there was one of three. -#}
+  {#- 26 Nov 2026 (owner: "i want more bathroom photos"): two rows of four where there was one of three. 29 Nov: one
+      grid of three across, two on a phone, so no row is left short (_room_photos.html, BATH_ROWS). -#}
   {%- for _row in BATH_ROWS %}
-  <div class="g-baths__row g-baths__row--4">
+  <div class="g-baths__row g-baths__row--3">
     {%- for _i in _row %}
-    <figure class="g-baths__f{{ ' g-baths__f--wide' if _i == 5 else '' }}">{{ pic(BATH_PHOTOS[_i][0], BATH_PHOTOS[_i][1], sizes='(min-width: 40rem) 50vw, 100vw' if _i == 5 else '(min-width: 40rem) 25vw, 50vw', cls='g-baths__img') }}</figure>
+    <figure class="g-baths__f{{ ' g-baths__f--wide' if _i == 5 else '' }}">{{ pic(BATH_PHOTOS[_i][0], BATH_PHOTOS[_i][1], sizes='(min-width: 40rem) 66vw, 100vw' if _i == 5 else '(min-width: 40rem) 33vw, 50vw', cls='g-baths__img') }}</figure>
     {%- endfor %}
   </div>
   {%- endfor %}
@@ -543,7 +553,7 @@
 <section class="g-sec"><div class="g-wrap">
   <p class="g-eyebrow">From the Retreats</p>
   <h2 class="g-place">What Retreat Guests Say</h2>
-  <p class="g-p">From guests who spent a few days at the château on a retreat.</p>
+  <p class="g-p">In their own words, after a few days at the château.</p>
 
   {#- 26 Nov 2026 (owner: "workshop", of each): a morning class in the salon, seen through its doorway, and the
       pastries laid before the three tall windows. Two prints, each no wider than its small file allows. -#}

@@ -189,6 +189,9 @@ FR = {
     "Password": "Mot de passe",
     "Change sign-in address": "Changer l'adresse de connexion",
     "Log out": "Déconnexion",
+    # The back control in the staff header, shown only in the home-screen app.
+    "Go back": "Retour",
+    "Back to the home screen": "Retour à l'écran d'accueil",
     "charged in EUR": "débité en EUR",
     "Ariège · French Pyrénées · Restored since 2013":
         "Ariège · Pyrénées françaises · En restauration depuis 2013",
@@ -657,6 +660,7 @@ FR = {
     "Nothing on the list right now.": "Rien sur la liste pour le moment.",
     "Ask HR": "Contacter les RH",
     "Goes straight to the owner — nobody else on the team can see this.": "Va directement au propriétaire — personne d'autre dans l'équipe ne peut le voir.",
+    "Goes straight to the owners, {names} — nobody else on the team can see this.": "Va directement aux propriétaires, {names} — personne d'autre dans l'équipe ne peut le voir.",
     "Send privately": "Envoyer en privé",
     "Reply from the owner": "Réponse du propriétaire",
     "What's on your mind?": "Qu'avez-vous en tête ?",
@@ -1032,6 +1036,17 @@ FR = {
         'Merci. Nous vous écrirons dès que nous saurons si votre chambre peut être prête plus tôt.',
     'Your early check-in is already agreed.':
         'Votre arrivée anticipée est déjà acceptée.',
+    # Owner or staff, on a person's page (28 Nov 2026).
+    'What they can open': "Ce qu'ils peuvent ouvrir",
+    '{name} is an owner: every page, every profile, pay and the owner home, the same as you.': "{name} est propriétaire : chaque page, chaque profil, la paie et l'accueil du propriétaire, comme vous.",
+    'Make them staff': 'En faire un membre du personnel',
+    'Staff, on the {level} access level.': "Personnel, au niveau d'accès {level}.",
+    'Staff, with the staff menu: their own shifts, hours, time off and the day’s work.': 'Personnel, avec le menu du personnel : ses services, ses heures, ses congés et le travail du jour.',
+    'Access level': "Niveau d'accès",
+    'Staff menu only': 'Menu du personnel uniquement',
+    'What each level opens': 'Ce que chaque niveau ouvre',
+    'Make them an owner': 'En faire un propriétaire',
+    'owner': 'propriétaire',
 }
 
 ES = {
@@ -1184,6 +1199,9 @@ ES = {
     "Password": "Contraseña",
     "Change sign-in address": "Cambiar la dirección de acceso",
     "Log out": "Cerrar sesión",
+    # The back control in the staff header, shown only in the home-screen app.
+    "Go back": "Volver",
+    "Back to the home screen": "Volver a la pantalla de inicio",
     "charged in EUR": "cobrado en EUR",
     "Ariège · French Pyrénées · Restored since 2013":
         "Ariège · Pirineos franceses · En restauración desde 2013",
@@ -1646,6 +1664,7 @@ ES = {
     "Nothing on the list right now.": "Nada en la lista ahora mismo.",
     "Ask HR": "Consultar a RRHH",
     "Goes straight to the owner — nobody else on the team can see this.": "Va directamente al propietario — nadie más del equipo puede verlo.",
+    "Goes straight to the owners, {names} — nobody else on the team can see this.": "Va directamente a los propietarios, {names} — nadie más del equipo puede verlo.",
     "Send privately": "Enviar en privado",
     "Reply from the owner": "Respuesta del propietario",
     "What's on your mind?": "¿Qué desea comentar?",
@@ -1906,6 +1925,17 @@ ES = {
         'Gracias. Le escribiremos en cuanto sepamos si su habitación puede estar lista antes.',
     'Your early check-in is already agreed.':
         'Su entrada anticipada ya está confirmada.',
+    # Owner or staff, on a person's page (28 Nov 2026).
+    'What they can open': 'Lo que pueden abrir',
+    '{name} is an owner: every page, every profile, pay and the owner home, the same as you.': '{name} es propietario: todas las páginas, todos los perfiles, la nómina y el inicio del propietario, igual que usted.',
+    'Make them staff': 'Hacerle personal',
+    'Staff, on the {level} access level.': 'Personal, con el nivel de acceso {level}.',
+    'Staff, with the staff menu: their own shifts, hours, time off and the day’s work.': 'Personal, con el menú del personal: sus turnos, horas, días libres y el trabajo del día.',
+    'Access level': 'Nivel de acceso',
+    'Staff menu only': 'Solo el menú del personal',
+    'What each level opens': 'Lo que abre cada nivel',
+    'Make them an owner': 'Hacerle propietario',
+    'owner': 'propietario',
 }
 
 # The public pages' own prose, kept in its own file because it is 1,900

@@ -653,9 +653,27 @@
 @media (max-width: 40rem){ .g .g-navwrap__prefs-row--lang{ display: flex; } }
 /* The header row has a fixed width (the wrap stops at 1216px), so a wider screen gives it no more room, and with
    What's On a dropdown and the language beside Book its links ran under the wordmark ("Stay" hidden behind it,
-   measured 24 Nov 2026). The compact spacing the narrower screens already used, at every width. */
-.g .g-top .g-nav{ gap: 10px; }
+   measured 24 Nov 2026). The compact spacing the narrower screens already used, at every width.
+   29 Nov 2026 (owner: "the menu spread out more"): 10px is now the least the links get, not all they get.
+   Whatever room the row has left over is shared out evenly between them, and before the first and after the
+   last, so they spread as far as the room allows. It asks for no more room than 10px did, so the links can
+   never fold into the Menu button at a width where they fit before, in any language. */
+.g .g-top .g-nav{ gap: 10px; justify-content: space-evenly; }
 .g .g-top .g-nav a{ letter-spacing: .04em; }
+
+/* 29 Nov 2026 (owner: "make the chateau de gudanes a tiny bit cream/off white"). The name on the home page's
+   film, in a faint parchment rather than screen white; the eyebrow above it stays white. Other pages' titles
+   are unchanged. */
+.g.g-home .g-hero .g-hero__title{ color: #F3EAD8; }
+
+/* 29 Nov 2026 (owner, a screenshot of The Rooms Side by Side on Stay: "theres errors here"). gudanes.css pins every
+   table's headings 86px from the top of the window (main thead th, sticky), to clear the header while a long table
+   scrolls past. But every table is in a .table-wrap, which scrolls sideways, and a pinned heading is pinned to the
+   box it scrolls in, not the window: so the headings sat 86px down inside the table, over its first row (The Twin
+   Room, hidden), with an empty band above them. The guest statement had the same fault and got its own exception
+   (.statement thead th); this is the rule for every wrapped table, so the next one cannot have it.
+   test_table_headings_on_top measures it. */
+.g main .table-wrap thead th{ position: static; }
 
 /* 6  The phone's booking bar waits for the hero's own date widget to scroll off:
    on the home page the two booking buttons sat an inch apart. Slid away, not
@@ -1510,10 +1528,9 @@ body.has-hero .g-top:not(.is-solid) .g-curtop__s{ color: #fff; }
    the row's width each was drawn 576 by 691px, a row twice the height of the one above it, the basin on its
    pedestal larger than the room. Cropping them wide would cut the pedestal in two. So a row of exactly two keeps
    the size of every other photograph in the section, one column each, and sits in the middle two columns. */
-@media (min-width: 40rem){
-  .g .g-baths__row--4 > .g-baths__f:first-child:nth-last-child(2){ grid-column: 2; }
-  .g .g-baths__row--4 > .g-baths__f:first-child:nth-last-child(2) ~ .g-baths__f{ grid-column: 3; }
-}
+/* 29 Nov 2026 (owner: "this needs fixing too the layout"): and centred, they still left a gap either side of a
+   short row. There is no short row now: the bathrooms are one grid of three (gudanes.css, .g-baths__row--3), so the
+   rule that placed a row of two went with the row. */
 
 /* Private events, 26 Nov 2026: the occasions beside the red roadster, the owner's photograph. It sits at the top
    of its column, not floating in the middle, and has no margin of its own: the section's padding is the space

@@ -70,9 +70,11 @@ def run():
     s.check("with a number on the status chip", active is not None,
             detail="a filter that lists the statuses makes you click each one "
                    "to find out where the work is")
+    # Owners included: the Team page lists the house's owners too since
+    # 28 Nov 2026, so staff can find the owner's number.
     real = conn.execute(
-        "SELECT COUNT(*) AS n FROM users WHERE role = 'employee' "
-        "AND COALESCE(status, 'active') = 'active'").fetchone()["n"]
+        "SELECT COUNT(*) AS n FROM users "
+        "WHERE COALESCE(status, 'active') = 'active'").fetchone()["n"]
     s.check("and the number is the real one",
             active == real, detail=f"{active} on the chip, {real} in the table")
 

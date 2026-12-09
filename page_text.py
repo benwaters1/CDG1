@@ -62,8 +62,10 @@ FR = {
         'L’expérience complète du château, de trois à sept nuits.',
     'The full château experience, over three to seven nights.':
         'L’expérience complète du château, sur trois à sept nuits.',
-    'A night: a room and breakfast. A retreat: the full château experience, with its gourmet chefs, every meal, and drinks included, the brocantes, the restoration, the valley, and a great deal more.':
-        'Une nuit : une chambre et le petit-déjeuner. Un séjour : l’expérience complète du château, avec ses chefs gastronomiques, chaque repas, boissons comprises, les brocantes, la restauration, la vallée, et bien plus encore.',
+    # 29 Nov 2026 (BRIEF-copy-polish-29-nov): the comparison's retreat line, said once and plainly, and still ending
+    # open (owner, 24 Nov: what a retreat holds is "absolutely not limited to that"; test_retreats_end_open).
+    'A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days given to the brocantes, the restoration, the valley and more.':
+        'Une nuit : une chambre et le petit-déjeuner. Un séjour : chaque repas préparé par les chefs du château, boissons comprises, et des journées consacrées aux brocantes, à la restauration, à la vallée et bien plus encore.',
     'Everything you have booked with us — stays, dinners, retreats — in one place. Tell us your email and we will send you a link. No password to remember.':
         'Tout ce que vous avez réservé chez nous — nuits, dîners, séjours — au même endroit. Indiquez votre adresse e-mail et nous vous enverrons un lien. Aucun mot de passe à retenir.',
     'The retreats are held in the middle of this work, not around it —':
@@ -81,6 +83,22 @@ FR = {
     'A guided tour of the brocantes and': 'Un circuit guidé des brocantes et des',
     # 26 Nov 2026 (owner): the Then and Now pair is the room with the plates on the wall.
     'The room with the plates on the wall': 'La pièce aux assiettes sur les murs',
+    # -- Copy polish, 29 Nov 2026 (BRIEF-copy-polish-29-nov-for-Claude-Code.md): one clear line per section, nothing
+    #    said twice. Written here so the French changes the same day as the English; the rest of each sentence is
+    #    the French the pages already served. ------------------------------------------------------------------------
+    'No two rooms are alike, and every one looks out over the Pyrénées. We take no more than five rooms of guests at a time. Breakfast is included every morning.':
+        'Aucune chambre ne ressemble à une autre, et toutes donnent sur les Pyrénées. Nous ne recevons jamais plus de cinq chambres d’hôtes à la fois. Le petit-déjeuner est compris chaque matin.',
+    'The meals, the drinks and the flowers, for every day of your wedding.':
+        'Les repas, les boissons et les fleurs, pour chaque jour de votre mariage.',
+    'Say your vows in a château the world has watched come back to life, with the Pyrénées all around.':
+        'Échangez vos vœux dans un château que le monde a vu renaître, les Pyrénées tout autour.',
+    'Candlelight and Long Tables': 'Chandelles et longues tables',
+    'A birthday, an anniversary, a reunion, or no reason at all: the château is yours for the length of your stay, and no other party shares its roof.':
+        'Un anniversaire, un anniversaire de mariage, des retrouvailles, ou aucune raison du tout : le château est à vous pour toute la durée de votre séjour, et aucun autre groupe n’en partage le toit.',
+    'In their own words, after a few days at the château.':
+        'Avec leurs propres mots, après quelques jours au château.',
+    'Shoots at the Château': 'Séances photo au château',
+    'The Family’s Own Work': 'Le travail de la famille',
 }
 
 ES = {
@@ -109,8 +127,9 @@ ES = {
         'La experiencia completa del castillo, de tres a siete noches.',
     'The full château experience, over three to seven nights.':
         'La experiencia completa del castillo, durante tres a siete noches.',
-    'A night: a room and breakfast. A retreat: the full château experience, with its gourmet chefs, every meal, and drinks included, the brocantes, the restoration, the valley, and a great deal more.':
-        'Una noche: una habitación y el desayuno. Un retiro: la experiencia completa del castillo, con sus chefs gastronómicos, cada comida, bebidas incluidas, las brocantes, la restauración, el valle y mucho más.',
+    # 29 Nov 2026 (BRIEF-copy-polish-29-nov): the comparison's retreat line, said once and plainly, ending open.
+    'A night: a room and breakfast. A retreat: every meal from the château’s chefs, drinks included, and days given to the brocantes, the restoration, the valley and more.':
+        'Una noche: una habitación y el desayuno. Un retiro: cada comida de los chefs del castillo, bebidas incluidas, y días dedicados a las brocantes, la restauración, el valle y mucho más.',
     'Everything you have booked with us — stays, dinners, retreats — in one place. Tell us your email and we will send you a link. No password to remember.':
         'Todo lo que ha reservado con nosotros — estancias, cenas, retiros — en un solo lugar. Indíquenos su correo electrónico y le enviaremos un enlace. Sin contraseña que recordar.',
     'The retreats are held in the middle of this work, not around it —':
@@ -127,4 +146,19 @@ ES = {
     'A guided tour of the brocantes and': 'Una ruta guiada por las brocantes y los',
     # 26 Nov 2026 (owner): the Then and Now pair is the room with the plates on the wall.
     'The room with the plates on the wall': 'La sala de los platos en las paredes',
+    # -- Copy polish, 29 Nov 2026 (BRIEF-copy-polish-29-nov-for-Claude-Code.md), as in FR above. "Pirineos", as the
+    #    hand-written Spanish spells it. ---------------------------------------------------------------------------
+    'No two rooms are alike, and every one looks out over the Pyrénées. We take no more than five rooms of guests at a time. Breakfast is included every morning.':
+        'No hay dos habitaciones iguales, y todas dan a los Pirineos. No acogemos más de cinco habitaciones de huéspedes a la vez. El desayuno está incluido cada mañana.',
+    'The meals, the drinks and the flowers, for every day of your wedding.':
+        'Las comidas, las bebidas y las flores, para cada día de su boda.',
+    'Say your vows in a château the world has watched come back to life, with the Pyrénées all around.':
+        'Pronuncien sus votos en un castillo que el mundo ha visto volver a la vida, con los Pirineos alrededor.',
+    'Candlelight and Long Tables': 'Luz de velas y mesas largas',
+    'A birthday, an anniversary, a reunion, or no reason at all: the château is yours for the length of your stay, and no other party shares its roof.':
+        'Un cumpleaños, un aniversario, un reencuentro o ningún motivo en absoluto: el castillo es suyo durante toda su estancia, y ningún otro grupo comparte su techo.',
+    'In their own words, after a few days at the château.':
+        'En sus propias palabras, tras unos días en el castillo.',
+    'Shoots at the Château': 'Sesiones fotográficas en el castillo',
+    'The Family’s Own Work': 'El trabajo de la propia familia',
 }

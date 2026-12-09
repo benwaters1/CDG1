@@ -220,6 +220,7 @@ def run():
     _old_sections(s, c)
     _old_ateliers(s, c)
     _one_address(s, c)
+    _in_their_language(s)
     return s
 
 
@@ -497,6 +498,84 @@ def _one_address(s, c):
                 c.get("/story", base_url=RAILWAY).status_code == 200)
     finally:
         m.SITE_IS_LIVE, m.PUBLIC_BASE_URL = was_live, was_base
+
+
+def _switch_languages(on):
+    conn = _harness.db()
+    try:
+        conn.execute("INSERT INTO app_settings (key, value) VALUES ('show_language_switcher', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("1" if on else "",))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _languages_were_on():
+    conn = _harness.db()
+    try:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'show_language_switcher'").fetchone()
+        return bool(row and row["value"])
+    finally:
+        conn.close()
+
+
+def _where(path, **kw):
+    """Where an old address sends somebody with no cookie -- a search engine, a link opened fresh.
+
+    A client of its own each time: the language chosen sticks to the visitor, and a check made with the
+    cookie of the one before it would pass for the wrong reason (it did, live, until 29 Nov 2026)."""
+    r = m.app.test_client().get(path, **kw)
+    return r.status_code, urlparse(r.headers.get("Location") or ""), r
+
+
+def _in_their_language(s):
+    """29 Nov 2026: /fr/retreats landed on the English retreats page, and /es/retreats did too."""
+    s.section("An old address followed in French or Spanish stays in it")
+    was_on = _languages_were_on()
+    was_live, was_base = m.SITE_IS_LIVE, m.PUBLIC_BASE_URL
+    try:
+        _switch_languages(True)
+        for path, lang, landing in (("/fr/retreats", "fr", "/fr/workshops"), ("/es/retreats", "es", "/es/workshops"),
+                                    ("/fr/rooms", "fr", "/fr/book"), ("/es/weddings", "es", "/es/events/weddings"),
+                                    ("/fr/press-2/moments-magazine", "fr", "/fr/press")):
+            code, where, _r = _where(path)
+            s.check(f"{path} goes straight to {landing}", code in (301, 302) and where.path == landing,
+                    detail=f"{code} {where.geturl()}")
+        code, where, _r = _where("/fr/retreats?utm_source=newsletter")
+        s.check("with the tail of the link", where.path == "/fr/workshops" and "utm_source=newsletter" in where.query,
+                detail=where.geturl())
+        code, where, _r = _where("/retreats")
+        s.check("and in English it is the English page, as it was", where.path == "/workshops",
+                detail=where.geturl())
+        code, where, _r = _where("/fr/StayNow")
+        s.check("an old address typed as people type it keeps the language too",
+                code == 301 and where.path == "/fr/staynow", detail=f"{code} {where.geturl()}")
+        code, where, _r = _where("/fr/staynow")
+        s.check("and lands on the French page from there", where.path == "/fr/book", detail=where.geturl())
+        # The whole way, as a crawler takes it: no cookie, every hop followed.
+        r = m.app.test_client().get("/fr/retreats", follow_redirects=True)
+        s.check("followed all the way with no cookie, the page is in French",
+                r.status_code == 200 and '<html lang="fr"' in r.get_data(as_text=True)
+                and r.request.path == "/fr/workshops",
+                detail=f"{r.status_code} {r.request.path}")
+        # Live, the old address answers with the house's full address, which the redirect rewriter leaves alone:
+        # that is where the language was lost on the site, and a local run with relative addresses never saw it.
+        m.SITE_IS_LIVE, m.PUBLIC_BASE_URL = True, HOUSE
+        code, where, _r = _where("/fr/retreats", base_url=RAILWAY)
+        s.check("live, from the Railway address, to the house's own French page in one hop",
+                code == 301 and where.geturl() == HOUSE + "/fr/workshops", detail=f"{code} {where.geturl()}")
+        code, where, _r = _where("/es/retreats", base_url=HOUSE)
+        s.check("and on the house's address itself", code == 301 and where.path == "/es/workshops",
+                detail=f"{code} {where.geturl()}")
+        m.SITE_IS_LIVE, m.PUBLIC_BASE_URL = was_live, was_base
+        # With French and Spanish switched off there are no such addresses to send anybody to.
+        _switch_languages(False)
+        code, where, _r = _where("/fr/retreats")
+        s.check("with French and Spanish switched off, the page it always went to",
+                where.path == "/workshops", detail=where.geturl())
+    finally:
+        m.SITE_IS_LIVE, m.PUBLIC_BASE_URL = was_live, was_base
+        _switch_languages(was_on)
 
 
 if __name__ == "__main__":

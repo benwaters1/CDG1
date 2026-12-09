@@ -28,6 +28,7 @@ SUITES = [
     "test_campaign_news_address",
     "test_way_back_in",
     "test_access_levels",
+    "test_user_management",
     "test_booking_quote",
     "test_booking_bill",
     "test_booking_lifecycle",
@@ -304,6 +305,7 @@ SUITES = [
     "test_every_stay_has_a_profile",
     "test_channel_checkin",
     "test_direct_checkin",
+    "test_desk_checkin",
     "test_extras_at_booking",
     "test_chateau_tour",
     "test_no_control_characters",
@@ -558,6 +560,7 @@ SUITES = [
     "test_whatsapp_channel",
     "test_till_touch_targets",
     "test_staff_header_on_a_phone",
+    "test_back_in_the_app",
     "test_stays_on_a_phone",
     "test_nothing_overprints",
     "test_owner_pages_read_cleanly",
@@ -670,6 +673,7 @@ SUITES = [
     "test_hero_sizes",
     # 9 November 2026: each room's own words on its page, and its bathroom on the ground floor.
     "test_room_words",
+    "test_room_features",
     # 10 November 2026: a night is a bed and breakfast, the retreats have the gourmet chefs.
     "test_bnb_comparisons",
     # 10 November 2026: a room marked ready in one tap from the Today page.
@@ -748,6 +752,12 @@ SUITES = [
     # 26 November 2026 (owner: "I don't like the homepage on the mobile"): fifteen screens to six and a little,
     # the one choice asked once, the rooms and the quotes to swipe, every photograph's copy twice its drawn width.
     "test_home_on_a_phone",
+    # 28 November 2026 (owner, of the estate from the air opening the rooms: "this photo is all fuzzy"): a
+    # photograph cropped to fill a taller box is fetched for the width it is drawn at, not its box's.
+    "test_cover_photo_sizes",
+    # 29 November 2026 (owner, of the home page: "hard to see these drop downs"): the header's white over a
+    # photograph reached the dropdown panel's links, white on cream; navy now, whatever the header is doing.
+    "test_subnav_legible",
     # 27 November 2026 (owner: yes to a shorter footer on a phone): Visit and Help each a button over its list
     # below 600px, the newsletter on one row, the drawing smaller; 1,955px to about 1,224 on every page.
     "test_footer_on_a_phone",
@@ -773,6 +783,13 @@ SUITES = [
     "test_reach_and_allergies",
     # And the small things said wrong: here now, breakfast's two counts, bare x buttons, words.
     "test_said_plainly",
+    # 29 November 2026 (owner: "a little bit" of another house's discipline): nine headings and openers, one clear
+    # line per section, nothing said twice, in all three languages.
+    "test_copy_polish_29_nov",
+    # 29 November 2026 (owner: "theres errors here"): a table's headings on top of it, not pinned over its first row.
+    "test_table_headings_on_top",
+    # 29 November 2026 (owner: "the ground floor is 2 doubles"): La Chambre Marie Curie's beds and its line.
+    "test_marie_curie_two_doubles",
 ]
 
 
@@ -927,7 +944,6 @@ COVERAGE_KNOWN_GAPS = {
     # are named in _harness._SUCCESS_IS_BAD_NEWS with the reason, beside
     # logout, and that list is checked both ways too.
     "add_bill_share",
-    "assign_access_preset",
     "assistant_say_route",
     "bulk_tag_guests",
     "edit_menu_day",

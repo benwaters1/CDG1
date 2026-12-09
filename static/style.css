@@ -291,6 +291,14 @@ body.staff-shell .bell-link:hover, body.staff-shell .bell-link.active{ color:var
   .who{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; line-height:1.2; }
   .who .role-badge{ margin-left:0; }
   .who-name{ display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  /* In the home-screen app the back control takes the first 44px of that
+     row, and the crest was the room it needed: with it beside the menu
+     button the bell and the name were pushed down a row of their own, at
+     every width from 360 to 390. So in the app the crest reads GUDANES over
+     Staff -- what the icon on the home screen says -- and "Château de" waits
+     for a browser tab. tests/test_back_in_the_app.py holds the app to the
+     tab's own number of rows. */
+  html.in-app .brand .crest-lead{ display:none; }
 }
 
 /* ---------- Public booking site (distinct from the staff topbar) ---------- */
@@ -361,6 +369,24 @@ body.staff-shell .sidebar{
 }
 body.staff-shell .sidebar-toggle{ color:var(--ink-soft); }
 .sidebar-toggle:hover{ background:var(--status-neutral-bg); }
+/* THE WAY BACK in the home-screen app, which has no browser round it and so
+   no back button. A script in base.html's <head> decides, before anything is
+   drawn, whether the page runs as the installed app -- `in-app` on <html> --
+   and what back does there: data-back "history" or "home", or nothing on the
+   app's front page with nothing behind it. Shown from those two alone, so the
+   header is drawn once, as it stays, and never in a browser tab beside the
+   browser's own back button. 44px whatever the pointer says: the app is on a
+   phone. Measured beside everything else in the header by
+   tests/test_back_in_the_app.py. */
+.app-back{ display:none; }
+html.in-app[data-back="history"] .app-back,
+html.in-app[data-back="home"] .app-back{
+  display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;
+  width:44px; height:44px; margin-left:-12px; border-radius:7px;
+  color:var(--ink-soft); text-decoration:none;
+}
+html.in-app .app-back:hover{ background:var(--status-neutral-bg); color:var(--ink); }
+html.in-app .app-back:focus-visible{ outline:2px solid var(--gold); outline-offset:-2px; }
 .sidebar-backdrop{
   display:none; position:fixed; inset:0; z-index:390;
   background:rgba(0,0,0,0.45); opacity:0; transition:opacity .2s ease;

@@ -49,8 +49,32 @@
     <input id="employee_form-email" type="email" name="email" required value="{{ prefill_email or '' }}" autocomplete="email">
     {% endif %}
 
-    <label class="field-label" for="employee_form-job-role">Role</label>
+    {# "Job title", not "Role" (28 Nov 2026). Labelled "Role", it was where the
+       owner's mother had "Owner" typed in -- which grants nothing, so she
+       signed in as staff. What somebody can open is set below, or on their
+       page; the job title is only a title. #}
+    <label class="field-label" for="employee_form-job-role">Job title</label>
     <input id="employee_form-job-role" type="text" name="job_role" placeholder="e.g. Head Housekeeper" value="{{ employee['job_role'] if employee else (prefill_job_role or '') }}">
+    <p class="upload-hint" style="margin-top:2px;">Only a title. It does not change what they can open.</p>
+
+    {% if employee and user['role'] == 'owner' and employee['id'] != user['id'] %}
+    <label class="field-label" for="employee_form-account-role">Owner or staff</label>
+    <select id="employee_form-account-role" name="account_role">
+      <option value="employee"{% if employee['role'] != 'owner' %} selected{% endif %}>Staff</option>
+      <option value="owner"{% if employee['role'] == 'owner' %} selected{% endif %}>Owner</option>
+    </select>
+    <p class="upload-hint" style="margin-top:2px;">An owner sees everything you do, pay and HR included. Staff see the staff menu, plus any access level given <a href="{{ url_for('profile', user_id=employee['id']) }}#access">on their page</a>.</p>
+    {% endif %}
+
+    {% if not employee %}
+    {% set levels = grantable_access_levels() %}
+    <label class="field-label" for="employee_form-access">What they can open</label>
+    <select id="employee_form-access" name="access_preset">
+      <option value="">Staff menu only: their shifts, hours, time off and the day’s work</option>
+      {% for p in levels %}<option value="{{ p['slug'] }}">{{ p['name'] }}{% if p['description'] %} — {{ p['description'] }}{% endif %}</option>{% endfor %}
+    </select>
+    {% if user['role'] == 'owner' %}<p class="upload-hint" style="margin-top:2px;">To make somebody an owner, add them, then use “Make them an owner” on their page.</p>{% endif %}
+    {% endif %}
 
     <div class="field-row-2">
       <div>

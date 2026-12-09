@@ -7,6 +7,7 @@
 {% from '_room_pictures.html' import room_carrousel with context %}
 {% from '_pictures.html' import mosaique, carrousel, bande, plein, see_all, pictures_script %}
 {% from '_chipicons.html' import ci %}
+{% from '_room_features.html' import room_highlights %}
 {% from '_room_photos.html' import ROOM_PHOTOS, ROOM_EXTRA, BATH_PHOTO, BATH_PHOTOS, BATH_LEAD, BATH_ROWS, ROOM_STANDIN %}
 {% from '_dining_hours.html' import days_text, when_text, hours_card with context %}
 {% from '_facilities.html' import facilities with context %}
@@ -243,7 +244,7 @@
       {%- for _s, _a in ROOM_PHOTOS.get(_nm, []) + ROOM_EXTRA.get(_nm, []) %}{% if _a == 'The view from your window' %}{% set _ = _tail.append((_s, _a)) %}{% endif %}{% endfor -%}
       {#- The bathrooms have their own section below the rooms, with every photograph of them; a photograph appears once
           on a page (test_page_pictures), so the cards end with the room's view. -#}
-      <div class="g-card__media">{{ room_carrousel(room_name(room['name'])|trim, _first|trim, room_name(room['name'])|trim, skip='family-suite-two-beds.jpg', tail=_tail) }}</div>{#- 9 Nov: skip the photograph the header shows (the Family Suite's two beds since 18 Oct, the floral bedroom's since 26 Nov; this still named the blue bedroom once, so the same picture was on the page twice) -#}
+      <div class="g-card__media">{{ room_carrousel(room_name(room['name'])|trim, _first|trim, room_name(room['name'])|trim, tail=_tail) }}</div>{#- 9 Nov to 29 Nov this skipped the photograph the header shows, the Family Suite's two beds. 29 Nov (owner: "why didnt u change this photo to the one on the homepage ... of the 2 beds"; asked, "two beds in both"): the card leads with the two beds as the home page's does, and the banner keeps them too. test_page_pictures allows that one photograph twice here and nothing else. -#}
       <div class="g-card__b">
         {{ emblem(room['name']) }}
         {{ room_heading(room['name'], cls='g-card__name') }}
@@ -303,6 +304,8 @@
            Derive the features from facts the row does carry; a filled-in
            amenities field overrides it the moment there is one. #}
         <ul class="g-tags g-tags--icons">
+          {#- 29 Nov (owner: "expand on the room features"): what sets the room apart, first (_room_features.html). -#}
+          {{ room_highlights(room_name(room['name'])|trim) }}
           {% if room['amenities'] %}
             {#- Put back after the 1 October handovers (g, k). Free-text amenities may override the
                 derived list, but never the bathroom: shared-or-private is the one claim on this
@@ -455,11 +458,12 @@
     {#- No captions: the owner took them off every photograph on 15 Oct; the alt says what each shows. -#}
     <figure class="g-baths__lead">{{ pic(BATH_PHOTOS[BATH_LEAD][0], BATH_PHOTOS[BATH_LEAD][1], sizes='(min-width: 56rem) 62vw, 100vw', cls='g-baths__img g-baths__img--lead') }}</figure>
   </div>
-  {#- 26 Nov 2026 (owner: "i want more bathroom photos"): two rows of four where there was one of three. -#}
+  {#- 26 Nov 2026 (owner: "i want more bathroom photos"): two rows of four where there was one of three. 29 Nov: one
+      grid of three across, two on a phone, so no row is left short (_room_photos.html, BATH_ROWS). -#}
   {%- for _row in BATH_ROWS %}
-  <div class="g-baths__row g-baths__row--4">
+  <div class="g-baths__row g-baths__row--3">
     {%- for _i in _row %}
-    <figure class="g-baths__f{{ ' g-baths__f--wide' if _i == 5 else '' }}">{{ pic(BATH_PHOTOS[_i][0], BATH_PHOTOS[_i][1], sizes='(min-width: 40rem) 50vw, 100vw' if _i == 5 else '(min-width: 40rem) 25vw, 50vw', cls='g-baths__img') }}</figure>
+    <figure class="g-baths__f{{ ' g-baths__f--wide' if _i == 5 else '' }}">{{ pic(BATH_PHOTOS[_i][0], BATH_PHOTOS[_i][1], sizes='(min-width: 40rem) 66vw, 100vw' if _i == 5 else '(min-width: 40rem) 33vw, 50vw', cls='g-baths__img') }}</figure>
     {%- endfor %}
   </div>
   {%- endfor %}

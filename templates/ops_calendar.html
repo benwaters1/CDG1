@@ -376,8 +376,10 @@
         <div>
           <label class="field-label" for="add-job-who">Whose</label>
           <select id="add-job-who" name="assigned_to_user_id" required>
-            {% if cal.owner_id %}<option value="{{ cal.owner_id }}">Mine</option>{% endif %}
-            {% for e in cal.employees %}<option value="{{ e['id'] }}">{{ e['name'] }}</option>{% endfor %}
+            {# Mine is whoever is signed in: with two owners, the first owner's
+               id made one owner's jobs land on the other's list. #}
+            <option value="{{ user['id'] }}">Mine</option>
+            {% for e in cal.employees if e['id'] != user['id'] %}<option value="{{ e['id'] }}">{{ e['name'] }}</option>{% endfor %}
           </select>
         </div>
         <div>

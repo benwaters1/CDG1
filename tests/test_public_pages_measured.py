@@ -22,7 +22,8 @@ WHAT IS HELD
     and so does one that has come under the budget and is still on the list.
   - SHARPNESS, at 1400px. No house photograph (one pic() sizes from the file)
     drawn wider than 1.25 times the widest file it has. And every lazy one asks
-    for the width it is drawn at (sizes="auto, ..."): the components guessed,
+    for the width it is drawn at (sizes="auto, ...", or for one cropped wider
+    than its box the figure public_base measured, marked data-drawn): the components guessed,
     and a retreat photograph said 389px and was drawn at 686, so the browser
     took a file half the width it needed and the page looked soft.
   - THE PHONE, at 320, 375 and 390px with a touch screen emulated, on the home
@@ -67,6 +68,9 @@ BUDGET = 9000
 # size, so a box is kept for it before it arrives (it was never loaded here, and counted as almost nothing).
 LONG_BUDGET = {"/gallery": 12700, "/whats-on": 13500, "/": 10300}
 SHARP = 1.25
+# The smallest a retreat card's dates may be drawn at a desk (owner, 29 Nov 2026: "make the dates larger theyre
+# tiny"). They are the card-heading size, 21px at its smallest; they were 15px.
+WS_DATES_PX = 20
 TAP = 44
 SMALLEST = 12
 
@@ -182,8 +186,21 @@ PROBE = r"""
         var drawn = i.getBoundingClientRect().width;
         if (widest && drawn > widest * %(sharp)s)
           out.soft.push(i.getAttribute('alt') + ' drawn ' + Math.round(drawn) + 'px from a ' + widest + 'px file');
-        if (i.loading === 'lazy' && !/^auto\b/.test(i.getAttribute('sizes') || ''))
+        /* A photograph cropped wider than its box is given the width it is really drawn at by public_base's
+           script, in place of auto, and marked data-drawn (28 Nov 2026; test_cover_photo_sizes). */
+        if (i.loading === 'lazy' && !/^auto\b/.test(i.getAttribute('sizes') || '') && !i.hasAttribute('data-drawn'))
           out.guess.push(i.getAttribute('alt') + ' sizes="' + i.getAttribute('sizes') + '"');
+      });
+      /* The size each retreat card's dates are DRAWN at: the smallest of their words, read off the element that
+         holds each one. The paragraph's own size says nothing when a span inside it is held small (29 Nov 2026). */
+      out.wsDates = [].map.call(document.querySelectorAll('.g-wscard__dates'), function (p) {
+        var least = 0, tw = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        for (var t = tw.nextNode(); t; t = tw.nextNode()) {
+          if (!t.nodeValue.trim()) continue;
+          var px = parseFloat(getComputedStyle(t.parentElement).fontSize);
+          least = least ? Math.min(least, px) : px;
+        }
+        return {words: words(p), px: least};
       });
     } else {
       out.wide = []; out.small = []; out.tiny = [];
@@ -295,8 +312,12 @@ def _run(s, browser, pages, workdir):
     home = by_path.get("/", "")
 
     # ---- length and sharpness, at a desk -------------------------------
+    # The retreats' dates as they were on 29 Nov 2026: in a <span>, which main span:not(...) holds to the small size.
+    tiny_dates = re.sub(r'(<p class="g-wscard__dates">)(.*?)(</p>)', r"\1<span>\2</span>\3",
+                        by_path.get("/workshops", ""), count=1, flags=re.S)
     doctored = [("control:long", home.replace("</main>", TOO_LONG, 1)),
-                ("control:soft", home.replace("</main>", TOO_SOFT, 1))]
+                ("control:soft", home.replace("</main>", TOO_SOFT, 1)),
+                ("control:tinydates", tiny_dates)]
     desk, n = _measure(browser, pages + doctored, (DESK,), "desk", False, workdir, "desk")
     got = {d["page"]: d for d in desk}
     s.section("Every page measured at %dpx" % DESK)
@@ -349,6 +370,15 @@ def _run(s, browser, pages, workdir):
     s.check("and every photograph on the known-soft list is still soft", not mended,
             detail="take off KNOWN_SOFT: " + "; ".join(mended))
     s.check("every lazy house photograph asks for the width it is drawn at", not guess, detail=str(guess)[:600])
+
+    s.section("The retreats' dates are a heading, not small print (owner, 29 Nov: \"make the dates larger theyre tiny\")")
+    tiny_c = got.get("control:tinydates", {}).get("wsDates", [])
+    s.check("the reader finds a card's dates held small inside a <span>",
+            any(0 < d["px"] < WS_DATES_PX for d in tiny_c), detail=str(tiny_c))
+    ws = got.get("/workshops", {}).get("wsDates", [])
+    s.check("/workshops has retreat cards with dates to measure", bool(ws), detail=str(ws))
+    small = [d for d in ws if d["px"] < WS_DATES_PX]
+    s.check("every card's dates are drawn at %dpx or more" % WS_DATES_PX, not small, detail=str(small))
 
     # ---- on a phone ------------------------------------------------------
     wanted = ["/", "/book", "/workshops"]

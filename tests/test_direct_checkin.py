@@ -412,7 +412,12 @@ def _checks(s, conn, sent):
     s.section("Keeping the register: signing at the desk, the print-out, the export")
     span = f"from={(today - timedelta(days=5)).isoformat()}&to={(today + timedelta(days=20)).isoformat()}"
     regpage = oc.get(f"/admin/register?{span}").get_data(as_text=True)
-    s.check("a fiche typed at the desk shows as not signed", "Sign at the desk" in regpage)
+    # Its button hands the guest the house's phone for the whole stay (28 Nov
+    # 2026, test_desk_checkin); it said "Sign at the desk" and opened the one
+    # fiche, which the address below still does.
+    s.check("a fiche typed at the desk shows as not signed",
+            "Hand them the phone to sign" in regpage and (not dfiche or
+            f"/admin/register/check-in/booking/{dfiche[0]['booking_id']}" in regpage))
     s.check("and the list says what is still to do", "Not signed" in regpage
             and "Passport not seen" in regpage)
     if dfiche:

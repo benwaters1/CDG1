@@ -260,7 +260,23 @@ m = _harness.m
 # 28 Nov 2026: moved to 96c121f, the dinner follow-ups merged with main: Les Gîtes de Beille "next door, a short walk
 # up our lane" (owner, 27 Nov). Against d68ee89 it listed /events/weddings, /events/private and /events/photoshoots,
 # each only at the gîtes' line, and nothing else. Was: "d68ee89"
-COPY_BASE = "96c121f"
+# 29 Nov 2026: moved to c43680f, the retreat cards (owner: "why doesnt it have the full date range very clearly"
+# and "it should just say all inclusive"). Against 96c121f it listed /workshops alone: each card's itemised line
+# ("Every meal, the wine, a wine tasting, transfers and excursions") to "All inclusive", and each card's first
+# day ("5 December 2026") to the whole stay ("5 – 9 December 2026"). Was: "96c121f"
+# 29 Nov 2026: moved to 8aee2ec, the copy polish (BRIEF-copy-polish-29-nov: "a little bit" of another house's
+# discipline, one clear line per section). Against c43680f a full word diff of the 30 sitemap pages, in all three
+# languages, listed six pages and only the brief's nine strings: /, "Each room has its own character" to "No two rooms
+# are alike"; /events/weddings, All Inclusive's opener, "and no other celebration under its roof" off A Wedding in a
+# Château's, "Weddings at Gudanes" to "Candlelight and Long Tables"; /events/private, "If There Is a Reason" given its
+# occasions; /workshops, the comparison's retreat line (ending open, "the valley and more", test_retreats_end_open)
+# and "In their own words, after a few days at the château."; /events/photoshoots, "At Gudanes" to "Shoots at the
+# Château"; /restoration, "Restoring the Château" to "The Family’s Own Work". Was: "c43680f"
+# 29 Nov 2026: moved to 41b81e6, the room features (owner: "we need to expand on the room features"). Against 8aee2ec
+# it listed /book and the five room pages alone: on /book each room card's highlights first among its features
+# ("Two gilded beds", "An old tapestry"); on each room's page "Size" among its facts, the block of the bed, the room
+# and the bathroom under them, and the free-text tags at the foot gone. Was: "8aee2ec"
+COPY_BASE = "41b81e6"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {

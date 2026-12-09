@@ -3092,6 +3092,14 @@ main > .g-sec:last-of-type{ padding-bottom: clamp(48px, 6vw, 84px); }
    be different — but these were components inventing sizes one or two points
    from an existing step, which reads as drift rather than hierarchy. */
 .g .g-chip, .g .g-wscard__dates{ font-size: 15px; }   /* was 14 */
+/* 29 Nov 2026 (owner, of Noël's card: "why doesnt it have the full date range very clearly"): each date on a retreat's
+   card is its whole stay now ("5 – 9 December 2026"), one to a line, and set to be read: the card's navy and a step
+   up, where it was the first day alone in small grey. The same day (owner: "make the dates larger theyre tiny"):
+   18px was still small print under a 42px name, so the dates are a heading of their own now, the card-heading
+   size in the name's own face. (The 18px had never shown: each date was in a <span>, and main span:not(...) below
+   holds every span to the small size. They are one to a line with <br> now, so the paragraph's size is theirs.) */
+.g .g-wscard__dates{ font-family: var(--display); font-size: var(--t-h3); font-weight: 500; line-height: 1.2;
+  color: var(--blue-deep); }
 .g .g-quote-band__t{ font-size: var(--t-h2); }
 .g .g-gloss__word{ font-size: var(--t-h2); }  /* was 44 */
 
@@ -4398,6 +4406,13 @@ main .g-hero p, main td p, main th p{ max-width: none; }
 }
 .g .g-subnav a:hover{ background: rgba(196,160,106,.2); }
 .g .g-subnav a:focus-visible{ outline: 2px solid var(--gilt); outline-offset: -2px; }
+/* 29 Nov 2026 (owner, with a screenshot of the home page: "hard to see these drop downs"). Over a photograph the
+   header's links are white (body.has-hero .g-top:not(.is-solid) .g-nav a, .g.has-hero.at-top .g-nav a), and the
+   panel's links are links in the header, so they went white on the panel's cream: Weddings, Private Retreats and
+   Photoshoots all but vanished. The panel is cream whatever the header is doing, so its words are navy whatever
+   the header is doing. The page you are on keeps its gilt (#73562D, which reads on cream), so it is left out.
+   test_subnav_legible holds it. */
+.g .g-subnav a:not([aria-current="page"]){ color: var(--blue-deep) !important; }
 
 /* Below the row breakpoint the panel handles navigation, so the submenu is
    not needed and would only overlap. */
@@ -10805,6 +10820,26 @@ html:has(.g-bookbar), html:has(.g-stickybar){ scroll-padding-bottom: 112px; }
 .g .g-glance{ border-bottom: 1px solid var(--gilt-leaf); padding: var(--s2) 0; row-gap: var(--s1); }
 .g .g-glance > div{ border-bottom: 0; padding: var(--s2) var(--s4) var(--s2) 0; }
 
+/* 29 Nov - WHAT IS IN THE ROOM (owner: "expand on the room features"). Under the facts: three groups - the bed, the
+   room, the bathroom - one to a row, a gilt heading with its line icon on the left and the features run on beside
+   it, each after a small gilt lozenge. Rows rather than columns because the block runs the width of the page, and as
+   columns it cost the room pages 350px against their 9,000px budget. On a phone
+   the heading sits over its features. Built from _room_features.html. */
+.g .g-rfeat{ margin: var(--s2) 0 0; border-top: 1px solid var(--gilt-leaf); border-bottom: 1px solid var(--gilt-leaf); }
+.g .g-rfeat__grid{ display: grid; grid-template-columns: minmax(0,1fr); }
+.g .g-rfeat__g{ padding: .35rem 0; min-width: 0; }
+.g .g-rfeat__g + .g-rfeat__g{ border-top: 1px solid var(--line); }
+@media (min-width: 40rem){ .g .g-rfeat__g{ display: grid; grid-template-columns: 11rem minmax(0,1fr); column-gap: var(--s4); align-items: baseline; } }
+.g .g-rfeat__k{ display: flex; align-items: center; gap: 8px; margin: 0 0 .2rem; font-family: var(--ui); font-size: var(--t-xs);
+  font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--gilt); }
+.g .g-rfeat__k .g-ci{ flex: none; width: 18px; height: 18px; color: var(--gilt-deep, #73562d); }
+.g .g-rfeat__l{ list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; column-gap: 1.1rem; row-gap: .1rem; }
+.g .g-rfeat__l li{ position: relative; padding: 0 0 0 .85rem; margin: 0; font-family: var(--serif); font-size: var(--t-base);
+  line-height: 1.3; color: var(--blue-deep); overflow-wrap: anywhere; }
+.g .g-rfeat__l li::before{ content: ""; position: absolute; left: 0; top: .5em; width: 5px; height: 5px; transform: rotate(45deg);
+  background: var(--gilt-leaf); }
+.g .g-tags--icons li.g-tags__hl{ font-style: italic; }
+
 /* 5 Oct - THE BOOKING CARD, REDESIGNED (owner: "the design is not nice and text isn't fitting"). One card, no box inside
    it; stay details compact; price lines in sentence case, the tax detail legible; a clear total; then Pay & book. */
 .g .g-dossier{ padding: var(--s5) var(--s5) var(--s5); }
@@ -12726,10 +12761,14 @@ body.at-top.has-hero .g-top .g-nav a.is-here, body.at-top.has-hero .g-top .g-nav
    French links fit with 35px to spare. The row may run that far in those two languages only; the fold is still the
    answer on a laptop too narrow for it. */
 html[lang="fr"] .g-top__in, html[lang="es"] .g-top__in{ max-width: max(var(--wrap), 1320px); }
-/* 26 Nov 2026: the bathrooms in rows of four (eight beneath the lead): two across on a phone, four from 40rem. */
-.g .g-baths__row--4{ grid-template-columns: repeat(2, minmax(0, 1fr)); margin: var(--s3) 0 0; }
-.g .g-baths__row--4:last-of-type{ margin-bottom: var(--s6); }
-@media (min-width: 40rem){ .g .g-baths__row--4{ grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* 26 Nov 2026: the bathrooms in rows of four (eight beneath the lead): two across on a phone, four from 40rem.
+   29 Nov 2026 (owner, of /fr/book: "this needs fixing too the layout"): five photographs beneath the lead, one of
+   them wide, are six places, which four columns cannot fill: the second row was two in the middle with a gap either
+   side. One grid of three fills two rows exactly (the wide one and the monogram basin; then three), and on a phone
+   two across fills three (the wide one across, then two and two). Each photograph is a third of the row, about
+   384px at 1,216: larger than the quarter it was, well short of the half-width the upright pair was refused at. */
+.g .g-baths__row--3{ grid-template-columns: repeat(2, minmax(0, 1fr)); margin: var(--s3) 0 var(--s6); }
+@media (min-width: 40rem){ .g .g-baths__row--3{ grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .g .g-baths__f--wide{ grid-column: 1 / -1; }
 .g .g-baths__f--wide .g-baths__img{ aspect-ratio: auto; height: 100%; }
 @media (min-width: 40rem){ .g .g-baths__f--wide{ grid-column: span 2; } }

@@ -119,6 +119,11 @@
       <td class="num" data-label="Owed">{% if x.kind == 'channel' %}<span class="cell-note">paid to Booking.com</span>{% elif x.owed %}<strong class="owed-flag">{{ x.owed|money }}</strong>{% else %}<span class="bk-settled">settled</span>{% endif %}</td>
       <td>
         <div class="fd-acts">
+        {#- The register, on arrival: the page to hand them on this phone to
+            check their details and sign (28 Nov 2026). -#}
+        {% if x.register %}{% if x.register.owed or x.register.unsigned %}
+          <a href="{{ url_for('desk_checkin', kind=x.register.kind, stay_id=x.register.stay_id) }}" class="btn-mini">Register: hand them the phone</a>
+        {% else %}<span class="mini-status status-confirmed">on the register</span>{% endif %}{% endif %}
         {% if x.kind == 'stay' %}
           {% if x.checked_in_at %}<span class="mini-status status-onshift">checked in {{ local_time_str(x.checked_in_at) }}</span>
           {% else %}

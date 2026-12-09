@@ -7840,6 +7840,13 @@ def init_db():
         # like any password: a PIN readable from the database is a PIN that lets
         # anyone clock in as anyone, and these records feed payroll.
         ("users_quick_pin", "ALTER TABLE users ADD COLUMN quick_pin_hash TEXT"),
+        # Which generation of sign-ins is still good. A session carries the
+        # number it was signed in under, and current_user turns it away once the
+        # account's number has moved on: a password reset, a fresh invitation or
+        # a changed password ends every phone already signed in (28 Nov 2026).
+        # A session from before this column carries none and reads as 0, the
+        # default, so nobody was signed out by the migration itself.
+        ("users_session_epoch", "ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0"),
         # One link that shows a guest everything they have booked. Per person and
         # long-lived, like the per-booking manage tokens it sits alongside, so it
         # can go in an email and still work when they come back next year.
@@ -10303,6 +10310,9 @@ def init_db():
     apply_room_titles_2026_11_23(conn)
     # The line under La Chambre Marie Curie's title (site review, 24 November), once.
     apply_room_labels_2026_11_24(conn)
+    # And that line, its beds and its words as the owner gave them on 29 November
+    # (two double beds), once, after the line above so a fresh database gets both.
+    apply_room_marie_curie_2026_11_29(conn)
     # "The house" out of the booking terms and the tour's description (the
     # owner's words rule of 9 November), once, where the words are unchanged.
     apply_no_house_2026_11_24(conn)
@@ -10735,7 +10745,37 @@ def current_user():
     # this is the one place that catches all of them.
     if user and user["status"] == "inactive":
         return None
+    # A session from before the account's last password reset, fresh invitation
+    # or password change. Resetting somebody because their phone was lost used
+    # to leave that phone signed in for up to twelve hours.
+    if user and (session.get("epoch") or 0) != (_session_epoch_of(user)):
+        return None
     return user
+
+
+def _session_epoch_of(user):
+    try:
+        return user["session_epoch"] or 0
+    except (KeyError, IndexError):
+        return 0                      # pre-migration row
+
+
+def sign_in_session(user):
+    """Sign this person in on this browser, under the account's current
+    generation of sign-ins. Every way in goes through here."""
+    session.permanent = True
+    session["user_id"] = user["id"]
+    session["epoch"] = _session_epoch_of(user)
+
+
+def end_sessions(conn, user_id):
+    """Sign this person out everywhere they are already signed in. Not
+    committed here. Returns the new generation, for a caller who should stay
+    signed in themselves (their own password change)."""
+    conn.execute("UPDATE users SET session_epoch = COALESCE(session_epoch, 0) + 1 "
+                 "WHERE id = ?", (user_id,))
+    return conn.execute("SELECT session_epoch FROM users WHERE id = ?",
+                        (user_id,)).fetchone()["session_epoch"]
 
 
 def login_required(view):
@@ -10961,6 +11001,8 @@ NAV_AREAS = {
         # printed fiches and the hand-over export.
         "register_passport_seen", "register_sign_at_desk", "register_fiche_page",
         "register_print", "register_export_csv",
+        # The guest checking and signing their own on the house's phone.
+        "desk_checkin",
         # The front door: who may open it, and opening it from the office.
         "door_lock_page", "save_door_settings", "open_door_now", "set_stay_door_access",
         "make_channel_door_link",
@@ -11556,6 +11598,9 @@ OWNER_ONLY_AREAS = {
     # typing the address, the manager's and the owner's included. The route
     # checks role == owner as well, as profile() does.
     "export_pay_history_csv": "team",
+    # Making somebody an owner of the house, or staff again. An owner is
+    # everything, so no level reaches this; the route checks role == owner too.
+    "set_account_role": "team",
     "download_backup": "management",
     "download_photographs_backup": "management",
     "new_check_in_note": "team",
@@ -12019,7 +12064,16 @@ def build_nav(user, endpoint, badges):
     full = "*" in areas
     staff = not areas
     menu, menu_of = (STAFF_MENU, STAFF_MENU_OF) if staff else (OWNER_MENU, MENU_AREA_OF)
-    here = menu_of.get(endpoint) or NAV_AREA_OF.get(endpoint)
+    # A member of staff GIVEN a level keeps their own pages. The admin menu has
+    # no My Shifts, Time Off or Expenses -- an owner has no use for them -- so
+    # anybody handed a level lost the way to their own shifts and leave the
+    # moment they were given more (28 Nov 2026).
+    if not staff and user["role"] != "owner":
+        menu = list(menu) + [grp for grp in STAFF_MENU if grp[0] == "me"]
+    here = (menu_of.get(endpoint)
+            or (STAFF_MENU_OF.get(endpoint) if not staff and STAFF_MENU_OF.get(endpoint) == "me"
+                else None)
+            or NAV_AREA_OF.get(endpoint))
 
     def shown(ep):
         if staff or full:
@@ -12028,6 +12082,16 @@ def build_nav(user, endpoint, badges):
             return can_reach(user, ep)
         area = NAV_AREA_OF.get(ep)
         return area is None or area in areas
+
+    def shortcut(ep):
+        """A page every member of staff is shown, open to anybody signed in.
+        Drawn for a level-holder too, but only inside a group they already
+        have (below): the owner's mother, given team, rota and estate, saw one
+        link under Accommodation -- Extras Due -- while a member of staff with
+        no level at all was shown Breakfast and the guest list there too. A
+        group is not MADE by shortcuts, or somebody given the restaurant is
+        handed "Financial" for the sake of Mileage (test_menu_layout)."""
+        return not staff and not full and not view_is_guarded(ep) and ep in STAFF_MENU_OF
 
     def drawn(item):
         try:
@@ -12045,8 +12109,11 @@ def build_nav(user, endpoint, badges):
     groups = []
     for key, label, icon_name, opens, badge_keys, sections in menu:
         out = []
+        own = any(shown(i["endpoint"]) for _h, items in sections for i in items)
         for heading, items in sections:
-            links = [d for d in (drawn(i) for i in items if shown(i["endpoint"])) if d]
+            links = [d for d in (drawn(i) for i in items
+                                 if shown(i["endpoint"]) or (own and shortcut(i["endpoint"])))
+                     if d]
             if links:
                 out.append((heading, links))
         if not out:
@@ -17544,13 +17611,15 @@ DEFAULT_ROOMS = [
         "sort_order": 6,
         "max_adults": 2,
         "max_children": 0,
-        "bed_setup": "Queen bed and double bed",
+        # Two double beds (owner, 29 Nov 2026); a queen and a double until then.
+        # ROOM_MARIE_CURIE_2026_11_29 brings a database seeded with the old ones up to date.
+        "bed_setup": "Two double beds",
         "bathroom": "private",
         "outlook": "mountain",
         "floor": "Ground floor",
         "workshop_room": 1,
         "active": 0,
-        "description": ("A queen bed and a double bed, with a private bathroom of its own "
+        "description": ("Two double beds, with a private bathroom of its own "
                         "next door. On the ground floor, though still reached by stairs."),
     },
 ]
@@ -18442,6 +18511,13 @@ DEFAULT_ACCESS_PRESETS = [
     ("karina", "Karina",
      "STARTING POINT — guessed, please edit. The team and the house: staff, rotas, estate.",
      "team,rota,estate", False, 4),
+    # 28 Nov 2026, the owner's: a first level for somebody learning the app --
+    # the room bookings, workshops, events and the money, and nothing else to
+    # get lost in. Made for the owner's mother; any level can be given to her
+    # instead, or "Owner" chosen on her edit form once she is at home in it.
+    ("basics", "The basics",
+     "Room bookings, workshops, events and the money. A first level for somebody new to the app.",
+     "guests,workshops,events,financial", False, 5),
 ]
 
 
@@ -18722,7 +18798,15 @@ def build_task_sheet(conn, view, anchor):
         range_start = anchor - timedelta(days=anchor.weekday())
         range_end = range_start + timedelta(days=7)
 
-    employees = conn.execute("SELECT * FROM users WHERE role = 'employee' ORDER BY name").fetchall()
+    # Everybody who works here, owners included (28 Nov 2026): with role =
+    # 'employee' a second owner could be handed nothing and put on no rota,
+    # and somebody who had left was still offered work.
+    employees = conn.execute(
+        """SELECT * FROM users WHERE status = 'active'
+              OR id IN (SELECT assigned_to_user_id FROM tasks
+                         WHERE due_date >= ? AND due_date < ?)
+            ORDER BY name""",
+        (range_start.isoformat(), range_end.isoformat())).fetchall()
     # LEFT JOIN, not JOIN — assigned_to_user_id can be NULL (unassigned task),
     # and an inner join would silently drop those rows from every view.
     ranged_tasks = conn.execute(
@@ -18880,11 +18964,17 @@ def build_overview(conn, view, anchor, fetch_window=None):
     owner_row = conn.execute("SELECT id, name FROM users WHERE role = 'owner' LIMIT 1").fetchone()
     owner_id = owner_row["id"] if owner_row else None
     owner_name = owner_row["name"] if owner_row else None
-    employees = conn.execute("SELECT * FROM users WHERE role = 'employee' ORDER BY name").fetchall()
+    # Every owner's tasks are an owner's, not only the first one's.
+    owner_ids = {r["id"] for r in conn.execute("SELECT id FROM users WHERE role = 'owner'")}
+    # Everybody who works here, owners included (28 Nov 2026): with role =
+    # 'employee' a second owner could be handed nothing and put on no rota,
+    # and somebody who had left was still offered work.
+    employees = conn.execute(
+        "SELECT * FROM users WHERE status = 'active' ORDER BY name").fetchall()
 
     rows = []
     for t in _overview_task_range(conn, query_start, query_end):
-        is_owner_task = owner_id is not None and t["assigned_to_user_id"] == owner_id
+        is_owner_task = t["assigned_to_user_id"] in owner_ids
         # What the task is about, where the person looking may open it: the
         # stay, the enquiry. A task with none opens the task list (build_calendar).
         subject = task_subject(t)
@@ -24165,7 +24255,7 @@ def who_could_cover(conn, day, *, skill=None, not_qualified=None):
     out = []
     for r in conn.execute(
         """SELECT id, name, job_role, skills FROM users
-            WHERE role = 'employee' AND status = 'active' ORDER BY name""").fetchall():
+            WHERE status = 'active' ORDER BY name""").fetchall():
         if r["id"] in busy:
             continue
         theirs = parse_skills(r["skills"])
@@ -40548,8 +40638,7 @@ def login():
                 flash("This account is inactive. Contact the owner.", "error")
                 return render_template("login.html")
             conn.execute("DELETE FROM login_throttle WHERE ip_address = ?", (ip,))
-            session.permanent = True
-            session["user_id"] = user["id"]
+            sign_in_session(user)
             conn.commit()
             conn.close()
             return redirect(staff_home_url())
@@ -40771,9 +40860,16 @@ def reset_password():
         return render_template("reset_password.html", email_enabled=email_enabled(), prefill_email=email,
                                code=code)
 
-    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+    # The account is theirs now, so an invitation still waiting on it is spent:
+    # it read "invite pending" for good, and the old link still passed onboard()
+    # and could overwrite the password just chosen. And every phone already
+    # signed in to the account is signed out -- a reset is what somebody asks
+    # for when one has gone missing.
+    conn.execute("""UPDATE users SET password_hash = ?, account_claimed = 1,
+                    invite_token = NULL WHERE id = ?""",
                  (generate_password_hash(password), person["id"]))
     _clear_reset(conn, person["id"])
+    end_sessions(conn, person["id"])
     conn.commit()
     conn.close()
     session.pop("reset_email", None)
@@ -40801,9 +40897,13 @@ def change_password():
                 "UPDATE users SET password_hash = ? WHERE id = ?",
                 (generate_password_hash(new), user["id"]),
             )
+            # Every other browser signed in as them is signed out; this one
+            # stays, under the new generation.
+            epoch = end_sessions(conn, user["id"])
             log_audit(conn, "password_changed", target=user["name"])
             conn.commit()
             conn.close()
+            session["epoch"] = epoch
             flash("Password updated.", "success")
             return redirect(url_for("dashboard"))
     return render_template("change_password.html")
@@ -45510,19 +45610,32 @@ def directory():
     conn = get_db()
     period = period_from_request()
     overview = None
+    # WHO RUNS THE TEAM is whoever holds the Team area, not only the owner. It
+    # used to be decided by role, so somebody given Team got the colleague
+    # view: nobody inactive (so nobody could be found again to bring back), no
+    # Add, no Mark inactive, no Reset -- the area's own buttons reachable only
+    # by typing their addresses. Profiles stay the owner's and the person's
+    # own: they hold contracts and documents (profile()).
+    manages = user["role"] == "owner" or can_reach(user, "toggle_employee_status")
+    managed_ids = set()
     if user["role"] == "owner":
         overview = employee_overview(conn, period, house_today())
+    if manages:
+        # Owners too (28 Nov 2026). The list asked for role = 'employee', so the
+        # house's owners were on nobody's Team page, and the staff had nowhere
+        # in the app to find the owner's number.
         employees = conn.execute(
-            "SELECT * FROM users WHERE role = 'employee' ORDER BY status, name"
-        ).fetchall()
+            "SELECT * FROM users ORDER BY status, role != 'owner', name").fetchall()
+        managed_ids = {e["id"] for e in employees
+                       if e["id"] != user["id"] and access_covers(user, e)}
     else:
-        # A colleague lookup, not an admin tool — active staff only, and
+        # A colleague lookup, not an admin tool — active people only, and
         # the query itself only asks for the fields safe to show a
         # coworker (no pay/notes/etc.), rather than relying on the
         # template to not render fields off a wider SELECT *.
         employees = conn.execute(
-            "SELECT id, name, job_role, phone, status, account_claimed FROM users "
-            "WHERE role = 'employee' AND status = 'active' ORDER BY name"
+            "SELECT id, name, role, job_role, phone, status, account_claimed FROM users "
+            "WHERE status = 'active' ORDER BY role != 'owner', name"
         ).fetchall()
     on_shift_ids = {
         r["user_id"] for r in conn.execute("SELECT user_id FROM time_entries WHERE clock_out_at IS NULL").fetchall()
@@ -45534,9 +45647,14 @@ def directory():
         search=["name", "job_role", "phone"],
         search_hint="Name, job or telephone",
         facets=[
+            # The two values the column holds. It offered "Onboarding" and
+            # "Left", which nothing has ever stored.
             facet("status", "Where they stand",
                   lambda e: (e["status"] or "active").capitalize(),
-                  order=["Active", "Onboarding", "Left"]),
+                  order=["Active", "Inactive"]),
+            facet("kind", "Owner or staff",
+                  lambda e: "Owner" if e["role"] == "owner" else "Staff",
+                  order=["Owner", "Staff"]),
             facet("job", "Job", lambda e: (e["job_role"] or "").strip() or None,
                   limit=10),
             # Who is clocked in right now. On a staff list that is the thing
@@ -45553,7 +45671,7 @@ def directory():
     )
     return render_template(
         "directory.html", employees=lv["rows"], lv=lv,
-        on_shift_ids=on_shift_ids,
+        on_shift_ids=on_shift_ids, manages=manages, managed_ids=managed_ids,
         overview=overview, period=period,
     )
 
@@ -45563,10 +45681,10 @@ def directory():
 def export_team_csv():
     conn = get_db()
     rows = conn.execute(
-        "SELECT * FROM users WHERE role = 'employee' ORDER BY status, name"
+        "SELECT * FROM users ORDER BY status, role != 'owner', name"
     ).fetchall()
     conn.close()
-    fieldnames = ["name", "job_role", "phone", "email", "start_date", "status"]
+    fieldnames = ["name", "role", "job_role", "phone", "email", "start_date", "status"]
     return csv_response(fieldnames, rows, "team.csv")
 
 
@@ -45592,6 +45710,24 @@ def export_pay_history_csv():
     return csv_response(fieldnames, rows, "pay_rate_history.csv")
 
 
+def is_last_active_owner(conn, person):
+    """Whether this is the house's only active owner -- the one account that
+    must never be marked inactive or made staff, because nothing inside the app
+    could then bring the owner back."""
+    return bool(person["role"] == "owner" and person["status"] == "active"
+                and not conn.execute(
+                    "SELECT 1 FROM users WHERE role = 'owner' AND status = 'active' "
+                    "AND id != ?", (person["id"],)).fetchone())
+
+
+def spend_invitation(conn, user_id):
+    """An unclaimed invitation stops working. For somebody marked inactive: the
+    link used to survive it, so reactivating them months later quietly brought
+    an old emailed link back to life. Not committed here."""
+    conn.execute("UPDATE users SET invite_token = NULL WHERE id = ? AND account_claimed = 0",
+                 (user_id,))
+
+
 def reissue_staff_link(conn, user_id):
     """A fresh link for somebody to set their own password. Returns the URL.
 
@@ -45605,6 +45741,8 @@ def reissue_staff_link(conn, user_id):
         (token, generate_password_hash(secrets.token_hex(32)), user_id),
     )
     _clear_reset(conn, user_id)
+    # And the phone in their pocket stops working too, not only the password.
+    end_sessions(conn, user_id)
     return url_for("onboard", token=token, _external=True)
 
 
@@ -45672,6 +45810,24 @@ def sign_in_letter_flash(name, to, link, sent, why, kind="invite"):
               f"Send {name} this link yourself: {link}", "error")
 
 
+def grantable_access_levels(user=None):
+    """The access levels the signed-in person may give somebody: never a full
+    one (an owner is made on the person's page), and never one that reaches
+    more than they do."""
+    user = user or current_user()
+    if not user:
+        return []
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM access_presets WHERE is_full_access = 0 "
+                        "ORDER BY sort_order, name").fetchall()
+    conn.close()
+    return [r for r in rows if (r["areas"] or "").strip() != "*"
+            and access_covers(user, {"role": "employee", "access_preset": r["slug"]})]
+
+
+app.jinja_env.globals["grantable_access_levels"] = grantable_access_levels
+
+
 @app.route("/directory/new", methods=["GET", "POST"])
 @owner_required
 def new_employee():
@@ -45691,6 +45847,17 @@ def new_employee():
         annual_leave_days = request.form.get("annual_leave_days", "").strip()
         annual_leave_days = int(annual_leave_days) if annual_leave_days.isdigit() else None
         contract_type, contract_end_date, trial_end_date, notice_period_days = contract_fields_from_form()
+        # What they can open, chosen as they are added rather than on a settings
+        # page nobody connects with the person. Only a level the person adding
+        # them could give (grantable_access_levels): anything else, or a level
+        # typed into the request, is refused rather than quietly dropped.
+        access_preset = request.form.get("access_preset", "").strip() or None
+        if access_preset and access_preset not in {
+                p["slug"] for p in grantable_access_levels()}:
+            flash("That access level reaches more of the app than you can give.", "error")
+            return render_template("employee_form.html", employee=None,
+                                   prefill_name=name, prefill_phone=phone,
+                                   prefill_job_role=job_role)
 
         if not name or not email:
             flash("Name and email are required.", "error")
@@ -45715,12 +45882,13 @@ def new_employee():
                    (email, password_hash, role, name, job_role, phone, start_date,
                     status, pay_rate, pay_type, notes, account_claimed, invite_token, created_at,
                     annual_leave_days, contract_type, contract_end_date, trial_end_date,
-                    notice_period_days)
-                   VALUES (?, ?, 'employee', ?, ?, ?, ?, 'active', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)""",
+                    notice_period_days, access_preset)
+                   VALUES (?, ?, 'employee', ?, ?, ?, ?, 'active', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (email, placeholder_hash, name, job_role,
                  phone, start_date, pay_rate, pay_type, notes, invite_token,
                  datetime.now(timezone.utc).isoformat(), annual_leave_days,
-                 contract_type, contract_end_date, trial_end_date, notice_period_days),
+                 contract_type, contract_end_date, trial_end_date, notice_period_days,
+                 access_preset),
             )
             conn.commit()
             new_employee_row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
@@ -45839,6 +46007,11 @@ def profile(user_id):
         g for g in role_compliance(conn, house_today())
         if g["user_id"] == user_id
     ] if user["role"] == "owner" else []
+    access_presets = conn.execute(
+        "SELECT * FROM access_presets ORDER BY sort_order, name").fetchall() \
+        if user["role"] == "owner" else []
+    person_level = next((p for p in access_presets
+                         if p["slug"] == person["access_preset"]), None)
     conn.close()
     onboarding_url = None
     if user["role"] == "owner" and not person["account_claimed"] and person["invite_token"]:
@@ -45857,7 +46030,7 @@ def profile(user_id):
         task_stats=task_stats, leave=leave, offboarding_items=offboarding_items,
         equipment_items=equipment_items, pay_rate_history=pay_rate_history,
         access_holdings=access_holdings, compliance_gaps=compliance_gaps,
-        shift_hours=shift_hours,
+        shift_hours=shift_hours, access_presets=access_presets, person_level=person_level,
     )
 
 
@@ -45891,11 +46064,7 @@ def edit_employee(user_id):
         # leave the house with nobody who can sign in to undo it. The rest of
         # the form is saved, and the flash says which part was not.
         status_kept = False
-        if (person["role"] == "owner" and person["status"] == "active"
-                and status != "active"
-                and not conn.execute(
-                    "SELECT 1 FROM users WHERE role = 'owner' AND status = 'active' "
-                    "AND id != ?", (user_id,)).fetchone()):
+        if status != "active" and is_last_active_owner(conn, person):
             status = "active"
             status_kept = True
         # PAY AND THE NOTES ARE THE OWNER'S. Pay history on a profile is the
@@ -45931,6 +46100,18 @@ def edit_employee(user_id):
              contract_type, contract_end_date, trial_end_date, notice_period_days, user_id),
         )
         maybe_seed_offboarding(conn, user_id, person["status"], status)
+        if status == "inactive":
+            spend_invitation(conn, user_id)
+        # OWNER OR STAFF, chosen from a list (28 Nov 2026). The owner asked for
+        # it after typing "Owner" into the old free-text "Role" box, which
+        # gave nothing. Only drawn for an owner editing somebody else; a value
+        # sent by anybody else is refused by change_account_role.
+        role_done, role_message = False, None
+        account_role = request.form.get("account_role", "")
+        if account_role in ("owner", "employee"):
+            fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            role_done, role_message = change_account_role(
+                conn, current_user(), fresh, account_role)
         if (person["pay_rate"] or None) != (pay_rate or None) or (person["pay_type"] or None) != (pay_type or None):
             conn.execute(
                 """INSERT INTO pay_rate_history
@@ -45948,6 +46129,10 @@ def edit_employee(user_id):
         if status_kept:
             flash(f"Saved, except the status: {person['name']} is the only active "
                   "owner, and an inactive owner cannot sign in to undo it.", "error")
+        elif role_message and not role_done:
+            flash(f"Saved, except owner or staff: {role_message}", "error")
+        elif role_message:
+            flash(f"Profile updated. {role_message}", "success")
         else:
             flash("Profile updated.", "success")
         # The profile is the owner's or the person's own to read; anybody else
@@ -45966,12 +46151,16 @@ def edit_employee(user_id):
 @refuses_upwards("marking them active or inactive")
 def toggle_employee_status(user_id):
     conn = get_db()
+    # Staff only, on purpose: an owner is made staff on their own page first
+    # (set_account_role), which keeps the last one.
     person = conn.execute("SELECT * FROM users WHERE id = ? AND role = 'employee'", (user_id,)).fetchone()
     if not person:
         conn.close()
         abort(404)
     new_status = "inactive" if person["status"] == "active" else "active"
     conn.execute("UPDATE users SET status = ? WHERE id = ?", (new_status, user_id))
+    if new_status == "inactive":
+        spend_invitation(conn, user_id)
     maybe_seed_offboarding(conn, user_id, person["status"], new_status)
     log_audit(conn, "employee_status_changed", target=person["name"], details=f"{person['status']} -> {new_status}")
     conn.commit()
@@ -46026,6 +46215,9 @@ def delete_employee(user_id):
 @refuses_upwards("resetting their sign-in")
 def regenerate_invite(user_id):
     conn = get_db()
+    # Staff only, on purpose (test_read_write_parity): this hands the caller a
+    # link that sets the account's password, and for an owner that is a way to
+    # become the house. An owner who is locked out uses Forgot password.
     person = conn.execute("SELECT * FROM users WHERE id = ? AND role = 'employee'", (user_id,)).fetchone()
     if not person:
         conn.close()
@@ -46064,6 +46256,76 @@ def regenerate_invite(user_id):
     if request.form.get("back") == "directory":
         return redirect(url_for("directory"))
     return redirect(url_for("profile", user_id=user_id))
+
+
+@app.route("/directory/<int:user_id>/role", methods=["POST"])
+@owner_required
+def set_account_role(user_id):
+    """Make somebody an owner of the house, or make an owner staff again.
+
+    Nothing could, before 28 November 2026. The role was written once, when an
+    account was made -- 'owner' for the first account the app seeds, 'employee'
+    for everybody added on the Team page -- and the form's free-text job title
+    was labelled "Role". So the owner's mother was added, "Owner" was typed in
+    that box, and she signed in as a member of staff on a guessed access level
+    whose Accommodation menu held one link: Extras Due.
+
+    An owner is the house: every page, every profile, pay, the owner home. So
+    this is done by an owner and nobody else, whatever a level grants -- a
+    member of staff on the full level could otherwise make themselves one --
+    and never to yourself. The last active owner is never made staff.
+    """
+    me = current_user()
+    if me["role"] != "owner":
+        abort(403)
+    role = request.form.get("role", "")
+    if role not in ("owner", "employee"):
+        abort(400)
+    conn = get_db()
+    person = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not person:
+        conn.close()
+        abort(404)
+    done, message = change_account_role(conn, me, person, role)
+    conn.commit()
+    conn.close()
+    if message:
+        flash(message, "success" if done else "error")
+    return redirect(url_for("profile", user_id=user_id))
+
+
+def change_account_role(conn, me, person, role):
+    """Owner or staff: the rules, in one place. Returns (changed, sentence).
+
+    Called by the buttons on a person's page and by the dropdown on their edit
+    form, so neither can do what the other refuses. Writes but does not
+    commit. A sentence of None means there was nothing to change.
+    """
+    if me["role"] != "owner":
+        return False, "Only an owner can make somebody an owner or staff."
+    if person["id"] == me["id"]:
+        return False, "Your own account is changed by another owner, not by you."
+    if person["role"] == role:
+        return False, None
+    if role == "employee" and is_last_active_owner(conn, person):
+        return False, f"{person['name']} is the only active owner, so they stay one."
+    if role == "owner" and person["status"] != "active":
+        return False, f"{person['name']} is marked inactive. Mark them active first."
+    # The level goes with the change. An owner on a narrow level is narrowed by
+    # it (user_access reads the level first), which is exactly the half-owner
+    # this replaces; made staff, they start on the staff menu and are given a
+    # level on purpose rather than keeping an owner's.
+    conn.execute("UPDATE users SET role = ?, access_preset = NULL WHERE id = ?",
+                 (role, person["id"]))
+    log_audit(conn, "role_changed", target=person["name"],
+              details=f"{person['role']} -> {role}"
+                      + (f" (level {person['access_preset']} cleared)"
+                         if person["access_preset"] else ""))
+    if role == "owner":
+        return True, (f"{person['name']} is now an owner: everything you can see, "
+                      "they can see, from their next page.")
+    return True, (f"{person['name']} is now staff, on the staff menu. Give them an "
+                  "access level on their page if they need more.")
 
 
 @app.route("/directory/<int:user_id>/email", methods=["POST"])
@@ -47066,27 +47328,37 @@ def ask_hr():
                 (user["id"], body, datetime.now(timezone.utc).isoformat()),
             )
             conn.commit()
-            owner_row = conn.execute("SELECT id FROM users WHERE role = 'owner' LIMIT 1").fetchone()
-            if owner_row:
+            # Every owner is told, not the first one found: with two owners
+            # in the house, the second never heard a question had come in.
+            owners = conn.execute("SELECT id FROM users WHERE role = 'owner' "
+                                  "AND status = 'active' ORDER BY id").fetchall()
+            for owner_row in owners:
                 send_notification(
                     conn, owner_row["id"], "hr_note", f"{user['name']} asked HR a question",
                     body=body[:200], link="/admin/hr-notes",
                 )
-            flash("Sent — only the owner can see this.", "success")
+            flash("Sent — only the owners can see this." if len(owners) > 1
+                  else "Sent — only the owner can see this.", "success")
         conn.close()
         return redirect(url_for("ask_hr"))
 
     my_notes = conn.execute(
         "SELECT * FROM hr_notes WHERE user_id = ? ORDER BY created_at DESC", (user["id"],)
     ).fetchall()
+    hr_readers = [r["name"] for r in conn.execute(
+        "SELECT name FROM users WHERE role = 'owner' AND status = 'active' ORDER BY id")]
     conn.close()
-    return render_template("ask_hr.html", my_notes=my_notes)
+    return render_template("ask_hr.html", my_notes=my_notes, hr_readers=hr_readers)
 
 
 @app.route("/admin/hr-notes")
 @owner_required
 def admin_hr_notes():
     """Questions people have put to HR, and whether they were answered."""
+    # Owners by ROLE: staff are told these go to the owners and nobody else on
+    # the team, and a member of staff on the full level reaches every area.
+    if current_user()["role"] != "owner":
+        abort(403)
     conn = get_db()
     notes = conn.execute(
         """SELECT hr_notes.*, users.name AS employee_name FROM hr_notes
@@ -47100,6 +47372,8 @@ def admin_hr_notes():
 @app.route("/admin/hr-notes/<int:note_id>/handle", methods=["POST"])
 @owner_required
 def handle_hr_note(note_id):
+    if current_user()["role"] != "owner":
+        abort(403)
     conn = get_db()
     note = conn.execute("SELECT * FROM hr_notes WHERE id = ?", (note_id,)).fetchone()
     if not note:
@@ -50248,7 +50522,7 @@ def arrive_signin(user_id):
         flash("That PIN doesn't match.", "error")
         return redirect(url_for("arrive"))
 
-    session["user_id"] = person["id"]
+    sign_in_session(person)
     # Arriving means starting work. Only start a shift if one is not already
     # running, so tapping in twice does not open a second overlapping entry.
     started = False
@@ -51637,8 +51911,8 @@ def onboard(token):
             (generate_password_hash(password), phone or person["phone"], person["id"]),
         )
         conn.commit()
-        session.permanent = True
-        session["user_id"] = person["id"]
+        sign_in_session(conn.execute("SELECT * FROM users WHERE id = ?",
+                                     (person["id"],)).fetchone())
         conn.close()
         flash("Your account is set up. Welcome to the team.", "success")
         return redirect(url_for("dashboard"))
@@ -51736,7 +52010,12 @@ def view_absence_note(absence_id):
     This is health data and the employee already holds their own copy, so
     widening it gains nobody anything and costs a category of data nobody
     should be casual with.
+
+    By ROLE as well as by area: the full level reaches every area, and a member
+    of staff on it is still not the owner this docstring promised.
     """
+    if current_user()["role"] != "owner":
+        abort(403)
     conn = get_db()
     absence = conn.execute("SELECT * FROM absences WHERE id = ?", (absence_id,)).fetchone()
     conn.close()
@@ -68820,7 +69099,7 @@ ROOM_LINEUP_WORDS = {
     # it is here so this table has every room. DEFAULT_ROOMS carries the same
     # sentence, because it is defined above this and seeds the room by it;
     # test_room_lineup holds the two together.
-    "The Twin Room (Ground Floor)": "A queen bed and a double bed, with a private "
+    "The Twin Room (Ground Floor)": "Two double beds, with a private "
                                     "bathroom of its own next door. On the ground "
                                     "floor, though still reached by stairs.",
 }
@@ -69319,6 +69598,45 @@ def apply_room_labels_2026_11_24(conn):
     conn.commit()
     if changed:
         log_line(f"[rooms] the line under the title, 24 November: {changed} room(s)")
+    return changed
+
+
+# LA CHAMBRE MARIE CURIE, AS THE OWNER HAS IT (29 November 2026). On Stay's
+# comparison table and its card: "it should say queen twin ground floor", "its
+# also 2 doubles", "the ground floor is 2 doubles". The room was seeded on 17
+# October as a queen bed and a double, and its line under the title given on 24
+# November said "The Queen Room (ground floor)". Each field moves only where it
+# still holds exactly what the house wrote, so anything the owner has typed in
+# Admin > Rooms since is left as it is. The room keeps its name: Booking.com,
+# the rates and every photograph stay matched on that. Once, by a flag.
+ROOM_MARIE_CURIE_2026_11_29 = {
+    "name": "The Twin Room (Ground Floor)",
+    # field: (what the house wrote before, what the owner has now)
+    "website_label": ("The Queen Room (ground floor)", "The Queen Twin Room (Ground Floor)"),
+    "bed_setup": ("Queen bed and double bed", "Two double beds"),
+    "description": ("A queen bed and a double bed, with a private bathroom of its own next door. "
+                    "On the ground floor, though still reached by stairs.",
+                    "Two double beds, with a private bathroom of its own next door. "
+                    "On the ground floor, though still reached by stairs."),
+}
+
+
+def apply_room_marie_curie_2026_11_29(conn):
+    """Once: La Chambre Marie Curie's line and beds as the owner gave them. Returns fields changed."""
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = 'room_marie_curie_2026_11_29'").fetchone():
+        return 0
+    name = ROOM_MARIE_CURIE_2026_11_29["name"]
+    changed = 0
+    for field in ("website_label", "bed_setup", "description"):
+        was, now = ROOM_MARIE_CURIE_2026_11_29[field]
+        changed += conn.execute(
+            f"UPDATE rooms SET {field} = ? WHERE name = ? AND TRIM(COALESCE({field}, '')) = ?",
+            (now, name, was)).rowcount
+    conn.execute("INSERT INTO app_settings (key, value) VALUES ('room_marie_curie_2026_11_29', ?)",
+                 (datetime.now(timezone.utc).isoformat(),))
+    conn.commit()
+    if changed:
+        log_line(f"[rooms] La Chambre Marie Curie, two double beds and its line, 29 November: {changed} field(s)")
     return changed
 
 
@@ -80624,7 +80942,7 @@ def room_issues():
     rooms = conn.execute("SELECT * FROM rooms WHERE active = 1 ORDER BY sort_order, name").fetchall()
     # People who still work here: a fault handed to a leaver is handed to nobody.
     employees = conn.execute(
-        "SELECT * FROM users WHERE role = 'employee' AND status = 'active' ORDER BY name").fetchall()
+        "SELECT * FROM users WHERE status = 'active' ORDER BY name").fetchall()
     # Counted separately rather than off `issues`, which the status filter
     # above has usually already narrowed (this page defaults to open-only).
     counts = {
@@ -81711,8 +82029,11 @@ def team_calendar():
     days = [first_day + timedelta(days=i) for i in range((next_month - first_day).days)]
 
     conn = get_db()
+    # Everybody who works here, owners included (28 Nov 2026): with role =
+    # 'employee' a second owner could be handed nothing and put on no rota,
+    # and somebody who had left was still offered work.
     employees = conn.execute(
-        "SELECT * FROM users WHERE role = 'employee' AND status = 'active' ORDER BY name"
+        "SELECT * FROM users WHERE status = 'active' ORDER BY name"
     ).fetchall()
     employee_rows = []
     for emp in employees:
@@ -83720,8 +84041,11 @@ def admin_booking(booking_id):
             WHERE status = 'confirmed' AND guest_email != ''
               AND LOWER(guest_email) = LOWER(?)""",
         (booking["guest_email"] or "",)).fetchone()
+    # Everybody who works here, owners included (28 Nov 2026): with role =
+    # 'employee' a second owner could be handed nothing and put on no rota,
+    # and somebody who had left was still offered work.
     employees = conn.execute(
-        "SELECT * FROM users WHERE role = 'employee' ORDER BY name").fetchall()
+        "SELECT * FROM users WHERE status = 'active' ORDER BY name").fetchall()
     scheduled = {}
     for row in conn.execute(
             "SELECT shift_date, user_id FROM shifts WHERE shift_date IN (?, ?)",
@@ -83745,6 +84069,9 @@ def admin_booking(booking_id):
     # Early check-in: asked, answered, or neither -- with the room's picture
     # for whoever decides (early_checkin_panel).
     early = early_checkin_panel(conn, "stay", booking)
+    # The register, once they are due: who is still to go on it or sign, and
+    # the page to hand them on the house's phone.
+    register = register_todo(conn, "booking", booking_id)
     conn.close()
 
     if not arrival or not departure:
@@ -83769,6 +84096,7 @@ def admin_booking(booking_id):
 
     return render_template(
         "admin_booking.html", b=booking, bill=bill, refund=refund, nights=nights,
+        register=register,
         reserved_until_words=reservation_held_until(booking),
         payment_methods=MANUAL_PAYMENT_METHODS,
         extras=extras, live_extras=live_extras, addable=addable,
@@ -85272,7 +85600,8 @@ def language_address_for_this_page():
     endpoint = request.endpoint
     in_path = request.environ.get("gudanes.lang_path")
     if in_path and endpoint not in LANGUAGE_PAGES:
-        if endpoint is None or endpoint == "static":
+        # An old address answers for itself, keeping the language (in_the_address_language, 29 Nov 2026).
+        if endpoint is None or endpoint == "static" or endpoint in LEGACY_ENDPOINTS:
             return None
         session["lang"] = in_path
         return redirect(request.full_path.rstrip("?") if request.query_string else request.path, code=302)
@@ -87432,6 +87761,9 @@ def register_rows(conn, start, end):
         (start, end)).fetchall()]
     today = house_today().isoformat()
     for r in rows:
+        # The stay the fiche is on, whichever register: what the desk page
+        # (desk_checkin) is addressed by.
+        r["stay_id"] = r[POLICE_REGISTERS[r["kind"]][1]]
         r["french"] = is_french_national(r["nationality"])
         r["arrived"] = (r["arrival_date"] or "9999") <= today
         # What is still owed on this fiche, in the words the chips use. A
@@ -87572,6 +87904,305 @@ def register_sign_at_desk(kind, fiche_id):
         return redirect(url_for("police_register_page"))
     conn.close()
     return render_template("register_sign.html", fiche=fiche, kind=kind)
+
+
+# ---------------------------------------------------------------------------
+# CHECKING IN ON THE HOUSE'S PHONE (owner, 28 November 2026: "on arrival i can
+# give them my phone and they just check their details and sign").
+#
+# The register's gaps were filled by somebody typing a fiche in off a passport
+# on the register page, then opening each fiche in turn and turning the screen
+# round for a signature -- a staff page, with the owner's name, the bell and
+# Log out across the top. Now one page per stay, in the house's own look and
+# with nothing on it to tap but the form: what the house already knows filled
+# in (the lead guest's name, home and how to reach them from the booking, the
+# nationality suggested from their country, an atelier's party by name), a
+# block for each person the register is still owed and for each fiche typed at
+# the door that nobody has signed, and a signature box on each that needs one.
+# The guest checks, corrects, signs, and hands the phone back to a page that
+# says so, with the passport-seen buttons for the house underneath.
+#
+# The same reader as the online check-in (read_checkin_person), so a fiche
+# signed here asks and refuses exactly what one signed at home does, and the
+# same insert as every register. Recorded under whoever handed the phone over:
+# they were there, and they are the one who looks at the passport.
+# ---------------------------------------------------------------------------
+
+def _person_key(first_names, surname=""):
+    """A name as the desk page compares names: spaces and case ignored."""
+    return " ".join(f"{first_names or ''} {surname or ''}".split()).casefold()
+
+
+def desk_checkin_stay(conn, kind, stay_id):
+    """One stay's register, as the desk page needs it, or None.
+
+    Counted by the same three functions the "waiting to be filled in" list and
+    the owner home count with, so the page asks for exactly the gap they
+    report. The fiches already there are split into `done` -- signed, or a
+    French national's line, which needs no signature -- and `to_sign`, a
+    foreign guest's fiche nobody has signed; `new` is one dict of boxes to
+    fill in for each person still owed. `seen` is the register as the page was
+    drawn, so a form sent after somebody else changed it is not written over
+    what they did.
+    """
+    if kind == "booking":
+        row = conn.execute(
+            """SELECT bookings.*, rooms.name AS room_name FROM bookings
+                 LEFT JOIN rooms ON rooms.id = bookings.room_id
+                WHERE bookings.id = ?""", (stay_id,)).fetchone()
+        if not row:
+            return None
+        state = police_register_needed(conn, stay_id)
+        info = {"stay_name": row["room_name"] or "Your room", "live": row["status"] == "confirmed",
+                "children_asked": True, "names": [row["guest_name"] or ""],
+                "reference_code": row["reference_code"], "source": row}
+    elif kind == "channel":
+        row = conn.execute(
+            """SELECT ota_reservations.*, rooms.name AS room_name FROM ota_reservations
+                 LEFT JOIN rooms ON rooms.id = ota_reservations.room_id
+                WHERE ota_reservations.id = ?""", (stay_id,)).fetchone()
+        if not row:
+            return None
+        channel = OTA_CHANNEL_LABELS.get(row["channel"], row["channel"])
+        state = channel_register_needed(conn, dict(
+            row, ota_reservation_id=row["id"], party_size=row["guests"], channel=channel,
+            reference_code=row["reservation_number"]))
+        # Booking.com spells a country its own way; the nationality is
+        # suggested from the house's spelling of it.
+        info = {"stay_name": row["room_name"] or row["room_label"] or "Your room",
+                "live": row["status"] == "confirmed", "children_asked": True,
+                "names": [row["guest_name"] or ""], "reference_code": row["reservation_number"],
+                "source": dict(row, guest_country=house_country_name(row["guest_country"]))}
+    elif kind == "workshop":
+        row = conn.execute(
+            """SELECT workshop_bookings.*, workshop_sessions.start_date,
+                      workshop_sessions.end_date,
+                      workshop_sessions.cancelled_at AS session_cancelled_at,
+                      workshops.title
+                 FROM workshop_bookings
+                 JOIN workshop_sessions ON workshop_sessions.id = workshop_bookings.session_id
+                 JOIN workshops ON workshops.id = workshop_sessions.workshop_id
+                WHERE workshop_bookings.id = ?""", (stay_id,)).fetchone()
+        if not row:
+            return None
+        state = workshop_register_needed(conn, row)
+        names = [r["guest_name"] for r in conn.execute(
+            """SELECT guest_name FROM workshop_booking_guests WHERE workshop_booking_id = ?
+                ORDER BY is_lead DESC, id""", (stay_id,)).fetchall()]
+        # Ateliers are for adults (owner), so nobody is asked about children.
+        info = {"stay_name": row["title"] or "Your atelier",
+                "live": row["status"] == "confirmed" and not row["session_cancelled_at"],
+                "children_asked": False, "names": names or [row["guest_name"] or ""],
+                "reference_code": row["reference_code"], "source": row}
+    else:
+        return None
+    fiches = [dict(f, french=is_french_national(f["nationality"])) for f in state["fiches"]]
+    to_sign = [f for f in fiches if not f["french"] and not f["signed_at"]]
+    done = [f for f in fiches if f not in to_sign]
+    # The people still owed: the lead guest's boxes filled from the booking when
+    # nobody is on the register yet, then whoever else the booking names and
+    # the register does not, and their home -- a party usually shares one, and
+    # it is a box they are reading, not a fact written down unseen.
+    lead = fiche_prefill(info["source"])
+    on_file = {_person_key(f["first_names"], f["surname"]) for f in fiches}
+    left = [n for n in info["names"] if (n or "").strip() and _person_key(n) not in on_file]
+    new = []
+    for i in range(state["outstanding"]):
+        if i == 0 and not fiches:
+            boxes = dict(lead)
+        else:
+            boxes = {"home_address": lead.get("home_address") or ""}
+            if i < len(left):
+                named = fiche_prefill({"guest_name": left[i]})
+                boxes.update(surname=named["surname"], first_names=named["first_names"])
+        new.append(boxes)
+    # Children under fifteen go on an adult's fiche (R. 814-2), so one of the
+    # people still owed may be a child -- all of them, if an adult is already
+    # on the register.
+    max_kids = 0
+    if info["children_asked"] and state["party"] > 1 and new:
+        max_kids = len(new) - (0 if fiches else 1)
+    booking = state["booking"]
+    return dict(info, kind=kind, id=stay_id, row=row, party=state["party"],
+                party_known=state.get("party_known", True),
+                guest_name=booking["guest_name"],
+                arrival_date=booking["arrival_date"], departure_date=booking["departure_date"],
+                fiches=fiches, done=done, to_sign=to_sign, new=new, max_kids=max(0, max_kids),
+                seen=",".join(f"{f['id']}:{1 if f['signed_at'] else 0}" for f in fiches))
+
+
+def register_todo(conn, kind, stay_id, today=None):
+    """What a stay's register still wants, for a page to offer the desk
+    check-in beside it: {"owed", "unsigned", "kind", "stay_id"}, or None
+    before the arrival day and for a stay that is not confirmed. Owed is
+    people still to go on it; unsigned, fiches of foreign guests nobody has
+    signed. Both 0 once it is complete, so a page can say so.
+
+    The page's address is the template's to make (url_for('desk_checkin',
+    kind=..., stay_id=...)), not this: front_desk_day is read outside a
+    request too, and url_for there is a crash."""
+    stay = desk_checkin_stay(conn, kind, stay_id)
+    day = (today or house_today()).isoformat()
+    if not stay or not stay["live"] or (stay["arrival_date"] or "9999") > day:
+        return None
+    return {"owed": len(stay["new"]), "unsigned": len(stay["to_sign"]),
+            "kind": kind, "stay_id": stay_id}
+
+
+def desk_checkin_blocks(stay, kids=0):
+    """The form's blocks in order, numbered from 1: each unsigned fiche, then
+    each adult still owed. [(n, "sign", fiche) | (n, "add", boxes)]. The page
+    and the reader both lay the form out with this, so block 3 is the same
+    person on the screen and in the answer."""
+    adults = stay["new"][:len(stay["new"]) - kids] if kids else stay["new"]
+    return list(enumerate([("sign", f) for f in stay["to_sign"]]
+                          + [("add", b) for b in adults], start=1))
+
+
+def read_desk_checkin(form, stay):
+    """The desk page's form, read and checked: (values, problem).
+
+    values: {"sign": [(fiche_id, person)], "add": [person], "kids": n,
+    "kids_on": ("sign"|"add", index) or ("fiche", id)}. Which fiche a block
+    signs is the server's to say, from the layout, never the form's: a fiche
+    signed already, or another stay's, cannot be reached by editing the page.
+    """
+    kids = 0
+    if stay["max_kids"]:
+        raw = (form.get("children_under_15") or "0").strip()
+        if not raw.isdigit() or int(raw) > stay["max_kids"]:
+            return None, "The number of children under 15 could not be read."
+        kids = int(raw)
+    signed, added = [], []
+    for n, (what, item) in desk_checkin_blocks(stay, kids):
+        # A refusal names the person by what is typed in their block: on a
+        # page of three, "guest 2" is a riddle and "Ada Lovelace" is not.
+        name = " ".join(f"{form.get(f'p{n}_first_names') or ''} "
+                        f"{form.get(f'p{n}_surname') or ''}".split())
+        person, problem = read_checkin_person(
+            form, n, name or ("you" if n == 1 else f"guest {n}"))
+        if problem:
+            return None, problem
+        if what == "sign":
+            signed.append((item["id"], person))
+        else:
+            added.append(person)
+    if not signed and not added and not kids:
+        return None, "There is nothing on this page to sign."
+    if form.get("agree") != "on":
+        return None, "Please tick the box to say these details are right."
+    # The children go on the fiche that would be handed over: the first adult
+    # who is not French, of those on this page, then of those already on the
+    # register; with nobody foreign, on the first adult's line.
+    kids_on = None
+    if kids:
+        here = ([("add", i, p) for i, p in enumerate(added)]
+                + [("sign", i, p) for i, (_id, p) in enumerate(signed)])
+        pick = next((x for x in here if not is_french_national(x[2]["nationality"])), None)
+        if pick is None:
+            earlier = [f for f in stay["fiches"] if f["id"] not in {i for i, _p in signed}]
+            foreign = next((f for f in earlier if not is_french_national(f["nationality"])), None)
+            if foreign:
+                kids_on = ("fiche", foreign["id"])
+            elif here:
+                pick = here[0]
+            elif earlier:
+                kids_on = ("fiche", earlier[0]["id"])
+        if pick is not None:
+            kids_on = (pick[0], pick[1])
+    return {"sign": signed, "add": added, "kids": kids, "kids_on": kids_on}, None
+
+
+def record_desk_checkin(conn, stay, values, user_id):
+    """Write what the desk page read: the fiches signed, the people added,
+    the children on the right fiche -- and, for a room stay on its arrival
+    day or after, the check-in, since the guest is standing at the desk.
+    The caller commits. Returns (signed, added)."""
+    table, column = POLICE_REGISTERS[stay["kind"]]
+    now = datetime.now(timezone.utc).isoformat()
+    kids, kids_on = values["kids"], values["kids_on"]
+    for i, (fiche_id, p) in enumerate(values["sign"]):
+        extra = kids if kids_on == ("sign", i) else 0
+        # Everything a French line does not carry is cleared with it: a fiche
+        # the desk typed as British and the guest corrects to French is a name
+        # and a nationality, nothing more.
+        conn.execute(
+            f"""UPDATE {table}
+                   SET surname = ?, first_names = ?, nationality = ?, born_on = ?, born_at = ?,
+                       home_address = ?, phone = ?, email = ?, signature = ?,
+                       signature_kind = ?, signed_at = ?,
+                       children_under_15 = COALESCE(children_under_15, 0) + ?
+                 WHERE id = ? AND {column} = ? AND signed_at IS NULL""",
+            (p["surname"], p["first_names"], p["nationality"], p.get("born_on"),
+             p.get("born_at"), p.get("home_address"), p.get("phone"), p.get("email"),
+             p.get("signature"), p.get("signature_kind"), p.get("signed_at"), extra,
+             fiche_id, stay["id"]))
+    for i, p in enumerate(values["add"]):
+        insert_police_fiche(conn, stay["kind"], stay["id"], dict(
+            p, children_under_15=kids if kids_on == ("add", i) else 0,
+            recorded_at=now, recorded_by_user_id=user_id))
+    if kids and kids_on and kids_on[0] == "fiche":
+        conn.execute(f"UPDATE {table} SET children_under_15 = COALESCE(children_under_15, 0) + ? "
+                     f"WHERE id = ? AND {column} = ?", (kids, kids_on[1], stay["id"]))
+    if stay["kind"] == "booking":
+        b, today = stay["row"], house_today_iso()
+        if (b["status"] == "confirmed" and not b["checked_in_at"] and not b["checked_out_at"]
+                and (b["arrival_date"] or "") <= today < (b["departure_date"] or "")):
+            cur = conn.execute("UPDATE bookings SET checked_in_at = ? WHERE id = ? "
+                               "AND checked_in_at IS NULL", (now, b["id"]))
+            if cur.rowcount:
+                log_audit(conn, "booking_checked_in", target=b["reference_code"],
+                          via="the register, on the house's phone")
+    return len(values["sign"]), len(values["add"])
+
+
+@app.route("/admin/register/check-in/<kind>/<int:stay_id>", methods=["GET", "POST"])
+@owner_required
+def desk_checkin(kind, stay_id):
+    """The register for one stay, on the house's phone, for the guest to
+    check and sign at arrival; then a page that asks for the phone back."""
+    conn = get_db()
+    stay = desk_checkin_stay(conn, kind, stay_id)
+    if not stay:
+        conn.close()
+        abort(404)
+    here = url_for("desk_checkin", kind=kind, stay_id=stay_id)
+    open_items = stay["live"] and bool(stay["to_sign"] or stay["new"])
+    form = {}
+    if request.method == "POST" and open_items:
+        if (request.form.get("seen") or "") != stay["seen"]:
+            conn.close()
+            flash("The register for this stay changed while the page was open, so here it "
+                  "is as it now stands. Please check it and sign again.", "error")
+            return redirect(here)
+        values, problem = read_desk_checkin(request.form, stay)
+        if problem:
+            flash(problem, "error")
+            form = request.form
+        else:
+            me = current_user()
+            signed, added = record_desk_checkin(conn, stay, values, me["id"] if me else None)
+            # The act, not the people: names in the audit trail would outlive
+            # the six months the register keeps them for.
+            log_audit(conn, "desk_checkin_done", target=stay["reference_code"],
+                      details=f"{added} added, {signed} signed",
+                      via="the guest, on the house's phone")
+            conn.commit()
+            conn.close()
+            return redirect(url_for("desk_checkin", kind=kind, stay_id=stay_id, done=1))
+    elif request.method == "POST":
+        conn.close()
+        return redirect(here)
+    conn.close()
+    back = ({"booking": url_for("admin_booking", booking_id=stay_id),
+             "channel": url_for("channel_stay_page", reservation_id=stay_id),
+             "workshop": url_for("police_register_page")})[kind]
+    return render_template(
+        "desk_checkin.html", stay=stay, form=form, here=here, back=back,
+        blocks=desk_checkin_blocks(stay), open_items=open_items,
+        just_done=request.args.get("done") == "1",
+        french_words=sorted(FRENCH_NATIONALITY_WORDS),
+        nationalities=sorted(set(NATIONALITY_BY_COUNTRY.values())))
 
 
 @app.route("/admin/register/<kind>/<int:fiche_id>/fiche")
@@ -104719,9 +105350,11 @@ def channel_stay_page(reservation_id):
                   if stay["status"] == "confirmed" else [])
     # Their online check-in offers early check-in too: asked and answered here.
     early = early_checkin_panel(conn, "channel", stay)
+    register = register_todo(conn, "channel", reservation_id)
     conn.close()
     return render_template(
         "channel_stay.html", stay=stay, address=address, fiches=fiches, mail_count=mail,
+        register=register,
         nights=_nights_between(stay["arrival_date"], stay["departure_date"]),
         held=held, rooms_label=" + ".join(h["name"] for h in held) or None,
         room_choices=room_choices, candidates=candidates,
@@ -105027,6 +105660,58 @@ def direct_checkin_url(kind, manage_token):
     return url_for(endpoint, manage_token=manage_token, _external=True)
 
 
+def read_checkin_person(form, n, who):
+    """One adult's block of a check-in form, read and checked: (person, problem).
+
+    p<n>_surname, p<n>_first_names and p<n>_nationality from everybody; and
+    only where the nationality is not French, what the fiche lists --
+    p<n>_born_on, p<n>_born_at, p<n>_home, p<n>_phone, p<n>_email -- and the
+    signature, p<n>_signature drawn or p<n>_signed_name typed. Whatever a
+    French adult's block carries beyond the first three is not read, so
+    nothing the law does not ask is kept because a box happened to be filled.
+
+    Shared by the guest's own online check-in and the one they do on the
+    house's phone at the desk (desk_checkin), so a fiche asks the same things
+    and refuses the same gaps whichever screen it was signed on. `who` is how
+    a refusal names the person: "you", "guest 2", or their name.
+    """
+    def got(key, limit):
+        return (form.get(f"p{n}_{key}") or "").strip()[:limit]
+    person = {"surname": got("surname", 100), "first_names": got("first_names", 120),
+              "nationality": got("nationality", 60)}
+    if not person["surname"] or not person["first_names"]:
+        return None, f"Please give the first name and surname of {who}."
+    if not person["nationality"]:
+        return None, f"Please give the nationality of {who}."
+    if is_french_national(person["nationality"]):
+        return person, None
+    born_on = parse_date(got("born_on", 10))
+    born_at, home = got("born_at", 120), got("home", 300)
+    phone, email = got("phone", 40), got("email", 200).lower()
+    if not born_on or born_on > house_today():
+        return None, (f"For {who}, not being French, the law asks for a date of "
+                      "birth, and that one could not be read.")
+    if not born_at:
+        return None, f"For {who}, not being French, the law asks for a place of birth."
+    if not home:
+        return None, f"For {who}, not being French, the law asks for a home address."
+    if email and not EMAIL_RE.match(email):
+        return None, f"The email address for {who} does not look right."
+    # R. 814-1: the fiche is signed by the guest it is about.
+    signature, kind, trouble = read_signature(
+        form.get(f"p{n}_signature"), form.get(f"p{n}_signed_name"),
+        f"{person['first_names']} {person['surname']}")
+    if trouble:
+        return None, trouble if who == "you" else f"For {who}: {trouble}"
+    if not signature:
+        return None, (f"For {who}, not being French, the law asks for the fiche to be "
+                      "signed: sign in the box, or type the full name.")
+    person.update(born_on=born_on.isoformat(), born_at=born_at, home_address=home,
+                  phone=phone or None, email=email or None, signature=signature,
+                  signature_kind=kind, signed_at=datetime.now(timezone.utc).isoformat())
+    return person, None
+
+
 def read_direct_checkin(form, stay):
     """The check-in form, read and checked: (values, problem).
 
@@ -105048,41 +105733,9 @@ def read_direct_checkin(form, stay):
     adults = party - under_15
     people = []
     for n in range(1, adults + 1):
-        def got(key, limit):
-            return (form.get(f"p{n}_{key}") or "").strip()[:limit]
-        who = "you" if n == 1 else f"guest {n}"
-        person = {"surname": got("surname", 100), "first_names": got("first_names", 120),
-                  "nationality": got("nationality", 60)}
-        if not person["surname"] or not person["first_names"]:
-            return None, f"Please give the first name and surname of {who}."
-        if not person["nationality"]:
-            return None, f"Please give the nationality of {who}."
-        if not is_french_national(person["nationality"]):
-            born_on = parse_date(got("born_on", 10))
-            born_at, home = got("born_at", 120), got("home", 300)
-            phone, email = got("phone", 40), got("email", 200).lower()
-            if not born_on or born_on > house_today():
-                return None, (f"For {who}, not being French, the law asks for a date of "
-                              "birth, and that one could not be read.")
-            if not born_at:
-                return None, f"For {who}, not being French, the law asks for a place of birth."
-            if not home:
-                return None, f"For {who}, not being French, the law asks for a home address."
-            if email and not EMAIL_RE.match(email):
-                return None, f"The email address for {who} does not look right."
-            # R. 814-1: the fiche is signed by the guest it is about.
-            signature, kind, trouble = read_signature(
-                form.get(f"p{n}_signature"), form.get(f"p{n}_signed_name"),
-                f"{person['first_names']} {person['surname']}")
-            if trouble:
-                return None, trouble if n == 1 else f"For guest {n}: {trouble}"
-            if not signature:
-                return None, (f"For {who}, not being French, the law asks for the fiche to be "
-                              "signed: sign in the box, or type the full name.")
-            person.update(born_on=born_on.isoformat(), born_at=born_at, home_address=home,
-                          phone=phone or None, email=email or None, signature=signature,
-                          signature_kind=kind,
-                          signed_at=datetime.now(timezone.utc).isoformat())
+        person, problem = read_checkin_person(form, n, "you" if n == 1 else f"guest {n}")
+        if problem:
+            return None, problem
         people.append(person)
     if form.get("agree") != "on":
         return None, "Please confirm the details are right."
@@ -120400,6 +121053,30 @@ def save_access_preset(slug):
     return redirect(url_for("admin_access_levels"))
 
 
+def has_full_access(conn, person):
+    """Whether this account reaches everything -- by its level, which is what
+    user_access reads first, and by its role only where it has no level."""
+    if person["status"] != "active":
+        return False
+    slug = person["access_preset"]
+    if not slug:
+        return person["role"] == "owner"
+    row = conn.execute("SELECT areas, is_full_access FROM access_presets WHERE slug = ?",
+                       (slug,)).fetchone()
+    if not row:
+        return person["role"] == "owner"
+    return bool(row["is_full_access"] or (row["areas"] or "").strip() == "*")
+
+
+def others_with_full_access(conn, user_id):
+    """The active accounts other than this one that reach everything. Counted
+    by what each one can actually open: an owner on a narrow level used to be
+    counted as full because of the word in the role column."""
+    return [p for p in conn.execute(
+        "SELECT * FROM users WHERE status = 'active' AND id != ?", (user_id,)).fetchall()
+        if has_full_access(conn, p)]
+
+
 @app.route("/admin/access-levels/assign", methods=["POST"])
 @owner_required
 def assign_access_preset():
@@ -120410,6 +121087,10 @@ def assign_access_preset():
     database by hand to get back in.
     """
     user_id = request.form.get("user_id", "")
+    # From a person's own page, back to it; from the Access Levels page, there.
+    back = (url_for("profile", user_id=int(user_id))
+            if request.form.get("back") == "profile" and user_id.isdigit()
+            else url_for("admin_access_levels"))
     slug = request.form.get("access_preset", "").strip()
     if not user_id.isdigit():
         abort(400)
@@ -120418,27 +121099,55 @@ def assign_access_preset():
     if not person:
         conn.close()
         abort(404)
-    if slug and not conn.execute(
-            "SELECT 1 FROM access_presets WHERE slug = ?", (slug,)).fetchone():
+    preset = conn.execute("SELECT * FROM access_presets WHERE slug = ?",
+                          (slug,)).fetchone() if slug else None
+    if slug and not preset:
         conn.close()
         abort(400)
 
+    # WHO MAY GIVE WHOM WHAT. This page is in the management area, so anybody
+    # on a full-access level reaches it -- and before this, such a member of
+    # staff could set the OWNER's level to "Employee": the last-full-access
+    # check counted them as the full account left, and the owner had nothing
+    # left to open this page with and undo it. Three refusals, as on a
+    # person's record: not somebody who reaches more than you (an owner, to
+    # anybody but an owner); not yourself, unless you are an owner; and not a
+    # level that reaches more than you do, or you could hand it to a friend.
+    me = current_user()
+    why = why_not_act_on(person, own=True)
+    if why:
+        conn.close()
+        flash("Your own access is the owner's to change." if why == "own" else
+              f"{person['name']} can reach more of the app than you can, so their "
+              "access is the owner's to change.", "error")
+        return redirect(back)
+    if preset and not access_covers(me, {"role": "employee", "access_preset": slug}):
+        conn.close()
+        flash(f"The {preset['name']} level reaches more of the app than you can, "
+              "so giving it to somebody is the owner's to do.", "error")
+        return redirect(back)
+
+    # AN OWNER SEES EVERYTHING. A level narrower than full on an owner account
+    # took everything else away from them (user_access reads the level first),
+    # while the role still showed "owner" everywhere -- an owner who could not
+    # open Access Levels to put it back. To give somebody less, make them staff
+    # on their own page first.
     full_slugs = [r["slug"] for r in conn.execute(
         "SELECT slug FROM access_presets WHERE is_full_access = 1").fetchall()]
-    had_full = person["role"] == "owner" or person["access_preset"] in full_slugs
-    if had_full and slug not in full_slugs:
-        marks = ",".join("?" * len(full_slugs)) or "''"
-        remaining = conn.execute(
-            f"""SELECT COUNT(*) AS c FROM users
-                WHERE id != ? AND status = 'active'
-                  AND (role = 'owner' OR access_preset IN ({marks}))""",
-            (person["id"], *full_slugs)).fetchone()["c"]
-        if not remaining:
+    if person["role"] == "owner" and slug and slug not in full_slugs:
+        conn.close()
+        flash(f"{person['name']} is an owner, and an owner sees everything. To give "
+              "them less, make them staff on their own page first.", "error")
+        return redirect(back)
+
+    if has_full_access(conn, person) and slug not in full_slugs and not (
+            person["role"] == "owner" and not slug):
+        if not others_with_full_access(conn, person["id"]):
             conn.close()
-            flash("That would leave nobody with full access, and there is no email "
-                  "configured to send a password reset. Give someone else full "
-                  "access first.", "error")
-            return redirect(url_for("admin_access_levels"))
+            flash("That would leave nobody with full access, and nobody could then "
+                  "open this page to put it back. Give someone else full access "
+                  "first.", "error")
+            return redirect(back)
 
     conn.execute("UPDATE users SET access_preset = ? WHERE id = ?",
                  (slug or None, person["id"]))
@@ -120448,7 +121157,7 @@ def assign_access_preset():
     flash(f"{person['name']} now has "
           + (f"the {slug} access level." if slug else "the default for their role."),
           "success")
-    return redirect(url_for("admin_access_levels"))
+    return redirect(back)
 
 
 # ---------------------------------------------------------------------------
@@ -121304,7 +122013,14 @@ def build_shift_week(conn, anchor):
     range_end = range_start + timedelta(days=7)
     today = house_today()
 
-    employees = conn.execute("SELECT * FROM users WHERE role = 'employee' ORDER BY name").fetchall()
+    # Everybody who works here, owners included (28 Nov 2026): with role =
+    # 'employee' a second owner could be handed nothing and put on no rota,
+    # and somebody who had left was still offered work.
+    employees = conn.execute(
+        """SELECT * FROM users WHERE status = 'active'
+              OR id IN (SELECT user_id FROM shifts WHERE shift_date >= ? AND shift_date < ?)
+            ORDER BY name""",
+        (range_start.isoformat(), range_end.isoformat())).fetchall()
     shifts = conn.execute(
         "SELECT * FROM shifts WHERE shift_date >= ? AND shift_date < ? ORDER BY shift_date, start_time",
         (range_start.isoformat(), range_end.isoformat()),
@@ -121577,7 +122293,7 @@ def my_shifts():
         (user["id"], today.isoformat()),
     ).fetchall()
     colleagues = conn.execute(
-        "SELECT id, name FROM users WHERE role = 'employee' AND status = 'active' AND id != ? ORDER BY name",
+        "SELECT id, name FROM users WHERE status = 'active' AND id != ? ORDER BY name",
         (user["id"],),
     ).fetchall()
     my_swap_requests = conn.execute(
@@ -123003,9 +123719,16 @@ def front_desk_day(conn, today=None):
             tally = prep.setdefault((kind, t["owner"]), {"open": 0, "done": 0})
             tally["done" if t["status"] == "done" else "open"] += 1
     occasions = occasion_states(conn, ids)
+    asked = set()
     for x in arriving:
         x["prep"] = prep.get((x["kind"], x["id"]))
         x["occasion_prep"] = occasions.get(x["id"]) if x["kind"] == "stay" else None
+        # The register, to hand them on the house's phone: once for a
+        # Booking.com reservation of two rooms, on its first row.
+        kind = "booking" if x["kind"] == "stay" else "channel"
+        x["register"] = (register_todo(conn, kind, x["id"], today)
+                         if (kind, x["id"]) not in asked else None)
+        asked.add((kind, x["id"]))
     # The house as a whole tonight, room by room.
     by_room = []
 
@@ -137288,7 +138011,9 @@ ACCESS_NEEDS_RETENTION_MONTHS = 12
 # "Two double beds" and "Queen and doubles" are the Twin Room and the Family
 # Suite (owner, 15 October 2026); a room's own value is offered as well, so
 # a bed the list does not name is never lost on a save. "Queen bed and double
-# bed" is The Twin Room (Ground Floor) (owner, 17 October 2026, z28 item 5).
+# bed" was The Twin Room (Ground Floor) (owner, 17 October 2026, z28 item 5);
+# it is "Two double beds" since 29 November (ROOM_MARIE_CURIE_2026_11_29), and
+# the old value stays on the list so nothing typed with it is lost.
 # The last is the Family Suite since 18 October (FAMILY_SUITE_BEDS).
 BED_SETUPS = ["Emperor bed", "King bed", "Queen bed", "Double bed", "Two double beds",
               "Twin beds", "Twin or double", "Queen and doubles", "Queen bed and double bed",
@@ -143047,6 +143772,30 @@ def legacy_atelier_target(words):
     return url_for("workshops_public")
 
 
+# The endpoints register_legacy_paths wires, so language_address_for_this_page can let them answer.
+LEGACY_ENDPOINTS = set()
+
+
+def in_the_address_language(path):
+    """`path` at its address in the language the old link was followed in (29 Nov 2026).
+
+    /fr/retreats landed on the English retreats page. language_address_for_this_page sent every /fr/
+    address that is not a language page to its bare address first -- /retreats, the language kept only
+    in the session -- and the old address then answered with /workshops on www, a full address, which
+    language_addresses_on_the_page leaves as it is. A browser holding the cookie got to /fr/workshops in
+    three hops; a search engine, which holds no cookie, ended on English, as /es/retreats did. Now the old
+    address keeps the language itself: /fr/retreats is one 301 to /fr/workshops. With French and Spanish
+    switched off there is no such address, so it goes where it always went, the language kept as before.
+    """
+    code = request.environ.get("gudanes.lang_path") if has_request_context() else None
+    if not code:
+        return path
+    session["lang"] = code
+    if len(languages_offered()) < 2:
+        return path
+    return language_address(path, code)
+
+
 def register_legacy_paths():
     """Wire up LEGACY_PATHS, refusing to shadow anything that already exists.
 
@@ -143068,22 +143817,24 @@ def register_legacy_paths():
             continue
 
         def view(_endpoint=endpoint, _permanent=permanent, **_rest):
-            target = _with_query(at_house_address(url_for(_endpoint)))
+            target = _with_query(at_house_address(in_the_address_language(url_for(_endpoint))))
             return redirect(target, code=301 if _permanent else 302)
 
         name = re.sub(r"[^a-z0-9]+", "_", path.replace("<path:_rest>", "any").lower())
         app.add_url_rule(path, "legacy" + name.rstrip("_"), view)
+        LEGACY_ENDPOINTS.add("legacy" + name.rstrip("_"))
         wired.append(path)
     for path, words in LEGACY_ATELIERS:
         if path in taken:
             continue
 
         def atelier_view(_words=words):
-            return redirect(_with_query(at_house_address(legacy_atelier_target(_words))),
+            return redirect(_with_query(at_house_address(in_the_address_language(legacy_atelier_target(_words)))),
                             code=302)
 
         name = re.sub(r"[^a-z0-9]+", "_", path.lower())
         app.add_url_rule(path, "legacy_atelier" + name.rstrip("_"), atelier_view)
+        LEGACY_ENDPOINTS.add("legacy_atelier" + name.rstrip("_"))
         wired.append(path)
     return wired
 
@@ -143437,7 +144188,9 @@ def not_found(e):
     # against the old addresses -- never a guess at a page of this site.
     plain = request.path.rstrip("/").lower()
     if plain and plain != request.path and plain in LEGACY_LOOKUP:
-        return redirect(_with_query(plain), code=301)
+        # /fr/StayNow keeps its /fr/, so the old address it lands on can keep the language too (29 Nov 2026).
+        in_path = request.environ.get("gudanes.lang_path")
+        return redirect(_with_query(("/" + in_path if in_path else "") + plain), code=301)
     # One of this site's own pages with a slash on the end: /press/, /contact/,
     # /history/. Squarespace printed its links that way, and /press/ alone was
     # asked for 122 times in October and November 2026 and answered "not
