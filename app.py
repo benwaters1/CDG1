@@ -140885,6 +140885,22 @@ def _draft_addresses(raw):
     return out
 
 
+def draft_signature_html(conn, mailbox):
+    """The inbox's own signature, as the add-in puts it in, or "" for an inbox
+    that has none. Outlook adds a signature only to an email somebody starts
+    in Outlook, never to a draft made from outside; without this, the server's
+    transport rule signed it on the way out -- at the very bottom, under the
+    guest's quoted email. With it the draft is signed where a person would
+    sign, and carries the guard line (ADDIN_SIGNATURE_GUARD) that stops the
+    rule signing it a second time."""
+    local = (mailbox or "").split("@")[0].lower()
+    for spec in ADDIN_SIGNATURES:
+        if local in spec["mailboxes"]:
+            html, _saved = addin_signature_html(conn, spec["key"])
+            return html
+    return ""
+
+
 def _draft_refused(status, words):
     """Microsoft's own words, and what they mean here when it is a refusal."""
     said = words or f"Microsoft answered {status or 'nothing'}"
@@ -140947,7 +140963,7 @@ def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", 
     if not token:
         raise MailboxDraftError("The app could not sign in to Microsoft just now, so nothing "
                                 "was left. Try again in a minute.")
-    written = draft_text_to_html(text)
+    written = draft_text_to_html(text) + draft_signature_html(conn, mb)
     box = quote(mb)
     if reply_to:
         status, made, words = graph_send(

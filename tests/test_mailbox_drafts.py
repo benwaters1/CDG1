@@ -35,7 +35,7 @@ import _harness
 
 m = _harness.m
 TAG = "ZZMD"
-RES = "zzmd-reservations@zzhouse.invalid"
+RES = "reservations@zzmd-house.invalid"
 ACC = "accounts@zzmd-house.invalid"
 GUEST = "zzmd.guest@example.invalid"
 
@@ -117,10 +117,20 @@ def run():
         s.check("paragraphs and line breaks kept",
                 content.startswith("<p>Bonjour,</p><p>Oui,") and "<br>À bientôt" in content,
                 detail=content[:120])
+        guard = m.ADDIN_SIGNATURE_GUARD
+        s.check("signed with the inbox's own signature (reservations@: the Château Team)",
+                m.draft_signature_html(conn, RES) != "" and m.draft_signature_html(conn, RES) in content)
+        s.check("under what was written and above the quote, once",
+                content.find("À bientôt") < content.find(guard) < content.find('id="quoted"')
+                and content.count(guard) == 1, detail=content[:300])
+        s.check("each inbox its own: ariege@ is Karina's, a strange inbox none",
+                m.draft_signature_html(conn, "ariege@zzmd-house.invalid")
+                == m.addin_signature_html(conn, "ariege")[0]
+                and m.draft_signature_html(conn, "nobody@zzmd-house.invalid") == "")
         s.check("typed markup is escaped, never markup",
-                "&lt;b&gt;then&lt;/b&gt; &amp; we'd" in content and "<b>" not in content, detail=content[:200])
+                "&lt;b&gt;then&lt;/b&gt; &amp; we'd" in content and "<b>then" not in content, detail=content[:200])
         s.check("the page says it is in Drafts and was not sent",
-                "is in zzmd-reservations@zzhouse.invalid's Drafts" in page and "not been sent" in page,
+                "is in reservations@zzmd-house.invalid's Drafts" in page and "not been sent" in page,
                 detail=str(flashes(r)))
         s.check("with a link to open it", "https://outlook.office.com/mail/drafts/" in page)
         audit = conn.execute("SELECT * FROM audit_log WHERE action = 'mailbox_draft' AND target = ?",
@@ -169,7 +179,7 @@ def run():
         r = oc.post("/admin/mailbox-drafts", data={
             "mailbox": RES, "reply_to": f"{TAG}-guest-0001", "text": "Third try"}, follow_redirects=True)
         s.check("and if that fails too, the page says to delete it by hand",
-                "delete it from zzmd-reservations@zzhouse.invalid's Drafts"
+                "delete it from reservations@zzmd-house.invalid's Drafts"
                 in html.unescape(r.get_data(as_text=True)))
         g.refuse_draft_patch = g.refuse_draft_delete = False
         r = oc.post("/admin/mailbox-drafts", data={"mailbox": RES, "reply_to": "../../send", "text": "x"},
