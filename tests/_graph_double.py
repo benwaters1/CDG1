@@ -53,6 +53,11 @@ class FakeGraph:
         # property failed validation". Off unless a suite asks for it.
         self.check_times = False
         self.refuse_categories = False
+        # Drafts left in a mailbox (test_mailbox_drafts): mailbox -> {id: message}.
+        self.drafts = {}
+        self.refuse_draft_writes = None   # a status, e.g. 403 before Mail.ReadWrite
+        self.refuse_draft_patch = False   # createReply works, the edit is refused
+        self.refuse_draft_delete = False
         self._next = 0
         self._lock = threading.Lock()
         self._saved = []
@@ -165,6 +170,9 @@ class FakeGraph:
             if ends < begins or (body.get("isAllDay") and ends[:10] <= begins[:10]):
                 return 400, None, ("Microsoft answered 400 (ErrorPropertyValidationFailure: "
                                    "At least one property failed validation.)")
+        drafted = self._drafts(method, hit, rest, body)
+        if drafted is not None:
+            return drafted
         if method == "POST" and rest == "calendars":
             cid = self._id("cal")
             self.calendars[cid] = {"name": body["name"], "events": {}}
@@ -200,6 +208,61 @@ class FakeGraph:
                     return 200, p, None
             return 404, None, "Microsoft answered 404"
         return 400, None, f"Microsoft answered 400 (the double does not know {method} {rest})"
+
+    def _drafts(self, method, hit, rest, body):
+        """Microsoft's part for a draft left in a mailbox: Outlook's own reply
+        (createReply), a new message, an edit, a delete. None when the call is
+        not one of these. Anything to /send is refused loudly -- the app must
+        never ask, and test_mailbox_drafts counts the attempts."""
+        if not hit:
+            return None
+        mailbox = unquote(hit.group(1)).lower()
+        if re.search(r"(^|/)send(Mail)?$", rest):
+            return 400, None, "Microsoft answered 400 (the double refuses every send)"
+        reply = re.match(r"^messages/([^/]+)/createReply$", rest)
+        one = re.match(r"^messages/([^/]+)$", rest)
+        if not (reply and method == "POST") and not (rest == "messages" and method == "POST") \
+                and not (one and method in ("PATCH", "DELETE")):
+            return None
+        if self.refuse_draft_writes:
+            return (self.refuse_draft_writes, None,
+                    f"Microsoft answered {self.refuse_draft_writes} (ErrorAccessDenied: "
+                    "Access is denied. Check credentials and try again.)")
+        box = self.drafts.setdefault(mailbox, {})
+        if reply:
+            original = None
+            for msg in self.inbox.get(mailbox, []) + self.messages.get(mailbox, []):
+                if msg["id"] == reply.group(1):
+                    original = msg
+            if original is None:
+                return 404, None, "Microsoft answered 404 (ErrorItemNotFound: not found)"
+            did = self._id("draft")
+            sender = (original.get("from") or {}).get("emailAddress") or {}
+            box[did] = {"id": did, "isDraft": True, "subject": "RE: " + (original.get("subject") or ""),
+                        "toRecipients": [{"emailAddress": dict(sender)}], "ccRecipients": [],
+                        "conversationId": original.get("conversationId"),
+                        "replyTo": original["id"],
+                        "body": {"contentType": "html",
+                                 "content": "<hr><div id=\"quoted\">" + (original.get("bodyPreview") or "")
+                                            + "</div>"},
+                        "webLink": f"https://outlook.office.com/mail/drafts/{did}"}
+            return 201, dict(box[did]), None
+        if rest == "messages":
+            did = self._id("draft")
+            box[did] = dict(body or {}, id=did, isDraft=True,
+                            webLink=f"https://outlook.office.com/mail/drafts/{did}")
+            return 201, dict(box[did]), None
+        if one.group(1) not in box:
+            return 404, None, "Microsoft answered 404 (ErrorItemNotFound: gone)"
+        if method == "DELETE":
+            if self.refuse_draft_delete:
+                return 500, None, "Microsoft answered 500 (ErrorInternalServerError: try again)"
+            del box[one.group(1)]
+            return 204, None, None
+        if self.refuse_draft_patch:
+            return 400, None, "Microsoft answered 400 (ErrorInvalidRequest: refused by the double)"
+        box[one.group(1)].update(body or {})
+        return 200, dict(box[one.group(1)]), None
 
     # -- installing ---------------------------------------------------------
     def _swap(self, owner, name, value):

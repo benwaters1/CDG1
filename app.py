@@ -11142,6 +11142,9 @@ NAV_AREAS = {
         "website_analytics", "website_bookings_page", "website_bookings_csv",
         "admin_languages", "admin_languages_switcher", "admin_languages_queue",
         "add_email_optout", "admin_email_outbox", "admin_emails", "admin_inbox_flags",
+        # Drafts left in an inbox: the page stays @owner_required, and a preset
+        # with this area still cannot reach accounts@ (draft_mailboxes).
+        "admin_mailbox_drafts",
         # Guest emails: the page and its switch stay @owner_required.
         "admin_guest_emails", "admin_guest_emails_switch", "admin_guest_emails_approve",
         "newsletter_subscribers_page", "take_off_script_signups",
@@ -11864,6 +11867,7 @@ OWNER_MENU = [
             _nav("admin_email_outbox", "Held Email", "bell"),
             _nav("newsletter_subscribers_page", "Newsletter", "contacts"),
             _nav("admin_inbox_flags", "Inbox Flags", "bell", (), "open_email_flags_count"),
+            _nav("admin_mailbox_drafts", "Draft in an Inbox", "megaphone"),
         ]),
         ("The website", [
             _nav("website_analytics", "Website Visitors", "eye"),
@@ -142092,6 +142096,236 @@ def office_addins_allowed():
     machine, and the check let the email through unchecked.
     """
     return jsonify(allowed=[url_for("outlook_addin_launchevent_js", _external=True)])
+
+
+# ---------------------------------------------------------------------------
+# A draft left in a house mailbox (9 Dec 2026)
+#
+# THE GAP. The add-in writes into the email open in front of you, which is
+# right when somebody is sitting in the inbox. But a reply drafted anywhere
+# else -- by Claude for the owner, from a summary, at night -- could only be
+# saved in the owner's OWN Drafts: Microsoft's connector has no other mailbox
+# to put it in. So a reply meant for reservations@ sat in benw@'s Drafts,
+# where neither Karina nor Jasmine could see it, and went out from the wrong
+# address unless somebody remembered to change From.
+#
+# This puts the draft in the Drafts folder of the mailbox it belongs to, over
+# the app's own Microsoft connection, threaded to the guest's email when it is
+# a reply. Whoever opens that inbox finds it, reads it and sends it.
+#
+# IT NEVER SENDS. Nothing here calls /send, and test_mailbox_drafts fails if
+# anything does. It needs Mail.ReadWrite on the app (an application
+# permission, approved for the organisation) and is held to the house's
+# mailboxes by the same Exchange application access policy as the reading.
+# Until that is granted Microsoft refuses, and the page says exactly that.
+# ---------------------------------------------------------------------------
+
+MAILBOX_DRAFT_INBOX_COUNT = 25
+MAILBOX_DRAFT_MAX_TEXT = 20000
+_GRAPH_ID = re.compile(r"[A-Za-z0-9+/=_-]{8,512}")
+
+
+class MailboxDraftError(Exception):
+    """A draft that was not left, with the sentence the page shows."""
+
+
+def draft_mailboxes(conn, user):
+    """The inboxes this person may leave a draft in. The same rule as reading
+    (readable_mailboxes): every watched inbox for the owner, all but the
+    owner's own (accounts@) for anybody else."""
+    if not graph_enabled():
+        return []
+    owner = bool(user and user["role"] == "owner")
+    return [r["mailbox"].lower() for r in monitored_mailboxes(conn)
+            if owner or not mailbox_is_owner_only(r)]
+
+
+def draft_text_to_html(text):
+    """What was typed, as Outlook shows it: a paragraph per blank line, line
+    breaks kept, every character escaped. Typed text is never markup -- a
+    pasted <script> arrives in the draft as those eight characters."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    paras = [p.strip("\n") for p in re.split(r"\n[ \t]*\n", text) if p.strip()]
+    return "".join("<p>" + html_escape(p, quote=False).replace("\n", "<br>") + "</p>"
+                   for p in paras)
+
+
+def _draft_addresses(raw):
+    """'a@x.com, b@y.org' as Graph's recipient list. Anything that is not an
+    address is refused rather than dropped, so nobody is quietly left off."""
+    out = []
+    for part in re.split(r"[,;\s]+", raw or ""):
+        part = part.strip()
+        if not part:
+            continue
+        if not re.fullmatch(r"[^@\s<>\"]+@[^@\s<>\"]+\.[^@\s<>\"]+", part):
+            raise MailboxDraftError(f"'{part}' is not an email address.")
+        out.append({"emailAddress": {"address": part}})
+    return out
+
+
+def draft_signature_html(conn, mailbox):
+    """The inbox's own signature, as the add-in puts it in, or "" for an inbox
+    that has none. Outlook adds a signature only to an email somebody starts
+    in Outlook, never to a draft made from outside; without this, the server's
+    transport rule signed it on the way out -- at the very bottom, under the
+    guest's quoted email. With it the draft is signed where a person would
+    sign, and carries the guard line (ADDIN_SIGNATURE_GUARD) that stops the
+    rule signing it a second time."""
+    local = (mailbox or "").split("@")[0].lower()
+    for spec in ADDIN_SIGNATURES:
+        if local in spec["mailboxes"]:
+            html, _saved = addin_signature_html(conn, spec["key"])
+            return html
+    return ""
+
+
+def _draft_refused(status, words):
+    """Microsoft's own words, and what they mean here when it is a refusal."""
+    said = words or f"Microsoft answered {status or 'nothing'}"
+    if status in (401, 403):
+        return (f"{said}. The app may read the house's mailboxes but has not been "
+                "allowed to write to them yet: Mail.ReadWrite has to be added to its "
+                "Microsoft registration and approved for the organisation "
+                "(DEPLOY.md, 'Drafts in a house mailbox').")
+    return said
+
+
+def mailbox_inbox_messages(mailbox, find=""):
+    """The latest emails in a house inbox, or those Microsoft finds for `find`,
+    to choose the one a reply answers. (messages, why): messages is None when
+    the inbox could not be read, and why says what Microsoft said."""
+    token = get_graph_token()
+    if not token:
+        return None, "The app could not sign in to Microsoft just now."
+    params = {"$top": str(MAILBOX_DRAFT_INBOX_COUNT),
+              "$select": "id,subject,from,receivedDateTime,bodyPreview"}
+    find = re.sub(r'["\\]', " ", find or "").strip()[:120]
+    if find:
+        # Microsoft refuses $orderby beside $search; a search comes back by
+        # relevance, which is what somebody searching wants.
+        params["$search"] = f'"{find}"'
+    else:
+        params["$orderby"] = "receivedDateTime desc"
+    data = graph_get(f"/users/{quote(mailbox)}/mailFolders/inbox/messages", token, params=params)
+    if data is None:
+        return None, graph_last_error() or f"{mailbox} could not be read."
+    return data.get("value") or [], None
+
+
+def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", subject=""):
+    """Leave a draft in one house mailbox's Drafts folder, and nothing more.
+
+    With `reply_to` (the id of an email in that mailbox) it is Outlook's own
+    reply -- addressed back, threaded, the original quoted beneath -- with the
+    text written above the quote. Without it, a new email to `to`.
+
+    Returns {"mailbox", "subject", "web_link", "reply"}; raises
+    MailboxDraftError with the sentence to show when it was not left."""
+    mb = (mailbox or "").strip().lower()
+    if mb not in draft_mailboxes(conn, user):
+        raise MailboxDraftError(f"{mb or 'That inbox'} is not one of the house's inboxes "
+                                "you can leave a draft in.")
+    if not (text or "").strip():
+        raise MailboxDraftError("Nothing is written, so there is no draft to leave.")
+    if len(text) > MAILBOX_DRAFT_MAX_TEXT:
+        raise MailboxDraftError(f"That is longer than {MAILBOX_DRAFT_MAX_TEXT:,} characters; "
+                                "a reply that long is better written in Outlook.")
+    reply_to = (reply_to or "").strip()
+    if reply_to and not _GRAPH_ID.fullmatch(reply_to):
+        raise MailboxDraftError("The email being answered could not be found. Pick it again.")
+    recipients = _draft_addresses(to)
+    copies = _draft_addresses(cc)
+    if not reply_to and not recipients:
+        raise MailboxDraftError("A new email needs somebody to go to.")
+    token = get_graph_token()
+    if not token:
+        raise MailboxDraftError("The app could not sign in to Microsoft just now, so nothing "
+                                "was left. Try again in a minute.")
+    written = draft_text_to_html(text) + draft_signature_html(conn, mb)
+    box = quote(mb)
+    if reply_to:
+        status, made, words = graph_send(
+            "POST", f"/users/{box}/messages/{reply_to}/createReply", token, body={})
+        if status not in (200, 201) or not (made or {}).get("id"):
+            raise MailboxDraftError(_draft_refused(status, words))
+        original = (made.get("body") or {})
+        quoted = original.get("content") or ""
+        if (original.get("contentType") or "").lower() != "html":
+            quoted = draft_text_to_html(quoted)
+        change = {"body": {"contentType": "HTML", "content": written + quoted}}
+        if copies:
+            change["ccRecipients"] = copies
+        if recipients:
+            change["toRecipients"] = recipients
+        status, patched, words = graph_send(
+            "PATCH", f"/users/{box}/messages/{made['id']}", token, body=change)
+        if status != 200:
+            # Not left behind as an empty reply nobody wrote, which reads in
+            # the Drafts folder as one somebody started and abandoned.
+            gone, _x, _w = graph_send("DELETE", f"/users/{box}/messages/{made['id']}", token)
+            raise MailboxDraftError(
+                _draft_refused(status, words) + (
+                    " The empty reply Outlook had started was taken out again."
+                    if gone in (200, 204) else
+                    " Outlook had started an empty reply, and it could not be taken out: "
+                    f"delete it from {mb}'s Drafts."))
+        found = patched or made
+    else:
+        status, found, words = graph_send(
+            "POST", f"/users/{box}/messages", token,
+            body={"subject": (subject or "").strip()[:255],
+                  "body": {"contentType": "HTML", "content": written},
+                  "toRecipients": recipients, "ccRecipients": copies})
+        if status not in (200, 201) or not (found or {}).get("id"):
+            raise MailboxDraftError(_draft_refused(status, words))
+    # Who left a draft where, never what it says: the trail is kept for ever.
+    log_audit(conn, "mailbox_draft", target=mb,
+              details=("a reply" if reply_to else "a new email") + " left in Drafts; not sent")
+    conn.commit()
+    return {"mailbox": mb, "subject": found.get("subject") or (subject or "").strip(),
+            "web_link": found.get("webLink") or "", "reply": bool(reply_to)}
+
+
+@app.route("/admin/mailbox-drafts", methods=["GET", "POST"])
+@owner_required
+def admin_mailbox_drafts():
+    """Write a reply, or a new email, and leave it in a house inbox's Drafts."""
+    conn = get_db()
+    user = current_user()
+    boxes = draft_mailboxes(conn, user)
+    if request.method == "POST":
+        mailbox = (request.form.get("mailbox") or "").strip().lower()
+        try:
+            left = save_mailbox_draft(
+                conn, user, mailbox, request.form.get("text", ""),
+                reply_to=request.form.get("reply_to", ""), to=request.form.get("to", ""),
+                cc=request.form.get("cc", ""), subject=request.form.get("subject", ""))
+        except MailboxDraftError as e:
+            conn.close()
+            flash(f"No draft was left. {e}", "error")
+            # What was written comes back, so a refusal costs nobody a reply.
+            session["mailbox_draft_kept"] = {
+                k: (request.form.get(k) or "")[:MAILBOX_DRAFT_MAX_TEXT]
+                for k in ("text", "reply_to", "to", "cc", "subject")}
+            return redirect(url_for("admin_mailbox_drafts", mailbox=mailbox))
+        conn.close()
+        session["mailbox_draft_left"] = left
+        flash(f"Left in {left['mailbox']}'s Drafts. Nothing was sent.", "success")
+        return redirect(url_for("admin_mailbox_drafts", mailbox=left["mailbox"]))
+    mailbox = (request.args.get("mailbox") or "").strip().lower()
+    if mailbox not in boxes:
+        mailbox = boxes[0] if boxes else ""
+    signature = mailbox_signature(conn, mailbox) if mailbox else ""
+    conn.close()
+    find = (request.args.get("find") or "").strip()[:120]
+    messages, why = (mailbox_inbox_messages(mailbox, find) if mailbox else ([], None))
+    return render_template(
+        "admin_mailbox_drafts.html", connected=graph_enabled(), boxes=boxes, mailbox=mailbox,
+        find=find, messages=messages, why=why,
+        signature=signature,
+        left=session.pop("mailbox_draft_left", None),
+        kept=session.pop("mailbox_draft_kept", None) or {})
 
 
 @app.route("/api/draft-reply", methods=["GET", "POST"])
