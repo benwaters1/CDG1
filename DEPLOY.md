@@ -1024,6 +1024,132 @@ for a price or date worth comparing against real data. The full body of an
 email is never fetched or stored — only the sender, subject, and a short
 preview, and only for the messages that actually get flagged.
 
+The one exception is the invoice reader (*Invoices from the inboxes*, under
+Receipts below). It is off until it is switched on, and it reads only the
+inboxes it is given, accounts@ by default. Once on, it reads whole emails
+and their attachments, adds one category and moves the emails it has put in
+Pennylane. That is why it needs Mail.ReadWrite rather than Mail.Read.
+
+---
+
+## Receipts to OneDrive and Pennylane (the camera link)
+
+Financial → Receipts. A photograph of a receipt is read (shop, date, total,
+VAT), matched to its bank line in Pennylane, sent there as a supplier invoice
+with the photograph attached, and filed as a PDF on OneDrive. Accounts is
+emailed only about the ones that did **not** go to Pennylane: no bank line
+after the wait (five days by default), two lines it cannot choose between,
+paid in cash, or a photograph that could not be read.
+
+Several receipts laid side by side in one photograph are split into one each,
+and so is a scanned stack in one PDF (one PDF per receipt, a receipt to a page
+or several to a page). Each file can be up to fifteen megabytes.
+
+### What it needs
+
+- **Anthropic** (`ANTHROPIC_API_KEY`), already set for the other readers. Each
+  photograph is one paid request; a photograph of four receipts is five.
+- **Pennylane** (`PENNYLANE_API_TOKEN`), already set. The token has to be able
+  to read bank transactions and write suppliers, supplier invoices and file
+  attachments. If the receipts page says Pennylane refused it with a 403, the
+  token is missing one of those: make a new one in Pennylane with them.
+- **OneDrive**: Microsoft Graph with the **Files.ReadWrite.All** application
+  permission. Two ways:
+  1. **Its own app registration (cleaner).** Register a second app exactly as
+     in steps 1–3 of the inbox section above, give it **Files.ReadWrite.All**
+     (Application) instead of Mail.Read, grant admin consent, and set
+     `MS_FILES_CLIENT_ID` and `MS_FILES_CLIENT_SECRET` on Railway. The tenant
+     is the same `MS_GRAPH_TENANT_ID`.
+  2. **The inbox reader's registration.** Add **Files.ReadWrite.All**
+     (Application) to it and grant admin consent again. Nothing else to set.
+
+  Be clear about what that permission is: it reaches **every** OneDrive in the
+  tenant, and the Exchange access policy that locks the inbox reader to the
+  house's mailboxes does not apply to files. That is why the first way is the
+  cleaner one: the inbox reader stays mail-only, and the file key does one job.
+  On the receipts page, under *Where they go*, say whose OneDrive (the accounts
+  address by default) and the folder.
+
+Nothing is needed for the bank lines themselves: they are read from Pennylane
+every hour (Management → Automation, "Read the bank lines from Pennylane"),
+and a button on
+the receipts page reads them now.
+
+### A phone of its own (the camera link)
+
+1. Financial → Receipts → **Camera links** → write whose phone it is for →
+   **Make a camera link**. The link is shown once and never again (only a
+   fingerprint of it is kept), so send it straight to that phone: the page has
+   Copy and Share buttons.
+2. On the iPhone, open the link in **Safari** → the Share button → **Add to
+   Home Screen**. It becomes an icon called *Receipts*, separate from the staff
+   app, with no sign-in.
+3. Tapping the icon opens one big button; one tap of it opens the camera
+   (iPhones do not let a web page open the camera without that tap). After
+   that there is nothing to do: the list underneath says what became of each
+   one, and a photograph it cannot read is said to be so within seconds, with
+   a button to take it again.
+4. The same link opened on a computer takes photographs and PDFs dragged onto
+   it, any number: the way to send the backlog.
+
+The link is the key, so give each phone its own. If a phone goes astray,
+switch its link off on the receipts page; photographs not yet sent stay on
+the phone.
+
+### Invoices from the inboxes
+
+Off until you switch it on (Financial → Receipts → *Where they go* → **Read
+the inboxes for invoices**). Once on, it reads the new mail every hour, from
+the day you set, in the accounts inbox or the inboxes you name there:
+
+- An **attached invoice** (a PDF or a photograph) goes the same way as a
+  photographed receipt: read, matched to its bank line, sent to Pennylane.
+- An email that **is** the invoice (an order confirmation, a subscription's
+  receipt) is turned into a PDF of itself, and that goes the same way.
+- **The app's own letters are left alone.** Every letter it sends now carries
+  an `X-Gudanes-Sent-By` header. Letters it sent before that are known from
+  its own record of sending them. A house address is *not* taken for the app,
+  because a supplier's invoice you forward from reservations@ is exactly what
+  it is for.
+- **An email from a guest is left alone before anything else happens.** It is
+  not read and not sent anywhere, and its subject is not kept.
+- When every invoice from an email is in Pennylane, the email gets a **green
+  "On Pennylane"** category. If you name a folder, it is also moved into that
+  folder, under the year.
+
+Every email it looked at is listed under Receipts → **Invoices from the
+inboxes**, with what it made of each one: taken in, not an invoice (and why),
+the app's own, or from a guest.
+
+**What it needs.** It uses the Inbox Flags app registration above
+(`MS_GRAPH_*`), plus two more permissions:
+
+1. portal.azure.com → that app → **API permissions** → **Add a permission**
+   → Microsoft Graph → **Application permissions**:
+   - **Mail.ReadWrite**. It replaces Mail.Read, which only reads. This one
+     can also tag an email and move it.
+   - **MailboxSettings.ReadWrite**, to make the green category once in each
+     inbox. Without it the tag still goes on, by name, with no colour.
+
+   Then click **Grant admin consent** again.
+2. Each inbox it reads must be in the access-policy group from step 6 of
+   Inbox Flags. The same policy covers both new permissions, so the app can
+   still only touch the château's own inboxes:
+   ```powershell
+   Add-DistributionGroupMember -Identity "GudanesInboxScanMailboxes" -Member accounts@chateaugudanes.com
+   ```
+
+If tagging is refused, the inbox page and Management → Automation say so,
+and name the permission that is missing. The invoices are still taken in.
+
+**Pennylane:** nothing new. Each supplier's category is read back from its
+own invoices already filed in Pennylane, which the token can already read
+(it reads them now to avoid sending an invoice twice).
+
+**Cost:** each email is sorted by Claude Haiku (a fraction of a cent). Each
+invoice it holds is then read by Claude Opus, as a photographed receipt is,
+and read a second time only when the figures do not add up.
+
 ---
 
 ## Option B — A cheap VPS (more control, ~€5/month, ~30-45 minutes)

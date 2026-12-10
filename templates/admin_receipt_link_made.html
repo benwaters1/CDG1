@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Camera link made{% endblock %}
+{% block content %}
+
+{# Shown once. Only the link's hash is kept, so this page cannot be drawn again
+   -- if it is lost, switch it off and make another. #}
+<div class="narrow-card">
+  <h1>The camera link for {{ label }}</h1>
+  <p class="upload-hint">This is the only time it is shown. Send it to that phone now, by message or email.</p>
+  <label class="field-label" for="receipt-link">The link</label>
+  <input id="receipt-link" type="text" value="{{ url }}" readonly>
+  <div class="filter-bar">
+    <button type="button" class="btn-primary" id="receipt-link-share">Send it</button>
+    <button type="button" class="btn-mini" id="receipt-link-copy">Copy it</button>
+    <span class="upload-hint" id="receipt-link-said" role="status"></span>
+  </div>
+
+  <h2 class="section-heading">On the iPhone it goes to</h2>
+  <ol class="upload-hint">
+    <li>Open the link in Safari.</li>
+    <li>Tap the Share button (the square with an arrow), then <em>Add to Home Screen</em>, then <em>Add</em>.</li>
+    <li>An icon called Receipts appears. Tap it, tap the big button, and the camera opens.</li>
+  </ol>
+  <p class="upload-hint">It needs nothing else: no app, no password. Each photograph is read, filed on OneDrive,
+    emailed to accounts and matched in Pennylane by itself, and the page underneath the button says when each is done.</p>
+  <p><a href="{{ url_for('admin_receipts') }}#links">Back to Receipts</a></p>
+</div>
+
+<script>
+(function () {
+  var url = {{ url|tojson }}, said = document.getElementById("receipt-link-said");
+  document.getElementById("receipt-link-copy").addEventListener("click", function () {
+    var box = document.getElementById("receipt-link");
+    box.select();
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+      .then(function () { said.textContent = "Copied."; })
+      .catch(function () { try { document.execCommand("copy"); said.textContent = "Copied."; } catch (e) { said.textContent = "Select it and copy it."; } });
+  });
+  var share = document.getElementById("receipt-link-share");
+  if (!navigator.share) { share.hidden = true; return; }
+  share.addEventListener("click", function () {
+    navigator.share({ title: "Receipts", text: "Open this on your iPhone, then Share, then Add to Home Screen:", url: url })
+      .catch(function () {});
+  });
+})();
+</script>
+
+{% endblock %}

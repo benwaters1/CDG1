@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Bank lines without a receipt{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>Bank lines without a receipt</h1>
+  <a href="{{ url_for('admin_receipts') }}" class="btn-ghost">Receipts</a>
+</div>
+<p class="page-intro">Payments Pennylane says need a receipt, with nothing matched to them yet and no receipt here
+  waiting to be. The backlog as the bank sees it: each line's date and amount is what to look for in the pile.
+  {% if synced %}Read from Pennylane {{ local_datetime_str(synced) }}.{% else %}The bank lines have not been read yet.{% endif %}</p>
+
+{% include "_list_toolbar.html" %}
+{% if not rows %}
+<div class="empty-state">
+  {% if lv.filtered %}No bank line matches that. <a href="{{ url_for('admin_receipts_missing') }}">Show all {{ lv.total }}</a>
+  {% elif synced %}Every bank line that wants a receipt has one.
+  {% else %}Read the bank lines on the Receipts page first.{% endif %}
+</div>
+{% else %}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead><tr><th scope="col">Date</th><th scope="col">What the bank says</th><th scope="col" class="num">Amount</th></tr></thead>
+    <tbody>
+      {% for t in rows %}
+      <tr>
+        <th scope="row">{{ t.txn_date|date_short }}</th>
+        <td>{{ t.label }}</td>
+        <td class="num">{% if (t.currency or 'EUR') == 'EUR' %}{{ t.amount|money }}{% else %}{{ '%.2f'|format(t.currency_amount or 0) }} {{ t.currency }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% with lv = lv %}{% include "_list_pager.html" %}{% endwith %}
+{% endif %}
+
+{% endblock %}

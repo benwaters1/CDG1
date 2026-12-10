@@ -425,6 +425,11 @@ AUTOMATION_SETTING_DEFAULTS = {
     "automation_weather_jobs_enabled": "1",
     "automation_exchange_rates_enabled": "1",
     "automation_photo_mirror_enabled": "1",
+    # ON: it only reads, and only once Pennylane is connected.
+    "automation_receipt_bank_sync_enabled": "1",
+    # ON: it does nothing until reading the inboxes is ticked on the Receipts
+    # page, which ships unticked; this is the switch to stop it once it is.
+    "automation_receipt_mail_enabled": "1",
     # ON: it asks nobody until GITHUB_READ_TOKEN is set, and the readiness page
     # says it is missing.
     "automation_deploy_check_enabled": "1",
@@ -9464,6 +9469,136 @@ def init_db():
                 one_off_room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
                 room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
                 PRIMARY KEY (one_off_room_id, room_id))"""),
+        # RECEIPTS FROM A PHONE (9 Dec 2026). A camera link is kept only as
+        # the hash of its token: a copy of the database is not a working link.
+        ("receipt_links_table",
+         """CREATE TABLE IF NOT EXISTS receipt_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at TEXT NOT NULL,
+                revoked_at TEXT,
+                last_used_at TEXT,
+                uses INTEGER NOT NULL DEFAULT 0)"""),
+        # One photograph and everything that became of it. No status column:
+        # where a receipt is gets worked out from these every time
+        # (receipt_stage), so it can never disagree with them. sha256 is of
+        # the bytes the phone sent, so the same photograph sent twice -- a
+        # retry after a dropped connection -- is one receipt.
+        ("receipt_snaps_table",
+         """CREATE TABLE IF NOT EXISTS receipt_snaps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                link_id INTEGER REFERENCES receipt_links(id) ON DELETE SET NULL,
+                uploaded_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                filename TEXT NOT NULL,
+                sha256 TEXT NOT NULL UNIQUE,
+                received_at TEXT NOT NULL,
+                read_at TEXT, read_json TEXT, read_error TEXT,
+                read_attempts INTEGER NOT NULL DEFAULT 0,
+                vendor TEXT, spent_on TEXT, total REAL, currency TEXT DEFAULT 'EUR',
+                tax REAL, description TEXT, paid_cash INTEGER NOT NULL DEFAULT 0,
+                checked_at TEXT,
+                checked_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                pdf_filename TEXT,
+                onedrive_item_id TEXT, onedrive_path TEXT, onedrive_at TEXT, onedrive_error TEXT,
+                emailed_at TEXT, email_error TEXT,
+                bank_txn_id TEXT, bank_how TEXT,
+                bank_chosen_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                bank_looked_at TEXT, bank_choices INTEGER,
+                pl_supplier_id TEXT, pl_file_id TEXT, pl_invoice_id TEXT,
+                pl_matched_at TEXT, pl_sent_at TEXT,
+                pl_no_bank INTEGER NOT NULL DEFAULT 0,
+                pl_error TEXT, pl_attempts INTEGER NOT NULL DEFAULT 0,
+                claimed_at TEXT, next_try_at TEXT,
+                set_aside_at TEXT, set_aside_why TEXT,
+                doc_kind TEXT,
+                parent_id INTEGER REFERENCES receipt_snaps(id) ON DELETE SET NULL,
+                split_count INTEGER, crop_box TEXT)"""),
+        # One bank line, one receipt: two photographs of the same receipt must
+        # not both be matched to the same payment. A receipt set aside lets go.
+        ("receipt_snaps_one_per_bank_line",
+         """CREATE UNIQUE INDEX IF NOT EXISTS idx_receipt_snaps_bank_line
+                ON receipt_snaps(bank_txn_id)
+                WHERE bank_txn_id IS NOT NULL AND set_aside_at IS NULL"""),
+        ("receipt_snaps_by_link",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_link ON receipt_snaps(link_id, received_at)"),
+        # What a reading says beyond the shop, date and total (9 Dec 2026):
+        # a bill's due date, what is left to pay, the account to pay into,
+        # and what did not add up when it was read.
+        ("receipt_snaps_amount_due", "ALTER TABLE receipt_snaps ADD COLUMN amount_due REAL"),
+        ("receipt_snaps_due_date", "ALTER TABLE receipt_snaps ADD COLUMN due_date TEXT"),
+        ("receipt_snaps_payment_state",
+         "ALTER TABLE receipt_snaps ADD COLUMN payment_state TEXT"),
+        ("receipt_snaps_iban", "ALTER TABLE receipt_snaps ADD COLUMN iban TEXT"),
+        ("receipt_snaps_iban_was", "ALTER TABLE receipt_snaps ADD COLUMN iban_was TEXT"),
+        ("receipt_snaps_payment_ref", "ALTER TABLE receipt_snaps ADD COLUMN payment_ref TEXT"),
+        ("receipt_snaps_invoice_number",
+         "ALTER TABLE receipt_snaps ADD COLUMN invoice_number TEXT"),
+        ("receipt_snaps_vendor_vat", "ALTER TABLE receipt_snaps ADD COLUMN vendor_vat TEXT"),
+        ("receipt_snaps_credit_note", "ALTER TABLE receipt_snaps ADD COLUMN credit_note INTEGER"),
+        ("receipt_snaps_issued_by_house",
+         "ALTER TABLE receipt_snaps ADD COLUMN issued_by_house INTEGER"),
+        ("receipt_snaps_read_note", "ALTER TABLE receipt_snaps ADD COLUMN read_note TEXT"),
+        ("receipt_snaps_read_doubt", "ALTER TABLE receipt_snaps ADD COLUMN read_doubt TEXT"),
+        ("receipt_snaps_settled_at", "ALTER TABLE receipt_snaps ADD COLUMN settled_at TEXT"),
+        ("receipt_snaps_duplicate_of",
+         "ALTER TABLE receipt_snaps ADD COLUMN duplicate_of INTEGER"),
+        # Sent to Pennylane before its bank line (a bill), and still to match.
+        ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
+        ("receipt_snaps_pl_paid_checked",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_paid_checked_at TEXT"),
+        # The account Pennylane put it under, read back (receipt_learn_accounts).
+        ("receipt_snaps_pl_account", "ALTER TABLE receipt_snaps ADD COLUMN pl_account TEXT"),
+        ("receipt_snaps_pl_account_checked",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_account_checked_at TEXT"),
+        # Where it came from: the phone, a drop on the page, or an inbox.
+        ("receipt_snaps_source", "ALTER TABLE receipt_snaps ADD COLUMN source TEXT"),
+        ("receipt_snaps_mail_box", "ALTER TABLE receipt_snaps ADD COLUMN mail_box TEXT"),
+        ("receipt_snaps_mail_id", "ALTER TABLE receipt_snaps ADD COLUMN mail_id TEXT"),
+        ("receipt_snaps_by_mail",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_mail ON receipt_snaps(mail_box, mail_id)"),
+        # A bill read from the receipts is an expense, so every page that
+        # counts what the house owes counts it; this is which receipt it was.
+        ("expenses_receipt_snap",
+         "ALTER TABLE expenses ADD COLUMN receipt_snap_id INTEGER "
+         "REFERENCES receipt_snaps(id) ON DELETE SET NULL"),
+        # Each email the invoice reader has looked at, once, with what it found.
+        ("receipt_mail_seen_table",
+         """CREATE TABLE IF NOT EXISTS receipt_mail_seen (
+                mailbox TEXT NOT NULL, message_id TEXT NOT NULL,
+                internet_id TEXT, received_at TEXT, subject TEXT, sender TEXT,
+                outcome TEXT NOT NULL, why TEXT, documents INTEGER NOT NULL DEFAULT 0,
+                seen_at TEXT NOT NULL, tagged_at TEXT, filed_at TEXT, error TEXT,
+                tries INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (mailbox, message_id))"""),
+        ("receipt_mail_seen_by_internet_id",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_mail_seen_internet "
+         "ON receipt_mail_seen(internet_id)"),
+        # Each supplier's account in the chart, as Pennylane's own books have
+        # it -- the accountant's choice, read back, never a guess of ours.
+        ("receipt_supplier_accounts_table",
+         """CREATE TABLE IF NOT EXISTS receipt_supplier_accounts (
+                pl_supplier_id TEXT PRIMARY KEY,
+                ledger_account_id INTEGER, ledger_number TEXT, ledger_label TEXT,
+                learned_from TEXT, invoices_seen INTEGER NOT NULL DEFAULT 0,
+                learned_at TEXT NOT NULL)"""),
+        # The bank lines as Pennylane last listed them. A copy, read hourly, so
+        # matching six hundred receipts is six hundred lookups here rather than
+        # six hundred searches of Pennylane. Never written back.
+        ("pennylane_transactions_table",
+         """CREATE TABLE IF NOT EXISTS pennylane_transactions (
+                id TEXT PRIMARY KEY,
+                txn_date TEXT, label TEXT,
+                amount REAL, currency TEXT, currency_amount REAL,
+                attachment_required INTEGER NOT NULL DEFAULT 0,
+                supplier_id TEXT, customer_id TEXT,
+                updated_at TEXT,
+                matched_count INTEGER, matched_checked_at TEXT, matched_seen_updated TEXT,
+                synced_at TEXT, gone_at TEXT)"""),
+        ("pennylane_transactions_by_date",
+         "CREATE INDEX IF NOT EXISTS idx_pennylane_transactions_date "
+         "ON pennylane_transactions(txn_date)"),
     ):
         try:
             conn.execute(ddl)
@@ -11420,6 +11555,14 @@ AREA_TITLES = {
 # full owner, while the sidebar still knows the till day belongs to the
 # Till. A page missing from BOTH this and NAV_AREAS is a mistake a test
 # can see, which is how 181 of them accumulated unnoticed.
+# The receipts' pages besides the list (see RECEIPTS FROM A PHONE).
+RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
+                 "admin_receipt_bank", "admin_receipt_no_bank", "admin_receipt_read_again",
+                 "admin_receipt_retry", "admin_receipt_set_aside", "admin_receipts_upload",
+                 "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
+                 "admin_receipts_settings", "admin_receipts_missing",
+                 "admin_receipts_mail_now", "admin_receipts_inbox")
+
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
     # The owner home's "Nobody has told you this" (24 November 2026): clearing
@@ -11574,6 +11717,12 @@ OWNER_ONLY_AREAS = {
     "search": None,
     "send_to_pennylane": "financial",
     "sync_pennylane": "financial",
+    # Receipts from a phone (9 Dec 2026): the owner's. They make and switch
+    # off the keys a phone sends photographs with, and send to Pennylane.
+    "admin_receipts": "financial",
+    **{ep: "financial" for ep in RECEIPT_PAGES},
+    # What the house owes, with the bank details to pay it by.
+    "invoices_to_pay": "financial",
 }
 OWNER_ONLY_ENDPOINTS = frozenset(OWNER_ONLY_AREAS)
 
@@ -11832,6 +11981,7 @@ OWNER_MENU = [
             _nav("admin_approvals", "Approvals", "approvals", (), "pending_approvals_count",
                  phone=True),
             _nav("expenses", "Expenses & Invoices", "receipt", ("decide_expense",)),
+            _nav("admin_receipts", "Receipts", "receipt", RECEIPT_PAGES, phone=True),
             # Staff are told a claim "needs approving before it is paid", and
             # the owner's menu had no way to it (27 Nov 2026).
             _nav("mileage", "Mileage", "car"),
@@ -36852,7 +37002,7 @@ def send_email_via_resend(to_address, subject, body, ics_content=None,
     the text is written first and stays the authoritative version.
     """
     payload = {"from": sender or RESEND_FROM, "to": [to_address], "subject": subject,
-               "text": body}
+               "text": body, "headers": dict(APP_MAIL_HEADERS)}
     if reply_to:
         payload["reply_to"] = reply_to
     if html:
@@ -37923,6 +38073,8 @@ def send_email(to_address, subject, body, ics_content=None, ics_filename=None,
         msg["Subject"] = subject
         msg["From"] = SMTP_FROM
         msg["To"] = to_address
+        for name, value in APP_MAIL_HEADERS.items():
+            msg[name] = value
         # Same address the Resend branch uses. A rule that applied to one
         # transport and not the other is a rule that stops applying the day
         # somebody changes which one is configured.
@@ -44185,6 +44337,55 @@ def owner_home_warnings(conn, today):
             + (spam_last["name"] or "no name") + ", “"
             + (said[:60] + ("…" if len(said) > 60 else "")) + "”.",
             spam_n, "admin_waitlist", when="Spam")
+
+    # RECEIPTS FROM A PHONE (9 Dec 2026) that somebody has to look at: a bank
+    # line to pick, none found in all this time, or a photograph not read.
+    # Closes itself as each is dealt with.
+    try:
+        receipt_rows = receipt_rows_for_owner(conn)
+    except sqlite3.Error:
+        receipt_rows = []
+    waiting = [r for r in receipt_rows if r["needs"]]
+    # INVOICES TO PAY (9 Dec 2026): overdue, due this week, and any whose IBAN
+    # is not the one the same supplier gave last time.
+    try:
+        owed = invoices_to_pay_rows(conn, today)
+    except sqlite3.Error:
+        owed = []
+    owed_sum = invoices_to_pay_summary(owed)
+    changed = [r for r in owed if r.get("iban_was")]
+    if changed:
+        add("blocker",
+            f"{len(changed)} invoice{'' if len(changed) == 1 else 's'} to pay with a new IBAN",
+            "; ".join(f"{r['supplier']}, {money(r['amount'])}" for r in changed[:3])
+            + ". The bank details are not the ones the same supplier gave last time. Ring "
+              "them on a number you already have before paying anything into it.",
+            len(changed), "invoices_to_pay", iban="changed")
+    if owed_sum["overdue"][0]:
+        n, total = owed_sum["overdue"]
+        add("warn", f"{n} invoice{'' if n == 1 else 's'} overdue, {money(total)}",
+            "; ".join(f"{r['supplier']} {money(r['amount'])}, due "
+                      f"{format_date_short(r['due_date'])}"
+                      for r in owed if r["when"] == "overdue")[:300] + ".",
+            n, "invoices_to_pay", when="overdue")
+    if owed_sum["due_soon"][0]:
+        n, total = owed_sum["due_soon"]
+        add("watch", f"{n} invoice{'' if n == 1 else 's'} due this week, {money(total)}",
+            "; ".join(f"{r['supplier']} {money(r['amount'])}, "
+                      f"{format_date_short(r['due_date'])}"
+                      for r in owed if r["when"] == "due_soon")[:300] + ".",
+            n, "invoices_to_pay", when="due_soon")
+    if waiting:
+        add("watch",
+            f"{len(waiting)} receipt{'' if len(waiting) == 1 else 's'} from the phone "
+            f"need{'s' if len(waiting) == 1 else ''} you",
+            "A bank line to pick, none found yet, or a photograph that could not be read. "
+            "The rest went to Pennylane by themselves.", len(waiting), "admin_receipts", who="you")
+    refused = [r for r in receipt_rows if r["onedrive_error"] and not r["onedrive_at"]]
+    if len(refused) >= 3:
+        add("warn", "Receipts are not reaching OneDrive",
+            f"Microsoft refused the last {len(refused)}: {refused[0]['onedrive_error']}",
+            len(refused), "admin_receipts")
 
     order = {"blocker": 0, "warn": 1}
     out.sort(key=lambda w: (order.get(w["severity"], 9), -w["count"]))
@@ -50881,6 +51082,12 @@ PALETTE_PAGES = [
      "dietary allergy allergen chef covers kitchen food notes"),
     ("Approvals", "admin_approvals", "expenses leave pending decide"),
     ("Expenses & invoices", "expenses", "receipts supplier bills"),
+    ("Bank lines without a receipt", "admin_receipts_missing",
+     "receipts bank lines missing justify pennylane backlog shoebox"),
+    ("Invoices to pay", "invoices_to_pay",
+     "invoices to pay bills owed suppliers due overdue iban payment reference payables"),
+    ("Invoices from the inboxes", "admin_receipts_inbox",
+     "invoices email inbox accounts outlook read skipped pennylane tag green folder"),
     ("Financials", "management_financials", "revenue profit money"),
     ("What we're owed", "management_outstanding",
      "outstanding balance debtors owing unpaid chase arrears ageing aged old late"),
@@ -61591,46 +61798,94 @@ def sync_pennylane():
     return redirect(url_for("admin_pennylane"))
 
 
-def _expense_pennylane_lines(conn, expense):
-    """The invoice lines to send.
+def _expense_pennylane_figures(conn, expense):
+    """(total, VAT) of a cost as it goes to Pennylane: the total paid, and the
+    VAT printed on the invoice. Derived at the food rate only for invoices from
+    before the VAT field, and only as a last resort -- a guessed rate is a
+    wrong number on the return rather than a missing one."""
+    total = round(float(expense["amount"] or 0), 2)
+    tax, _why = supplier_invoice_tax(conn, expense)
+    if tax is None:
+        vat = tax_rate(conn, "vat_food") or 20.0
+        tax = round(total - total / (1 + vat / 100), 2)
+    return total, round(float(tax), 2)
+
+
+def _expense_pennylane_lines(conn, expense, total=None, tax=None):
+    """The invoice lines to send: each at its total WITH VAT, its VAT beside it,
+    and between them exactly the invoice's total and VAT.
 
     If the invoice was read into stock, each stock line becomes an accounting
-    line on the code of the item it stocked — so the classification already
-    done here is the classification the accountant receives.
+    line on the code of the item it stocked -- so the classification already
+    done here is the classification the accountant receives -- and whatever
+    stock did not account for goes on one balancing line on the cost's own
+    code.
+
+    Three things were wrong here until 9 December 2026, and any one was enough
+    for Pennylane to refuse the invoice: each line carried its amount BEFORE
+    VAT where Pennylane reads a line's total, so the lines never came to the
+    invoice; the VAT code was a formula that has no code for 5.5% or 2.1%; and
+    the account went as a number, which Pennylane's import does not take (the
+    import turns it into the account's id: pennylane_lines_with_accounts). The
+    VAT on the lines was also worked at the food rate while the invoice
+    carried the VAT printed on it, so the two disagreed whenever the paper
+    said anything else.
+
+    Each stock line takes its share of the invoice's VAT in proportion -- the
+    invoice says how much VAT there was, not which line it was on -- so the
+    lines are at the invoice's own rate, and "mixed" when that is no single
+    French rate.
     """
-    vat = tax_rate(conn, "vat_food") or 20.0
+    if total is None or tax is None:
+        total, tax = _expense_pennylane_figures(conn, expense)
+    total, tax = round(float(total), 2), round(float(tax), 2)
+    label = (expense["description"] or expense["vendor_name"] or "Other")[:200]
+    code = pennylane_vat_code_for(total, tax)
     stocked = conn.execute(
         """SELECT stock_movements.delta, stock_movements.unit_cost,
                   stock_items.name, stock_items.ledger_code
            FROM stock_movements JOIN stock_items ON stock_items.id = stock_movements.stock_item_id
            WHERE stock_movements.expense_id = ? AND stock_movements.delta > 0""",
         (expense["id"],)).fetchall()
+    net_total = total - tax
+    gross_per_net = total / net_total if net_total > 0 else 1.0
 
-    lines, accounted = [], 0.0
+    def one_line():
+        line = {"currency_amount": f"{total:.2f}", "currency_tax": f"{tax:.2f}",
+                "vat_rate": code, "label": label}
+        if expense["ledger_code"]:
+            line["ledger_account_number"] = expense["ledger_code"]
+        return [line]
+
+    parts = []
     for row in stocked:
         if not row["unit_cost"]:
             continue
         net = round(row["delta"] * row["unit_cost"], 2)
-        accounted += net
-        line = {"currency_amount": f"{net:.2f}",
-                "currency_tax": f"{round(net * vat / 100, 2):.2f}",
-                "vat_rate": f"FR_{int(vat) * 10:03d}", "label": row["name"][:200]}
-        if row["ledger_code"]:
-            line["ledger_account_number"] = row["ledger_code"]
-        lines.append(line)
-
-    total = float(expense["amount"] or 0)
-    # Whatever the stock lines didn't account for goes on one balancing line —
-    # Pennylane rejects an invoice whose lines don't add up to its total.
-    remainder = round(total - round(accounted * (1 + vat / 100), 2), 2)
-    if not lines or abs(remainder) >= 0.01:
-        gross = remainder if lines else total
-        net = round(gross / (1 + vat / 100), 2)
-        line = {"currency_amount": f"{net:.2f}", "currency_tax": f"{round(gross - net, 2):.2f}",
-                "vat_rate": f"FR_{int(vat) * 10:03d}",
-                "label": (expense["description"] or "Other")[:200]}
-        if expense["ledger_code"]:
-            line["ledger_account_number"] = expense["ledger_code"]
+        gross = round(net * gross_per_net, 2)
+        parts.append([gross, round(gross - net, 2), row["name"][:200], row["ledger_code"]])
+    if not parts:
+        return one_line()
+    left_gross = round(total - sum(p[0] for p in parts), 2)
+    left_tax = round(tax - sum(p[1] for p in parts), 2)
+    if left_gross < -0.01 or left_tax < -0.01 or (left_gross > 0.01 and left_tax > left_gross):
+        # The stock lines come to more than the invoice: a unit cost typed
+        # wrong. Sent as the invoice says, on one line, rather than as lines
+        # that cannot add up.
+        return one_line()
+    if abs(left_gross) >= 0.01:
+        parts.append([left_gross, left_tax, label, expense["ledger_code"]])
+    else:
+        # Stock is the whole invoice; a cent of rounding goes on its largest line.
+        biggest = max(parts, key=lambda p: p[0])
+        biggest[0] = round(biggest[0] + left_gross, 2)
+        biggest[1] = round(biggest[1] + left_tax, 2)
+    lines = []
+    for gross, vat, name, ledger in parts:
+        line = {"currency_amount": f"{gross:.2f}", "currency_tax": f"{vat:.2f}",
+                "vat_rate": code, "label": name}
+        if ledger:
+            line["ledger_account_number"] = ledger
         lines.append(line)
     return lines
 
@@ -61648,6 +61903,14 @@ def send_to_pennylane(expense_id):
         conn.close()
         flash("That's already in Pennylane.", "error")
         return redirect(url_for("expenses"))
+    if "receipt_snap_id" in expense.keys() and expense["receipt_snap_id"]:
+        # A bill read off a photograph or an email goes to Pennylane with its
+        # receipt, by the receipts' own step; sent from here as well, it would
+        # be in the books twice.
+        conn.close()
+        flash("That bill came in as a receipt and goes to Pennylane from its receipt's "
+              "page.", "error")
+        return redirect(url_for("admin_receipt", snap_id=expense["receipt_snap_id"]))
     # A SCAN NOBODY HAS FINISHED. expenses.amount is NOT NULL DEFAULT 0, so a
     # receipt the reader could not make out lands at zero -- which is right,
     # because refusing it would lose the only copy of something somebody paid
@@ -61706,19 +61969,16 @@ def send_to_pennylane(expense_id):
     issued = (expense_document_date(expense)
               or house_date_iso(expense["submitted_at"]) or house_today_iso())
     deadline = expense["due_date"] or issued
-    total = float(expense["amount"] or 0)
-    stated_tax, _why = supplier_invoice_tax(conn, expense)
-    if stated_tax is None:
-        # Derived only as a last resort, and only for invoices that predate
-        # the field. Guessing a rate is a wrong number on the return rather
-        # than a missing one, so anything new is asked for instead.
-        vat = tax_rate(conn, "vat_food") or 20.0
-        stated_tax = round(total - total / (1 + vat / 100), 2)
+    total, stated_tax = _expense_pennylane_figures(conn, expense)
+    # The lines are built from the same two figures the invoice carries, so
+    # they cannot disagree with it. The invoice number is the supplier's own
+    # or nothing: a description sent in its place can never be matched to the
+    # supplier's statement.
     ok, result = pennylane_import_supplier_invoice(
         file_attachment_id=file_id, supplier_id=supplier_id, date=issued, deadline=deadline,
         amount=total, tax=stated_tax,
-        lines=_expense_pennylane_lines(conn, expense),
-        invoice_number=(expense["invoice_number"] or expense["description"] or "")[:60] or None,
+        lines=_expense_pennylane_lines(conn, expense, total, stated_tax),
+        invoice_number=(expense["invoice_number"] or "")[:60] or None,
         external_reference=f"gudanes-expense-{expense_id}")
     if not ok:
         conn.execute("UPDATE expenses SET pennylane_error = ? WHERE id = ?",
@@ -63947,6 +64207,51 @@ def apply_expense_decision(conn, expense_id, status, note=None, reference=None,
     return True, "Updated.", row
 
 
+@app.route("/admin/invoices-to-pay")
+@owner_required
+def invoices_to_pay():
+    """Every supplier invoice the house still owes, soonest due first, with the
+    IBAN and the reference to pay it by, and a button to mark it paid."""
+    conn = get_db()
+    rows = invoices_to_pay_rows(conn)
+    conn.close()
+    summary = invoices_to_pay_summary(rows)
+    overview = [
+        overview_cell("Overdue", money(summary["overdue"][1]),
+                      sub=f"{summary['overdue'][0]} invoice{'' if summary['overdue'][0] == 1 else 's'}",
+                      alert=bool(summary["overdue"][0])),
+        overview_cell("Due this week", money(summary["due_soon"][1]),
+                      sub=f"{summary['due_soon'][0]} invoice{'' if summary['due_soon'][0] == 1 else 's'}"),
+        overview_cell("Due later", money(summary["not_yet_due"][1]),
+                      sub=f"{summary['not_yet_due'][0]} invoice{'' if summary['not_yet_due'][0] == 1 else 's'}"),
+        overview_cell("No due date", money(summary["no_date"][1]),
+                      sub=f"{summary['no_date'][0]} invoice{'' if summary['no_date'][0] == 1 else 's'}"),
+    ]
+    lv = list_view(
+        rows, request.args,
+        search=("supplier", "invoice_number", "payment_ref", "description",
+                lambda r: f"{float(r['amount'] or 0):.2f}"),
+        facets=(facet("when", "When", lambda r: r["when"], order=list(INVOICE_WHEN_WORDS),
+                      labels=INVOICE_WHEN_WORDS),
+                facet("iban", "Bank details", lambda r: (
+                    "changed" if r["iban_was"] else "given" if r["iban"] else "none"),
+                    order=["changed", "given", "none"],
+                    labels={"changed": "IBAN changed", "given": "IBAN on the invoice",
+                            "none": "No IBAN read"}),
+                facet("came_by", "Came in", lambda r: r["came_by"],
+                      order=["receipt", "email", "typed"],
+                      labels={"receipt": "Photographed", "email": "By email",
+                              "typed": "Typed in"})),
+        sorts=(sort_option("due", "Soonest due", lambda r: r["due_date"] or "9999-12-31"),
+               sort_option("largest", "Largest", lambda r: float(r["amount"] or 0),
+                           reverse=True),
+               sort_option("supplier", "Supplier", lambda r: r["supplier"].casefold())),
+        search_hint="Search the supplier, the invoice number, the reference or an amount")
+    lv = list_page(lv, request.args)
+    return render_template("invoices_to_pay.html", lv=lv, rows=lv["rows"], overview=overview,
+                           today=house_today())
+
+
 @app.route("/expenses/<int:expense_id>/decide", methods=["POST"])
 @owner_required
 def decide_expense(expense_id):
@@ -63965,6 +64270,8 @@ def decide_expense(expense_id):
     flash(message, "success")
     if request.form.get("next") == "approvals":
         return redirect(url_for("admin_approvals"))
+    if request.form.get("next") == "to_pay":
+        return redirect(url_for("invoices_to_pay"))
     return redirect(url_for("expenses"))
 
 
@@ -97437,6 +97744,8 @@ SETTINGS_PLACES = [
         ("money_ahead_page", "What is in the bank, and wages",
          "The two figures Money ahead cannot know by itself"),
         ("admin_pennylane", "Pennylane", "Which of the accountant's codes each income and cost lands on"),
+        ("admin_receipts", "Receipts and invoices",
+         "Where they are filed, how each is matched to its bank line, which inboxes are read"),
     ]),
     ("Team", "employee", [
         ("admin_wages", "Wages", "Employer contributions and what a month of wages costs"),
@@ -108103,6 +108412,78 @@ PHOTO_CAPTION_SYSTEM = (
 )
 
 
+# The receipts reader (9 Dec 2026): the newest Opus, thinking hard. A total
+# misread by one digit is the owner's money, found months later in the
+# accounts, and a reading costs a few cents. A reading that does not add up is
+# read once more, harder, before anybody is asked (read_receipt_checked).
+RECEIPT_MODEL = "claude-opus-5-5"
+RECEIPT_EFFORT = "high"
+RECEIPT_RECHECK_EFFORT = "xhigh"
+# Thinking counts against this. Kept under the length the SDK sends without
+# streaming.
+RECEIPT_MAX_TOKENS = 20000
+
+# What a reading is checked by, in code, after it comes back: the total as the
+# paper prints it, the figure before VAT, the VAT table, whether the reader was
+# sure of every digit. All required and nullable, so the reader says "none"
+# rather than leaving one out, and the schema gains no optional fields.
+RECEIPT_CHECK_FIELDS = {
+    "total_label": {"type": ["string", "null"],
+                    "description": "The words printed beside the total you took, as printed: "
+                                   "'Total TTC', 'Net à payer', 'TOTAL', 'À PAYER'."},
+    "total_as_printed": {"type": ["string", "null"],
+                         "description": "That total exactly as printed, every character: "
+                                        "'1 234,56 €', '37,70'."},
+    "amount_before_tax": {"type": ["number", "null"],
+                          "description": "The total before VAT (Total HT), if printed."},
+    "vat_lines": {"type": "array",
+                  "description": "Each line of the VAT summary (TVA): the rate in percent, the "
+                                 "amount it is charged on (base HT) and the VAT. Empty when "
+                                 "there is none.",
+                  "items": {"type": "object",
+                            "properties": {"rate": {"type": ["number", "null"]},
+                                           "base": {"type": ["number", "null"]},
+                                           "tax": {"type": ["number", "null"]}},
+                            "required": ["rate", "base", "tax"],
+                            "additionalProperties": False}},
+    "amount_due": {"type": ["number", "null"],
+                   "description": "What is left to pay, only when it differs from the total: "
+                                  "'Reste à payer' or 'Net à payer' after a deposit (acompte) "
+                                  "already paid."},
+    "due_date": {"type": ["string", "null"],
+                 "description": "When it must be paid by, YYYY-MM-DD: 'Date d'échéance', "
+                                "'À régler avant le', 'Échéance'."},
+    "payment_state": {"type": "string", "enum": ["paid", "direct_debit", "to_pay", "unknown"],
+                      "description": "paid: settled when it was issued (a till receipt, a card "
+                                     "slip, 'Payé', 'Acquittée', 'Réglé par CB'). direct_debit: "
+                                     "it will be taken from the bank by itself ('Prélèvement', "
+                                     "'Prélevé le'). to_pay: a bill the house still has to pay "
+                                     "(an échéance, 'à régler', bank details for a transfer). "
+                                     "unknown: it does not say."},
+    "iban": {"type": ["string", "null"],
+             "description": "The supplier's IBAN printed for paying it (RIB, coordonnées "
+                            "bancaires), as printed. Never the house's own."},
+    "payment_reference": {"type": ["string", "null"],
+                          "description": "A reference the supplier asks to be put on the "
+                                         "payment, if it asks for one."},
+    "vendor_vat_number": {"type": ["string", "null"],
+                          "description": "The supplier's VAT number (N° TVA intracommunautaire, "
+                                         "FR and eleven characters), or its SIRET if it prints "
+                                         "no VAT number."},
+    "issued_by_house": {"type": "boolean",
+                        "description": "True if the Château de Gudanes issued this document (its "
+                                       "own bill or receipt to a guest), rather than a supplier "
+                                       "issuing it to the house."},
+    "credit_note": {"type": "boolean",
+                    "description": "True for an avoir (credit note): money the supplier gives "
+                                   "back."},
+    "total_sure": {"type": "boolean",
+                   "description": "False if any digit of the total, or of the date, was hard "
+                                  "to make out."},
+    "doubts": {"type": ["string", "null"],
+               "description": "Anything you were unsure of, in a few words, or null."},
+}
+
 RECEIPT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -108111,33 +108492,84 @@ RECEIPT_SCHEMA = {
         "spent_on": {"type": ["string", "null"],
                      "description": "The date on the receipt, YYYY-MM-DD."},
         "amount": {"type": ["number", "null"],
-                   "description": "The total paid, including tax."},
+                   "description": "The total including VAT (TTC): what was paid, or what the "
+                                  "bill asks for."},
         "tax_amount": {"type": ["number", "null"],
-                       "description": "The VAT/TVA shown, if any."},
+                       "description": "The VAT (TVA) shown, if any: the total of it, all rates "
+                                      "together."},
         "invoice_number": {"type": ["string", "null"]},
         "description": {"type": ["string", "null"],
                         "description": "A few words on what was bought."},
         "currency": {"type": ["string", "null"]},
+        # For the receipts from a phone (9 Dec 2026): the name a file and an
+        # email subject are found by, and whether there will be a bank line.
+        "vendor_short": {"type": ["string", "null"],
+                         "description": "The shop's everyday trading name, short, as somebody "
+                                        "would search for it: 'Carrefour Market', not the "
+                                        "company's legal name and address."},
+        "kind": {"type": "string", "enum": ["till_receipt", "invoice", "card_slip", "other"],
+                 "description": "till_receipt: a shop's printed receipt. invoice: an A4 or "
+                                "letter invoice or bill. card_slip: only the card machine's "
+                                "slip (ticket CB)."},
+        "paid_with": {"type": "string", "enum": ["card", "cash", "other", "unknown"],
+                      "description": "How it was paid, if the receipt says."},
         "unreadable": {"type": "boolean",
                        "description": "True if the image cannot be read at all."},
+        **RECEIPT_CHECK_FIELDS,
     },
-    "required": ["unreadable"],
+    "required": ["unreadable", *RECEIPT_CHECK_FIELDS],
     "additionalProperties": False,
 }
 
+# Written for French paper (9 Dec 2026): most of what the house buys is
+# printed in French, and every way a French receipt can mislead -- the HT
+# figure above the TTC one, the cash handed over and the change, a comma for
+# the decimal point, the day before the month -- is named, because each is a
+# total or a date that is wrong by a plausible amount.
 RECEIPT_SYSTEM = (
-    "You read photographs of receipts and supplier invoices for a chateau in "
-    "the Ariege, in France. Report only what is printed. Leave a field null "
-    "rather than guessing it: a missing value is corrected in seconds and a "
-    "confident wrong one is found months later in the accounts. Amounts are "
-    "numbers without a currency symbol, and the total is what was actually "
-    "paid including tax. Dates are the date of the purchase, not today, and "
-    "French receipts write them day first. If the image is blank, upside "
-    "down beyond reading, or not a receipt at all, set unreadable."
+    "You read receipts and supplier invoices for the Château de Gudanes, a house that "
+    "takes guests in the Ariège, in France. Most are in French. Report only what is "
+    "printed. Leave a field null rather than guess it: a missing value is put right in "
+    "seconds, and a confident wrong one is found months later in the accounts.\n\n"
+    "THE TOTAL is the amount including VAT: what was paid, or what the bill asks for. On "
+    "French paper it is labelled 'Total TTC', 'Montant TTC', 'Net à payer', 'Total à "
+    "payer', 'À PAYER', 'TOTAL' or 'Montant dû'. It is never 'Total HT', 'Sous-total', "
+    "'Base HT' or a TVA line; never 'Espèces' or 'Remis' (the cash handed over) or "
+    "'Rendu' (the change given back); never a loyalty balance, a saving ('Économies', "
+    "'Remise fidélité') or a price per kilo or per litre. A card slip in view ('MONTANT', "
+    "'DEBIT') shows the same purchase's total and should agree with it. Where a deposit "
+    "(acompte) was paid already, the total is still the invoice's Total TTC, and what is "
+    "left goes in amount_due.\n\n"
+    "NUMBERS in French use a comma for decimals and a space or a point between "
+    "thousands: '1 234,56' and '1.234,56' are both 1234.56, and '12,5' is 12.50. Give "
+    "amounts as plain numbers, and copy the total's characters exactly as printed into "
+    "total_as_printed, so the figure can be checked against them.\n\n"
+    "DATES are written day first: 03/02/2026 is 3 February 2026, and '12 janv. 26' is "
+    "12 January 2026. spent_on is the date of the purchase or of the invoice ('Date de "
+    "facture', 'Date', 'Le ...'): not the due date ('Échéance', which goes in due_date), "
+    "not a delivery date, and not today.\n\n"
+    "THE SUPPLIER is the business that issued the document, at its head or in its logo. "
+    "The Château de Gudanes (09310 Château-Verdun) is the customer, under 'Client', "
+    "'Facturé à' or 'Adresse de livraison'; if the château issued the document itself, "
+    "set issued_by_house. A card slip names the shop, not the bank.\n\n"
+    "VAT (TVA) in France is 20%, 10%, 5,5% or 2,1%. Copy each line of the VAT summary "
+    "into vat_lines. 'TVA non applicable, art. 293 B du CGI' means there is no VAT: "
+    "tax_amount 0. An 'Avoir' is a credit note.\n\n"
+    "HOW IT WAS PAID, only if it is printed: 'CB', 'Carte', 'Visa', 'Mastercard' and "
+    "'Sans contact' are card, and 'Espèces' is cash.\n\n"
+    "If the image is blank, cannot be read, or is not a receipt or an invoice at all, "
+    "set unreadable. If any digit of the total or of the date is hard to make out, say "
+    "so with total_sure false rather than choose one."
 )
 
+# Why the last reading on this thread came back with nothing: "unreadable"
+# when the reader looked and could not make it out, else what failed. The
+# receipts from a phone ask, because a photograph the reader called
+# unreadable is not worth paying to read twice and one that failed is.
+_LAST_RECEIPT_READ = threading.local()
 
-def read_receipt(image_bytes, media_type="image/jpeg"):
+
+def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None):
     """What a scanned receipt appears to say. A dict, or None.
 
     PROPOSES. Nothing here is written anywhere a person has not looked at,
@@ -108147,31 +108579,4386 @@ def read_receipt(image_bytes, media_type="image/jpeg"):
     None on every failure, so the caller can say the reading did not happen
     rather than showing an empty form that looks like a receipt with nothing
     on it.
+
+    `recheck` is what did not add up in a first reading (receipt_reading_
+    doubts): it is named to the reader, which reads again, harder.
     """
     if not claude_configured() or not image_bytes:
         return None
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    ask, effort = "Read this receipt.", RECEIPT_EFFORT
+    if recheck:
+        ask = ("Read this document again, slowly, from the paper itself. A first reading "
+               "of it did not add up: " + "; ".join(recheck) + ". Report what is printed. "
+               "Where the paper itself does not add up, say so in doubts.")
+        effort = RECEIPT_RECHECK_EFFORT
+    # A PDF goes as a document, which the reader takes whole, every page;
+    # sent as an image it was refused (a scanner set to PDF, or an invoice
+    # dropped on the receipts page from a computer).
+    is_pdf = media_type == "application/pdf" or image_bytes[:5] == b"%PDF-"
+    data = base64.standard_b64encode(image_bytes).decode("ascii")
+    block = ({"type": "document", "source": {
+                 "type": "base64", "media_type": "application/pdf", "data": data}}
+             if is_pdf else
+             {"type": "image", "source": {
+                 "type": "base64", "media_type": media_type, "data": data}})
     try:
         parsed, why = claude_structured(
-            client, schema=RECEIPT_SCHEMA,
-            model="claude-opus-5", max_tokens=16000,
+            client, schema=RECEIPT_SCHEMA, effort=effort,
+            model=RECEIPT_MODEL, max_tokens=RECEIPT_MAX_TOKENS,
             system=RECEIPT_SYSTEM,
             messages=[{"role": "user", "content": [
-                {"type": "image", "source": {
-                    "type": "base64", "media_type": media_type,
-                    "data": base64.standard_b64encode(image_bytes).decode("ascii")}},
-                {"type": "text", "text": "Read this receipt."},
+                block, {"type": "text", "text": ask},
             ]}],
         )
     except Exception as e:
         log_line(f"[claude] receipt reading failed: {e}")
+        _LAST_RECEIPT_READ.why = redact_secrets(f"{type(e).__name__}: {e}")[:200]
         return None
     if why:
         log_line(f"[claude] receipt reading failed: {why}")
+        _LAST_RECEIPT_READ.why = str(why)[:200]
         return None
     if parsed.get("unreadable"):
+        _LAST_RECEIPT_READ.why = "unreadable"
         return None
     return parsed
+
+
+
+def parse_printed_amount(text):
+    """A figure as a receipt prints it, as a number, or None.
+
+    French first: a comma for the decimals and a space or a point between the
+    thousands, so '1 234,56 €' and '1.234,56' are 1234.56 and '37,70' is 37.7.
+    The odd English till ('1,234.56') is read by which mark comes last. A
+    minus at either end, or brackets, is a credit. Three figures after a lone
+    point are thousands, because no total runs to a tenth of a cent.
+    """
+    if text is None:
+        return None
+    s = str(text).strip()
+    negative = s.startswith("-") or s.endswith("-") or (s.startswith("(") and s.endswith(")"))
+    s = re.sub(r"[^\d,.]", "", s)
+    if not re.search(r"\d", s):
+        return None
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        head, _, tail = s.rpartition(",")
+        s = head.replace(",", "") + "." + tail
+    elif s.count(".") > 1 or (s.count(".") == 1 and len(s.rpartition(".")[2]) == 3):
+        head, _, tail = s.rpartition(".")
+        s = head.replace(".", "") + ("." + tail if len(tail) != 3 else tail)
+    s = s.strip(".")
+    try:
+        value = float(s)
+    except ValueError:
+        return None
+    return -value if negative else value
+
+
+def iban_clean(text):
+    """An IBAN with its spaces taken out, or None when it does not pass its
+    own check digits -- which is how a misread one is caught before anybody
+    pays into it."""
+    s = re.sub(r"[\s.-]", "", str(text or "")).upper()
+    if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{10,30}", s):
+        return None
+    moved = s[4:] + s[:4]
+    digits = "".join(str(int(c, 36)) for c in moved)
+    return s if int(digits) % 97 == 1 else None
+
+
+RECEIPT_VAT_RATES = (20.0, 10.0, 5.5, 2.1)
+
+
+def receipt_reading_doubts(reading, today=None):
+    """What does not add up in one reading, as short phrases; empty when it
+    holds together.
+
+    These are the checks a bookkeeper makes by eye: the figure read against
+    the figure as printed, before-VAT plus VAT against the total, each VAT
+    line against its own rate, the date not in the future. A reading that
+    fails one is read again, harder (read_receipt_checked); one that still
+    fails waits for the owner rather than going to Pennylane on figures that
+    do not agree with each other.
+    """
+    today = today or house_today()
+    out = []
+
+    def num(value):
+        try:
+            return round(float(value), 2)
+        except (TypeError, ValueError):
+            return None
+
+    total, tax = num(reading.get("amount")), num(reading.get("tax_amount"))
+    before = num(reading.get("amount_before_tax"))
+    printed = parse_printed_amount(reading.get("total_as_printed"))
+    if total is not None and printed is not None and abs(abs(printed) - abs(total)) >= 0.005:
+        out.append(f"the total was read as {total:.2f} but is printed "
+                   f"“{str(reading.get('total_as_printed')).strip()}”")
+    if total is not None and tax is not None and before is not None \
+            and abs(before + tax - total) > 0.02:
+        out.append(f"{before:.2f} before VAT and {tax:.2f} of VAT do not make the total "
+                   f"of {total:.2f}")
+    if total is not None and tax is not None and total > 0 and tax >= total:
+        out.append("the VAT is more than the total")
+    lines = [ln for ln in (reading.get("vat_lines") or []) if isinstance(ln, dict)]
+    taxes = [num(ln.get("tax")) for ln in lines]
+    if lines and tax is not None and None not in taxes and abs(sum(taxes) - tax) > 0.02:
+        out.append(f"the VAT lines add up to {sum(taxes):.2f}, not the {tax:.2f} of VAT stated")
+    for ln in lines:
+        rate, base, line_tax = num(ln.get("rate")), num(ln.get("base")), num(ln.get("tax"))
+        if None in (rate, base, line_tax) or not base:
+            continue
+        if abs(base * rate / 100 - line_tax) > max(0.03, abs(line_tax) * 0.01):
+            out.append(f"VAT at {rate:g}% on {base:.2f} would be {base * rate / 100:.2f}, "
+                       f"not {line_tax:.2f}")
+            break
+    if reading.get("total_sure") is False:
+        out.append("the reader was not sure of every digit of the total or the date")
+    day = parse_date((reading.get("spent_on") or "").strip()) if reading.get("spent_on") else None
+    if day and day > today + timedelta(days=1):
+        out.append(f"it is dated {day.isoformat()}, in the future: the day and the month "
+                   "may be the wrong way round")
+    due = parse_date((reading.get("due_date") or "").strip()) if reading.get("due_date") else None
+    if due and day and due < day:
+        out.append("it is due before its own date")
+    if (reading.get("payment_state") == "to_pay" and reading.get("iban")
+            and not iban_clean(reading.get("iban"))):
+        out.append("the IBAN read does not pass its own check digits")
+    return out
+
+
+def receipt_doubt_text(doubts):
+    """The doubts as one line for the page and the email, or None."""
+    return ("; ".join(doubts)[:400] or None) if doubts else None
+
+
+def read_receipt_checked(data, media_type="image/jpeg", *, first=None):
+    """A reading that adds up, read a second time when the first did not.
+    (reading, doubts still standing). `first` is a reading already in hand --
+    a listing's -- to check before paying for another."""
+    reading = first if first is not None else read_receipt(data, media_type)
+    if not reading:
+        return None, []
+    doubts = receipt_reading_doubts(reading)
+    if not doubts:
+        return reading, []
+    again = read_receipt(data, media_type, recheck=doubts)
+    if not again:
+        # The second reading failed: the first stands, and so do its doubts.
+        return reading, doubts
+    return dict(again, kind=again.get("kind") or reading.get("kind")), \
+        receipt_reading_doubts(again)
+
+_RECEIPT_FIELDS = {k: v for k, v in RECEIPT_SCHEMA["properties"].items()
+                   if k not in ("unreadable", "kind")}
+
+RECEIPTS_IN_PHOTO_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "receipts": {
+            "type": "array",
+            "description": "Each separate document in the photograph, once, in reading "
+                           "order: left to right, then top to bottom.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string",
+                             "enum": ["till_receipt", "invoice", "card_slip", "other"],
+                             "description": "till_receipt: a shop's printed receipt. invoice: "
+                                            "an A4 or letter invoice or bill. card_slip: only "
+                                            "the card machine's slip (ticket CB)."},
+                    "box": {"type": "object",
+                            "description": "Where it is, as fractions of the photograph's "
+                                           "width and height: 0 is the left or top edge, 1 the "
+                                           "right or bottom. Enclose all of it, generously.",
+                            "properties": {"left": {"type": "number"},
+                                           "top": {"type": "number"},
+                                           "right": {"type": "number"},
+                                           "bottom": {"type": "number"}},
+                            "required": ["left", "top", "right", "bottom"],
+                            "additionalProperties": False},
+                    **_RECEIPT_FIELDS,
+                },
+                "required": ["kind", "box", *RECEIPT_CHECK_FIELDS],
+                "additionalProperties": False,
+            },
+        },
+        "unreadable": {"type": "boolean",
+                       "description": "True if no document in it can be read at all."},
+    },
+    "required": ["receipts", "unreadable"],
+    "additionalProperties": False,
+}
+
+RECEIPTS_IN_PHOTO_SYSTEM = RECEIPT_SYSTEM + (
+    " The photograph may show one document or several laid side by side: shop "
+    "receipts and A4 invoices together. List each separate document once. A card "
+    "machine's slip lying beside the receipt for the same purchase (the same total) "
+    "is part of that receipt, not another document: include it in that receipt's box. "
+    "Pages of one invoice are one document. Give each document's box generously, "
+    "never clipping its total."
+)
+
+
+_RECEIPT_DOC_ITEM = RECEIPTS_IN_PHOTO_SCHEMA["properties"]["receipts"]["items"]
+RECEIPTS_IN_PDF_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "receipts": {
+            "type": "array",
+            "description": "Each separate document in the PDF, once, in page order.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    **_RECEIPT_DOC_ITEM["properties"],
+                    "pages": {"type": "array", "items": {"type": "integer"},
+                              "description": "The pages it is on, the first page of the "
+                                             "PDF being 1."},
+                    "box": dict(_RECEIPT_DOC_ITEM["properties"]["box"],
+                                description="Only for a document that shares its page with "
+                                            "another: where it is on that page, as fractions "
+                                            "of the page's width and height, generously."),
+                },
+                "required": ["kind", "pages", *RECEIPT_CHECK_FIELDS],
+                "additionalProperties": False,
+            },
+        },
+        "unreadable": RECEIPTS_IN_PHOTO_SCHEMA["properties"]["unreadable"],
+    },
+    "required": ["receipts", "unreadable"],
+    "additionalProperties": False,
+}
+
+RECEIPTS_IN_PDF_SYSTEM = RECEIPT_SYSTEM + (
+    " The PDF may be one document or several: a scanned stack of receipts, one to a "
+    "page or several to a page, or an invoice running over several pages. List each "
+    "separate document once, with the pages it is on. A card machine's slip for the "
+    "same purchase as a receipt (the same total) is part of that receipt. Give a box "
+    "only for a document that shares its page with another one."
+)
+
+
+def _receipt_listing(block, schema, system, ask, what):
+    """One request that lists every document in a photograph or a PDF, read.
+    The parsed answer, or None with _LAST_RECEIPT_READ.why saying why."""
+    if not claude_configured():
+        return None
+    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    try:
+        parsed, why = claude_structured(
+            client, schema=schema, effort=RECEIPT_EFFORT, model=RECEIPT_MODEL,
+            max_tokens=RECEIPT_MAX_TOKENS, system=system,
+            messages=[{"role": "user", "content": [block, {"type": "text", "text": ask}]}],
+        )
+    except Exception as e:
+        log_line(f"[claude] receipt {what} reading failed: {e}")
+        _LAST_RECEIPT_READ.why = redact_secrets(f"{type(e).__name__}: {e}")[:200]
+        return None
+    if why:
+        log_line(f"[claude] receipt {what} reading failed: {why}")
+        _LAST_RECEIPT_READ.why = str(why)[:200]
+        return None
+    if parsed.get("unreadable") or not parsed.get("receipts"):
+        _LAST_RECEIPT_READ.why = "unreadable"
+        return None
+    return parsed
+
+
+def read_receipts_in_photo(image_bytes):
+    """The documents in a photograph that may hold several. {"receipts": [...]}
+    with a box each, or None -- and _LAST_RECEIPT_READ.why says why, as
+    read_receipt's does. One request for any number of receipts; the caller
+    reads each cut-out again when there is more than one."""
+    if not image_bytes:
+        return None
+    return _receipt_listing(
+        {"type": "image", "source": {
+            "type": "base64", "media_type": "image/jpeg",
+            "data": base64.standard_b64encode(image_bytes).decode("ascii")}},
+        RECEIPTS_IN_PHOTO_SCHEMA, RECEIPTS_IN_PHOTO_SYSTEM,
+        "Find and read every receipt and invoice in this photograph.", "photograph")
+
+
+def read_receipts_in_pdf(pdf_bytes):
+    """The documents in a PDF that may hold several, each with its pages (and
+    a box when it shares a page). As read_receipts_in_photo."""
+    if not pdf_bytes:
+        return None
+    return _receipt_listing(
+        {"type": "document", "source": {
+            "type": "base64", "media_type": "application/pdf",
+            "data": base64.standard_b64encode(pdf_bytes).decode("ascii")}},
+        RECEIPTS_IN_PDF_SCHEMA, RECEIPTS_IN_PDF_SYSTEM,
+        "Find and read every receipt and invoice in this PDF.", "PDF")
+
+
+# ---------------------------------------------------------------------------
+# RECEIPTS FROM A PHONE (9 December 2026).
+#
+# The owner is away and the receipts are in the Ariège: six hundred of them
+# waiting to be put against their bank lines in Pennylane, and more every
+# week. The owner's mother is at the house. So a phone gets an icon of its own
+# -- not the staff app -- that opens onto one button, and one tap of it opens
+# the camera. The same link on a computer takes photographs and PDFs dropped
+# on it. Everything after that happens here, with nobody watching:
+#
+#   SPLIT     a photograph of several receipts laid side by side -- till
+#             receipts and A4 invoices together -- into one receipt each,
+#             each cut out of the photograph and read again on its own
+#   READ      the shop, the date, the total and the VAT, off the photograph;
+#             one that cannot be read is said to be so on the phone within
+#             seconds, with a button to take it again
+#   MATCHED   to the one bank line in Pennylane it paid for -- the total to the
+#             cent, the date within days -- and only then sent, as a supplier
+#             invoice carrying the photograph, matched to that line
+#   FILED     on OneDrive, as Receipts/2026/11 November/
+#             2026-11-12 Carrefour 43.20 EUR.pdf -- every receipt
+#   EMAILED   to accounts@, the PDF attached, ONLY when it did not go to
+#             Pennylane (owner, 9 Dec 2026): one in Pennylane is done and
+#             an email about it is one more thing to file. One still
+#             waiting for its bank line is given a few days from its date
+#             first -- a card payment takes days to reach the bank and then
+#             Pennylane, longer over a weekend -- and is looked for again
+#             every hour meanwhile; only if none has come is it emailed.
+#
+# WHY THE BANK DECIDES, NOT THE READING. The scanner's receipts are PROPOSED
+# and wait for a person (ingest_receipt), because a figure read off an image
+# must not reach the accounts wearing the clothes of one somebody typed. That
+# still holds. What is different here is a second, independent witness: the
+# bank. A total read as 43.20 that matches a card payment of exactly 43.20 two
+# days later is not a reading any more, it is the bank's own figure with the
+# paper to show for it. So a receipt goes to Pennylane by itself only when ONE
+# bank line agrees with it. A misread total matches nothing and waits; two
+# lines that could both be it wait; the owner picks. A wrong guess would put a
+# photograph against somebody else's payment, which is found at the year end
+# if it is found at all.
+#
+# WHY A LINK AND NOT A SIGN-IN. A sign-in lasts twelve hours, and a home-screen
+# icon that opens onto a password box twice a day is one nobody keeps
+# using. The link is the key instead. It opens one page, which takes
+# photographs and says what became of the ones it took, and nothing else -- no
+# bank line, no figure the house did not read off her own photograph. It is
+# kept only as a hash, so a copy of the database is not a working link, and
+# any one of them can be switched off without touching the others.
+#
+# ONE AT A TIME, ON ITS OWN THREAD. A reading takes seconds and a backlog is
+# hundreds, so none of it happens in the request: the photograph is kept, the
+# phone is answered, and receipt_worker_loop works through what is waiting.
+# Not on the automation thread, where six hundred readings would hold the
+# arrival text behind them.
+# ---------------------------------------------------------------------------
+
+# A photograph bigger than this is refused. An iPhone's largest is about 8MB;
+# the page shrinks it to well under one before it is sent.
+RECEIPT_MAX_BYTES = 15 * 1024 * 1024
+# The copy kept. Legible to the last digit of a till roll, and a third of the
+# size of what the camera took.
+RECEIPT_KEEP_MAX_SIDE = 3600
+# A photograph of four receipts is read whole at a fraction of its size, so
+# each one is cut out and read again: the cut-out is this much bigger than the
+# reader's box on every side, because a box drawn by eye can clip a total.
+RECEIPT_CROP_PAD = 0.03
+# A photograph the reader could not read is emailed only after this long, so
+# the phone's "take it again" has had its chance: the retake replaces it.
+RECEIPT_UNREADABLE_EMAIL_HOURS = 24
+# An A4 invoice is paid on its terms, often by transfer weeks later, not at a
+# till: its bank line is looked for this many days after its date, and it is
+# emailed as unmatched only after this many.
+RECEIPT_INVOICE_DAYS_AFTER = 60
+RECEIPT_INVOICE_WAIT_DAYS = 30
+# What read_error says when the reader looked and could not make it out --
+# the photograph's fault, so the phone asks for another. A reading that
+# failed for Anthropic's reasons says something else, and does not.
+RECEIPT_UNREADABLE = "the reader could not make it out"
+# A scanned stack of receipts arrives as one PDF, a receipt a page. The reader
+# is given this many pages at a time: past it, the PDF is cut into parts of
+# this size first, each read and split on its own. (Anthropic takes up to a
+# hundred pages a request; thirty keeps one answer short enough to be right.)
+RECEIPT_PDF_PAGES_PER_READ = 30
+# A page drawn as a picture -- to cut out one of several receipts scanned on
+# one page, and for the owner's preview -- at this resolution.
+RECEIPT_PDF_DPI = 200
+# What the reader is shown. Anthropic refuses an image over five megabytes.
+RECEIPT_READ_MAX_SIDE = 2000
+# Readings tried before a receipt is handed to a person. Three, because a
+# reading that failed is usually Anthropic having a bad minute; one the reader
+# called unreadable is not tried again at all.
+RECEIPT_READ_TRIES = 3
+# Times Pennylane is tried before a receipt waits for a person.
+RECEIPT_PENNYLANE_TRIES = 5
+# Photographs one link may send in an hour. Nobody at the house will meet it
+# -- a backlog evening is a couple of hundred -- but a link that leaked should
+# not be able to fill the disk.
+RECEIPT_LINK_HOURLY = 400
+# How long the worker sleeps when nothing wakes it. A photograph wakes it at
+# once; this is for retries that have come due.
+RECEIPT_WORKER_IDLE_SECONDS = 120
+# A claim older than this belongs to a worker that died mid-receipt.
+RECEIPT_CLAIM_STALE_MINUTES = 15
+# Pennylane allows 25 requests in any five seconds, per token, and answers a
+# 429 past it. One every 0.22s stays under it with room for the owner's own
+# button presses; a test sets it to nothing.
+PENNYLANE_MIN_GAP = 0.22
+# Whether "Read the bank lines now" runs on a thread of its own. A suite runs
+# it in the request, with Pennylane stood in.
+RECEIPT_SYNC_IN_BACKGROUND = True
+
+RECEIPT_SETTING_DEFAULTS = {
+    # Empty means the accounts inbox (house_address_for 'accounts').
+    "receipts_email_to": "",
+    # Whose OneDrive. Empty means the same address as the email.
+    "receipts_onedrive_user": "",
+    "receipts_onedrive_folder": "Receipts",
+    # Matched receipts go to Pennylane by themselves.
+    "receipts_auto_pennylane": "1",
+    # A bill still to pay goes to Pennylane as soon as it is read, and its
+    # payment is matched to it when it reaches the bank.
+    "receipts_bills_early": "1",
+    # Invoices read from the inboxes (9 Dec 2026). Off until the owner ticks
+    # it, because it reads, tags and can move mail in a live mailbox.
+    "receipts_mail_on": "0",
+    # Empty means the accounts inbox.
+    "receipts_mail_boxes": "",
+    # Empty means the bank lines' first day.
+    "receipts_mail_since": "",
+    # A folder to move an email into once it is in Pennylane, by year. Empty
+    # leaves it where it is, tagged.
+    "receipts_mail_folder": "",
+    # The bank lines read from Pennylane start here. Empty means the first of
+    # January last year, which covers a year-end backlog.
+    "receipts_bank_since": "",
+    # A card payment reaches the bank a day or three after the till. A
+    # receipt dated after its bank line happens too (a hotel charged on
+    # booking), so a little either side.
+    "receipts_days_before": "3",
+    "receipts_days_after": "10",
+    # Days after a receipt's date to wait for its bank line before emailing
+    # accounts that none has come: paid in cash, on another card, or misread.
+    # A card payment reaches the bank in one to three working days and
+    # Pennylane after that, so a Friday's receipt is not missing on Monday.
+    "receipts_wait_days": "5",
+}
+
+RECEIPT_MONTHS = ("January", "February", "March", "April", "May", "June", "July",
+                  "August", "September", "October", "November", "December")
+
+# Pennylane's codes for the French rates, from the import reference: 2.1% is
+# FR_21, not FR_021, so the code is looked up rather than built.
+RECEIPT_VAT_CODES = ((20.0, "FR_200"), (10.0, "FR_100"), (5.5, "FR_55"), (2.1, "FR_21"))
+
+# The stages a receipt passes through, in the owner's words. The phone has
+# its own, shorter ones (receipt_phone_words).
+RECEIPT_STAGE_WORDS = {
+    "reading": "Being read",
+    "needs_you": "Needs you",
+    "choose": "Pick its bank line",
+    "waiting": "Waiting for its bank line",
+    "awaiting_payment": "In Pennylane, to be paid",
+    "no_line": "No bank line found",
+    "sending": "Going to Pennylane",
+    "in_pennylane": "In Pennylane",
+    "sent_no_line": "In Pennylane, no bank line",
+    "cash": "Paid in cash",
+    "filed": "Read and filed",
+    "set_aside": "Set aside",
+    "split": "Split into its receipts",
+}
+RECEIPT_STAGE_ORDER = ["needs_you", "choose", "no_line", "reading", "sending", "waiting",
+                       "awaiting_payment",
+                       "cash", "in_pennylane", "sent_no_line", "filed", "set_aside", "split"]
+# The stages that mean somebody has to do something.
+RECEIPT_NEEDS_SOMEBODY = ("needs_you", "choose", "no_line")
+
+MS_FILES_CLIENT_ID = (os.environ.get("MS_FILES_CLIENT_ID") or "").strip()
+MS_FILES_CLIENT_SECRET = (os.environ.get("MS_FILES_CLIENT_SECRET") or "").strip()
+
+
+def receipt_setting(conn, key):
+    row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    value = ((row["value"] if row else None) or "").strip()
+    return value or RECEIPT_SETTING_DEFAULTS.get(key, "")
+
+
+def _receipt_int_setting(conn, key, low, high):
+    try:
+        value = int(float(receipt_setting(conn, key)))
+    except ValueError:
+        value = int(RECEIPT_SETTING_DEFAULTS[key])
+    return max(low, min(high, value))
+
+
+def receipts_email_to(conn):
+    return receipt_setting(conn, "receipts_email_to") or house_address_for(conn, "accounts")
+
+
+def receipts_onedrive_user(conn):
+    return receipt_setting(conn, "receipts_onedrive_user") or receipts_email_to(conn)
+
+
+def receipts_bank_since(conn):
+    chosen = parse_date(receipt_setting(conn, "receipts_bank_since"))
+    return chosen or date(house_today().year - 1, 1, 1)
+
+
+def receipts_auto_pennylane(conn):
+    return receipt_setting(conn, "receipts_auto_pennylane") == "1"
+
+
+# --- the camera links -------------------------------------------------------
+
+def _receipt_token_hash(token):
+    """What is kept of a camera link. A lookup on this, rather than comparing
+    the link with each stored one, gives a guesser nothing to time: the
+    database compares two hashes, and the hash of a wrong guess says nothing
+    about the right one."""
+    return hashlib.sha256(("receipt-link:" + (token or "")).encode("utf-8")).hexdigest()
+
+
+def make_receipt_link(conn, label, user_id):
+    """A new camera link. The token is returned once and never stored."""
+    token = secrets.token_urlsafe(18)
+    conn.execute(
+        "INSERT INTO receipt_links (label, token_hash, created_by_user_id, created_at) "
+        "VALUES (?, ?, ?, ?)",
+        ((label or "").strip()[:80] or "A phone", _receipt_token_hash(token), user_id,
+         datetime.now(timezone.utc).isoformat()))
+    return token
+
+
+def receipt_link_for(conn, token, *, live_only=True):
+    """The link a token opens, or None. A switched-off one only when asked,
+    so the page can say it was switched off rather than that it never was."""
+    if not token or len(token) > 64:
+        return None
+    row = conn.execute(
+        """SELECT receipt_links.*, users.name AS made_by
+             FROM receipt_links
+             LEFT JOIN users ON users.id = receipt_links.created_by_user_id
+            WHERE token_hash = ?""", (_receipt_token_hash(token),)).fetchone()
+    if row and live_only and row["revoked_at"]:
+        return None
+    return row
+
+
+def receipt_link_url(token):
+    """The camera link in full. On the staff address, where the house's own
+    pages are, rather than www., which is the public site's."""
+    return house_url_for("receipt_camera", token=token, _external=True)
+
+
+# --- the photograph ---------------------------------------------------------
+
+def receipt_image_normalise(data, max_side=RECEIPT_KEEP_MAX_SIDE, quality=88):
+    """A receipt photograph as a JPEG the right way up. Raises ValueError.
+
+    Turned by its EXIF tag first: a phone held sideways writes the pixels
+    sideways and a tag saying so, and the reader is shown pixels, not tags.
+    """
+    from PIL import Image, ImageOps
+    heif_available()
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception:
+        raise ValueError("That is not a photograph this can open.")
+    img = ImageOps.exif_transpose(img) or img
+    if img.mode not in ("RGB", "L"):
+        img = img.convert("RGB")
+    img.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=quality, optimize=True)
+    return out.getvalue()
+
+
+def receipt_file_name(row):
+    """What a receipt is called wherever it is filed: date, shop, total.
+
+    The same words in the OneDrive name and the email subject, so a search
+    for "Carrefour" or "43.20" finds it in either, and a folder sorted by name
+    is in date order.
+    """
+    day = row["spent_on"] or "undated"
+    shop = re.sub(r"\s+", " ", (row["vendor"] or "Receipt")).strip()
+    total = row["total"]
+    money_part = f"{float(total):.2f} {row['currency'] or 'EUR'}" if total else "no total"
+    name = f"{day} {shop} {money_part}"
+    # What OneDrive will not have in a name, and a trailing dot or space.
+    name = re.sub(r'[\\/:*?"<>|#%\x00-\x1f]', " ", name)
+    name = re.sub(r"\s+", " ", name).strip(" .")[:120]
+    return (name or "Receipt %d" % row["id"]) + ".pdf"
+
+
+def receipt_folder(conn, row):
+    """Receipts/2026/11 November -- by the date on the receipt."""
+    root = (receipt_setting(conn, "receipts_onedrive_folder") or "Receipts").strip("/ ")
+    day = parse_date(row["spent_on"] or "")
+    if not day:
+        return f"{root}/Undated"
+    return f"{root}/{day.year}/{day.month:02d} {RECEIPT_MONTHS[day.month - 1]}"
+
+
+def receipt_ready(row):
+    """Whether a receipt has what filing needs: a date and a total."""
+    return bool(row["spent_on"] and row["total"] and float(row["total"]) > 0)
+
+
+# --- where a receipt is -----------------------------------------------------
+
+def receipt_stage(row, *, today=None, reader_on=None, pennylane_on=None, wait_days=5):
+    """Where a receipt is, as one of RECEIPT_STAGE_WORDS' keys.
+
+    Worked out from the columns every time rather than kept in one of its
+    own, so it can never disagree with them.
+    """
+    today = today or house_today()
+    reader_on = claude_configured() if reader_on is None else reader_on
+    pennylane_on = pennylane_configured() if pennylane_on is None else pennylane_on
+    if row["split_count"]:
+        return "split"
+    if row["set_aside_at"]:
+        return "set_aside"
+    if row["pl_matched_at"]:
+        return "in_pennylane"
+    if row["pl_sent_at"] and row["pl_no_bank"]:
+        return "sent_no_line"
+    if row["pl_sent_at"] and row["pl_early"] and not row["bank_txn_id"]:
+        return "awaiting_payment"
+    if not row["read_at"]:
+        if reader_on and not row["read_error"] and (row["read_attempts"] or 0) < RECEIPT_READ_TRIES:
+            return "reading"
+        if not row["checked_at"]:
+            return "needs_you"
+    if not receipt_ready(row) or receipt_doubtful(row):
+        return "needs_you"
+    if row["bank_txn_id"]:
+        if (row["pl_attempts"] or 0) >= RECEIPT_PENNYLANE_TRIES:
+            return "needs_you"
+        return "sending"
+    if row["pl_no_bank"] and not row["pl_sent_at"]:
+        if (row["pl_attempts"] or 0) >= RECEIPT_PENNYLANE_TRIES:
+            return "needs_you"
+        return "sending"
+    if row["paid_cash"]:
+        return "cash"
+    if not pennylane_on:
+        return "filed"
+    if (row["bank_choices"] or 0) > 0:
+        return "choose"
+    day = parse_date(row["spent_on"] or "")
+    if day and (today - day).days >= receipt_wait_days(row, wait_days):
+        return "no_line"
+    return "waiting"
+
+
+def receipt_wait_days(row, wait_days):
+    """Days after its date before an unmatched receipt is somebody's problem:
+    the setting, or a month for an invoice, which is paid on its terms -- and
+    never before the due date it prints, with the same days again after it."""
+    days = max(wait_days, RECEIPT_INVOICE_WAIT_DAYS) if row["doc_kind"] == "invoice" else wait_days
+    due, day = parse_date(row["due_date"] or ""), parse_date(row["spent_on"] or "")
+    if due and day and due > day:
+        days = max(days, (due - day).days + wait_days)
+    return days
+
+
+def receipt_doubtful(row):
+    """Read, but its figures did not add up even read twice, and nobody has
+    checked them since. Nothing is filed or sent under figures that may be
+    wrong."""
+    return bool(row["read_doubt"] and not row["checked_at"])
+
+
+def receipt_is_bill(row):
+    """An invoice still to be paid, by hand or by direct debit: it goes to
+    Pennylane as soon as it is read, and its payment is matched when it
+    comes, rather than waiting weeks for a bank line first."""
+    return row["doc_kind"] == "invoice" and row["payment_state"] in ("to_pay", "direct_debit")
+
+
+def receipt_unreadable(row):
+    """Whether reading is over and the photograph itself is the trouble: the
+    reader said it could not make it out, or read it without a date or a
+    total. Not when reading failed for want of Anthropic, and not once the
+    owner has typed what it says."""
+    if row["checked_at"] or row["split_count"] or row["set_aside_at"]:
+        return False
+    if row["read_error"] == RECEIPT_UNREADABLE:
+        return True
+    return bool(row["read_at"]) and not receipt_ready(row)
+
+
+def receipt_day_short(iso):
+    """'2026-11-12' -> '12 Nov'. The phone has a narrow line to say it in."""
+    d = parse_date(iso or "")
+    if not d:
+        return None
+    return f"{d.day} {RECEIPT_MONTHS[d.month - 1][:3]}" + (
+        "" if d.year == house_today().year else f" {d.year}")
+
+
+def receipt_total_words(row):
+    """The total as it should read: in euros as money() writes it, any other
+    currency by its code."""
+    if not row["total"]:
+        return None
+    if (row["currency"] or "EUR") != "EUR":
+        return f"{float(row['total']):.2f} {row['currency']}"
+    return money(row["total"])
+
+
+def receipt_phone_words(row, made_by=None):
+    """What the phone says about one of its photographs. Short, and never the
+    bank line: the link holder sees what was read off their own photograph."""
+    stage = receipt_stage(row)
+    who = ((made_by or "").split() or ["The office"])[0]
+    bits = [b for b in (row["vendor"], receipt_day_short(row["spent_on"]),
+                        receipt_total_words(row)) if b]
+    said = ", ".join(bits)
+    if stage == "split":
+        n = row["split_count"]
+        if row["doc_kind"] == "long_pdf":
+            return "done", f"A long PDF: read in {n} parts ✓"
+        if row["doc_kind"] == "pages":
+            span = (json.loads(row["crop_box"] or "{}").get("pages") or [None, None])
+            return "done", f"Pages {span[0]}–{span[-1]}: {n} receipts ✓"
+        where = "PDF" if row["filename"].lower().endswith(".pdf") else "photo"
+        return "done", f"{n} receipts in one {where} ✓"
+    if stage == "reading":
+        return "reading", "Got it. Reading it now…"
+    if receipt_unreadable(row):
+        return "retake", ("Could not read this one. Please take it again: flat, in good "
+                          "light, all of it in the picture.")
+    if stage == "set_aside":
+        if (row["set_aside_why"] or "").startswith("taken again"):
+            return "done", "Taken again ✓"
+        return "done", "Set aside" + (f": {said}" if said else "")
+    if stage in ("in_pennylane", "sent_no_line"):
+        return "done", "Done ✓ " + said
+    if stage == "needs_you" and not said:
+        return "check", f"Got it. {who} will look at this one."
+    return "done", "Got it ✓ " + said
+
+
+# --- reading ----------------------------------------------------------------
+
+def receipt_reading_fields(reading):
+    """The columns a reading fills. Every figure checked for being a figure:
+    a reader that answers "43,20" or "about 40" is not a total."""
+    def number(v):
+        try:
+            v = round(float(v), 2)
+        except (TypeError, ValueError):
+            return None
+        return v if v > 0 else None
+
+    day = parse_date((reading.get("spent_on") or "").strip()) if reading.get("spent_on") else None
+    # A date in the future, or before the house had receipts to read, is a
+    # misreading of a day-first date, not a purchase.
+    if day and (day > house_today() + timedelta(days=1) or day.year < 2015):
+        day = None
+    shop = (reading.get("vendor_short") or reading.get("vendor_name") or "").strip()
+    currency = (reading.get("currency") or "EUR").strip().upper()[:3]
+    if not re.fullmatch(r"[A-Z]{3}", currency):
+        currency = "EUR"
+    total = number(reading.get("amount"))
+    tax = number(reading.get("tax_amount"))
+    if tax is not None and total is not None and tax >= total:
+        tax = None
+    due = parse_date((reading.get("due_date") or "").strip()) if reading.get("due_date") else None
+    if due and day and due < day:
+        due = None
+    amount_due = number(reading.get("amount_due"))
+    if amount_due is not None and total is not None and abs(amount_due - total) < 0.005:
+        amount_due = None
+    state = reading.get("payment_state")
+
+    def words(key, size):
+        return (str(reading.get(key) or "").strip()[:size]) or None
+
+    return {"vendor": shop[:80] or None, "spent_on": day.isoformat() if day else None,
+            "total": total, "currency": currency, "tax": tax,
+            "description": (reading.get("description") or "").strip()[:200] or None,
+            "paid_cash": 1 if (reading.get("paid_with") or "") == "cash" else 0,
+            "doc_kind": "invoice" if reading.get("kind") == "invoice" else "receipt",
+            # For a bill (9 Dec 2026): what is left, when, into which account.
+            "amount_due": amount_due, "due_date": due.isoformat() if due else None,
+            "payment_state": state if state in ("paid", "direct_debit", "to_pay") else None,
+            "iban": iban_clean(reading.get("iban")),
+            "payment_ref": words("payment_reference", 80),
+            "invoice_number": words("invoice_number", 60),
+            "vendor_vat": re.sub(r"\s", "", words("vendor_vat_number", 40) or "") or None,
+            "credit_note": 1 if reading.get("credit_note") else 0,
+            "issued_by_house": 1 if reading.get("issued_by_house") else 0,
+            "read_note": words("doubts", 300), "read_doubt": None}
+
+
+def pdf_library():
+    """pypdfium2, or None where it is not installed: then a PDF is read whole,
+    as one receipt, and nothing else changes."""
+    try:
+        import pypdfium2
+        return pypdfium2
+    except ImportError:
+        return None
+
+
+def receipt_pdf_page_count(raw):
+    """How many pages; None when the PDF cannot be opened (or there is no
+    library), which leaves the reader to make what it can of it whole."""
+    pdfium = pdf_library()
+    if not pdfium:
+        return None
+    try:
+        doc = pdfium.PdfDocument(raw)
+    except Exception:
+        return None
+    try:
+        return len(doc)
+    finally:
+        doc.close()
+
+
+def receipt_pdf_part(raw, pages):
+    """A new PDF of the given pages (1 is the first), in that order."""
+    pdfium = pdf_library()
+    doc = pdfium.PdfDocument(raw)
+    part = pdfium.PdfDocument.new()
+    try:
+        part.import_pages(doc, [p - 1 for p in pages])
+        out = io.BytesIO()
+        part.save(out)
+        return out.getvalue()
+    finally:
+        part.close()
+        doc.close()
+
+
+def receipt_pdf_page_image(raw, page=1, max_side=None):
+    """One page drawn as a picture (a PIL image), no larger than max_side."""
+    pdfium = pdf_library()
+    doc = pdfium.PdfDocument(raw)
+    try:
+        pg = doc[page - 1]
+        w, h = pg.get_size()
+        scale = RECEIPT_PDF_DPI / 72
+        if max_side:
+            scale = min(scale, max_side / max(w, h, 1))
+        img = pg.render(scale=scale).to_pil().convert("RGB")
+        pg.close()
+        return img
+    finally:
+        doc.close()
+
+
+def receipt_crop(img, box, small_size=None):
+    """One document cut out of a photograph, as JPEG bytes: the reader's box
+    and RECEIPT_CROP_PAD more on every side. The whole photograph when the box
+    is missing, back to front, or too small to be a document -- a cut-out that
+    misses the total is worse than one with a neighbour's corner in it."""
+    w, h = img.size
+    try:
+        left, top, right, bottom = (float(box[k]) for k in ("left", "top", "right", "bottom"))
+    except (TypeError, KeyError, ValueError):
+        left, top, right, bottom = 0.0, 0.0, 1.0, 1.0
+    if max(left, top, right, bottom) > 1.5 and small_size:
+        # Pixels of the copy the reader was shown, not fractions.
+        left, right = left / small_size[0], right / small_size[0]
+        top, bottom = top / small_size[1], bottom / small_size[1]
+    left, top = max(0.0, min(1.0, left)), max(0.0, min(1.0, top))
+    right, bottom = max(0.0, min(1.0, right)), max(0.0, min(1.0, bottom))
+    if right - left < 0.08 or bottom - top < 0.08:
+        left, top, right, bottom = 0.0, 0.0, 1.0, 1.0
+    pad = RECEIPT_CROP_PAD
+    box_px = (int(max(0.0, left - pad) * w), int(max(0.0, top - pad) * h),
+              int(min(1.0, right + pad) * w), int(min(1.0, bottom + pad) * h))
+    out = io.BytesIO()
+    img.crop(box_px).save(out, "JPEG", quality=90, optimize=True)
+    return out.getvalue()
+
+
+def receipt_documents(found):
+    """The documents a photograph's reading lists, a card slip folded into the
+    receipt it belongs to. The reader is asked to do that itself; this is for
+    when it does not, because a slip read as a second receipt waits for a bank
+    line its receipt has already taken, and is emailed as unmatched."""
+    docs = [dict(d) for d in (found or {}).get("receipts") or [] if isinstance(d, dict)]
+    slips = [d for d in docs if d.get("kind") == "card_slip"]
+    keep = [d for d in docs if d.get("kind") != "card_slip"]
+    for slip in slips:
+        twin = next((d for d in keep if d.get("amount") is not None
+                     and slip.get("amount") is not None
+                     and abs(float(d["amount"]) - float(slip["amount"])) < 0.005), None)
+        if twin is None:
+            keep.append(slip)          # a slip alone is still proof of payment
+            continue
+        a, b = twin.get("box") or {}, slip.get("box") or {}
+        try:
+            twin["box"] = {"left": min(a["left"], b["left"]), "top": min(a["top"], b["top"]),
+                           "right": max(a["right"], b["right"]),
+                           "bottom": max(a["bottom"], b["bottom"])}
+        except (KeyError, TypeError):
+            pass
+        if not twin.get("paid_with") and slip.get("paid_with"):
+            twin["paid_with"] = slip["paid_with"]
+        if slip.get("pages") or twin.get("pages"):
+            twin["pages"] = sorted({*(twin.get("pages") or []), *(slip.get("pages") or [])})
+    return keep
+
+
+def _receipt_read_failed(snap_id, row, why):
+    now = datetime.now(timezone.utc)
+    tries = (row["read_attempts"] or 0) + 1
+    conn = get_db()
+    if why == "unreadable" and row["source"] == "mail":
+        # From an inbox: nobody photographed it, so nobody is asked for another.
+        # The email sorter thought it might be an invoice and the reader found
+        # none in it; it is kept, set aside, saying so.
+        conn.execute(
+            """UPDATE receipt_snaps SET read_error = ?, read_attempts = ?, set_aside_at = ?,
+                      set_aside_why = ? WHERE id = ?""",
+            (RECEIPT_UNREADABLE, tries, now.isoformat(),
+             "came by email, and the reader found no invoice or receipt in it", snap_id))
+    elif why == "unreadable":
+        # The reader looked and said it is not a receipt it can read. Asking
+        # again costs money and gets the same answer; the phone asks for
+        # another photograph instead.
+        conn.execute("UPDATE receipt_snaps SET read_error = ?, read_attempts = ? WHERE id = ?",
+                     (RECEIPT_UNREADABLE, tries, snap_id))
+    elif tries >= RECEIPT_READ_TRIES:
+        conn.execute("UPDATE receipt_snaps SET read_error = ?, read_attempts = ? WHERE id = ?",
+                     (f"not read after {tries} tries" + (f" ({why})" if why else ""),
+                      tries, snap_id))
+    else:
+        conn.execute("UPDATE receipt_snaps SET read_attempts = ?, next_try_at = ? WHERE id = ?",
+                     (tries, (now + timedelta(minutes=5 * tries)).isoformat(), snap_id))
+    conn.commit()
+    conn.close()
+
+
+def _receipt_read_step(snap_id):
+    """Read one photograph, or one PDF. Either may hold several documents and
+    is split: each is cut out, read again on its own, and becomes a receipt of
+    its own, and the original is kept as where they came from. A PDF longer
+    than the reader takes at once is cut into parts first, each read in turn."""
+    conn = get_db()
+    row = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    conn.close()
+    path = os.path.join(UPLOAD_DIR, row["filename"])
+    is_pdf = row["filename"].lower().endswith(".pdf")
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        small = None if is_pdf else receipt_image_normalise(
+            raw, max_side=RECEIPT_READ_MAX_SIDE, quality=85)
+    except (OSError, ValueError) as e:
+        conn = get_db()
+        conn.execute("UPDATE receipt_snaps SET read_error = ?, read_attempts = ? WHERE id = ?",
+                     (f"the photograph could not be opened ({e})"[:300], RECEIPT_READ_TRIES,
+                      snap_id))
+        conn.commit()
+        conn.close()
+        return
+    _LAST_RECEIPT_READ.why = None
+    doubts, checked = [], False
+    whole_pdf = is_pdf and (not row["parent_id"] or row["doc_kind"] == "pages")
+    pages = receipt_pdf_page_count(raw) if whole_pdf else None
+    if pages and pages > RECEIPT_PDF_PAGES_PER_READ and row["doc_kind"] != "pages":
+        return _receipt_pdf_parts(row, raw, pages)
+    if pages:
+        found = read_receipts_in_pdf(raw)
+        docs = receipt_documents(found) if found else []
+    elif is_pdf or row["parent_id"]:
+        # One document already (a cut-out), or a PDF this house cannot open
+        # to count: read whole, and read again if the reading does not add up.
+        one, doubts = read_receipt_checked(raw if is_pdf else small,
+                                           "application/pdf" if is_pdf else "image/jpeg")
+        checked = True
+        found = {"receipts": [one]} if one else None
+        docs = [one] if one else []
+    else:
+        found = read_receipts_in_photo(small)
+        docs = receipt_documents(found) if found else []
+    if not docs:
+        return _receipt_read_failed(snap_id, row, getattr(_LAST_RECEIPT_READ, "why", None)
+                                    or ("unreadable" if found is not None else None))
+    if len(docs) > 1:
+        if pages:
+            return _receipt_split_pdf(row, raw, pages, docs, found)
+        return _receipt_split(row, raw, small, docs, found)
+    if not checked:
+        # The one document a listing found: its reading is checked the same
+        # way, and read again on its own when it does not add up.
+        doubts = receipt_reading_doubts(docs[0])
+        if doubts:
+            again, doubts = read_receipt_checked(
+                raw if is_pdf else small, "application/pdf" if is_pdf else "image/jpeg",
+                first=docs[0])
+            if again is not docs[0]:
+                found = {"receipts": [again], "first_reading": docs[0]}
+                docs = [again]
+    fields = receipt_reading_fields(docs[0])
+    fields["read_doubt"] = receipt_doubt_text(doubts)
+    _receipt_write_reading(snap_id, found, fields)
+
+
+# The columns a reading fills beyond the shop, date and total (9 Dec 2026).
+RECEIPT_READ_EXTRA = ("amount_due", "due_date", "payment_state", "iban", "payment_ref",
+                      "invoice_number", "vendor_vat", "credit_note", "issued_by_house",
+                      "read_note", "read_doubt")
+
+
+def _receipt_write_reading(snap_id, found, fields):
+    """One reading written, every column of it, and the receipt marked to be
+    settled again (_receipt_settle_step) from what it now says."""
+    extra = {k: fields.get(k) for k in RECEIPT_READ_EXTRA}
+    conn = get_db()
+    conn.execute(
+        f"""UPDATE receipt_snaps SET read_at = ?, read_json = ?, read_error = NULL,
+                  read_attempts = read_attempts + 1, settled_at = NULL,
+                  vendor = ?, spent_on = ?, total = ?, currency = ?, tax = ?,
+                  description = ?, paid_cash = ?, doc_kind = ?,
+                  {", ".join(f"{k} = ?" for k in extra)}
+            WHERE id = ?""",
+        (datetime.now(timezone.utc).isoformat(), json.dumps(found), fields["vendor"],
+         fields["spent_on"], fields["total"], fields["currency"], fields["tax"],
+         fields["description"], fields["paid_cash"], fields["doc_kind"],
+         *extra.values(), snap_id))
+    conn.commit()
+    conn.close()
+
+
+def _receipt_closer(image_or_pdf, doc, media_type="image/jpeg"):
+    """A cut-out read again on its own, closer up; where that fails, what the
+    first reading said about it stands. (reading, fields)."""
+    _LAST_RECEIPT_READ.why = None
+    if media_type == "image/jpeg":
+        image_or_pdf = receipt_image_normalise(image_or_pdf, max_side=RECEIPT_READ_MAX_SIDE,
+                                               quality=85)
+    closer, doubts = read_receipt_checked(image_or_pdf, media_type)
+    if closer:
+        reading = dict(closer, kind=closer.get("kind") or doc.get("kind"))
+    else:
+        # The closer reading failed: the listing's stands, checked the same way.
+        reading, doubts = doc, receipt_reading_doubts(doc)
+    fields = receipt_reading_fields(reading)
+    fields["read_doubt"] = receipt_doubt_text(doubts)
+    return reading, fields
+
+
+def _receipt_keep(body, ext):
+    stored = f"receipt_{secrets.token_hex(8)}.{ext}"
+    with open(os.path.join(UPLOAD_DIR, stored), "wb") as fh:
+        fh.write(body)
+    return stored
+
+
+def _receipt_save_parts(row, made, found, doc_kind=None):
+    """The receipts cut out of one photograph or PDF, written in one go, and
+    the original marked as split into them. `made` is (stored file, reading,
+    fields, where) for each; a reading of None is a part not yet read (a long
+    PDF's pages), which the worker reads in its turn."""
+    now = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    for i, (stored, reading, f, where) in enumerate(made, 1):
+        f = f or {}
+        extra = {k: f.get(k) for k in RECEIPT_READ_EXTRA}
+        # A part comes from where its original came from: the phone, or the
+        # email it was attached to (whose tag and folder wait on every part).
+        conn.execute(
+            f"""INSERT OR IGNORE INTO receipt_snaps
+                   (link_id, uploaded_by_user_id, filename, sha256, received_at,
+                    read_at, read_json, read_attempts, vendor, spent_on, total, currency,
+                    tax, description, paid_cash, doc_kind, parent_id, crop_box,
+                    source, mail_box, mail_id, {", ".join(extra)})
+               VALUES ({",".join("?" * (21 + len(extra)))})""",
+            (row["link_id"], row["uploaded_by_user_id"], stored, f"{row['sha256']}:{i}",
+             row["received_at"], now if reading else None,
+             json.dumps(reading) if reading else None, 1 if reading else 0,
+             f.get("vendor"), f.get("spent_on"), f.get("total"), f.get("currency"),
+             f.get("tax"), f.get("description"), f.get("paid_cash") or 0,
+             f.get("doc_kind") or ("pages" if not reading else None), row["id"],
+             json.dumps(where) if where else None,
+             row["source"], row["mail_box"], row["mail_id"], *extra.values()))
+    conn.execute(
+        """UPDATE receipt_snaps SET read_at = ?, read_json = ?, read_error = NULL,
+                  read_attempts = read_attempts + 1, split_count = ?,
+                  doc_kind = COALESCE(?, doc_kind) WHERE id = ?""",
+        (now, json.dumps(found) if found else None, len(made), doc_kind, row["id"]))
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+
+
+def _receipt_split(row, raw, small, docs, found):
+    """One receipt per document in the photograph. Each cut-out is read again
+    at its own size before anything is written, so no write is open while
+    Anthropic is asked."""
+    from PIL import Image
+    heif_available()
+    img = Image.open(io.BytesIO(raw))
+    img.load()
+    small_size = Image.open(io.BytesIO(small)).size if small else None
+    made = []
+    for doc in docs:
+        cut = receipt_crop(img, doc.get("box"), small_size)
+        reading, fields = _receipt_closer(cut, doc)
+        made.append((_receipt_keep(cut, "jpg"), reading, fields, doc.get("box")))
+    _receipt_save_parts(row, made, found)
+
+
+def _receipt_split_pdf(row, raw, pages, docs, found):
+    """One receipt per document in a PDF: its own pages as a PDF of their own,
+    or -- for one of several scanned on one page -- that piece of the page,
+    cut out as a picture. Each read again on its own."""
+    made, seen_pages = [], {}
+    for doc in docs:
+        mine = sorted({p for p in (doc.get("pages") or [])
+                       if isinstance(p, int) and 1 <= p <= pages})
+        doc["pages"] = mine
+        for p in mine:
+            seen_pages[p] = seen_pages.get(p, 0) + 1
+    for doc in docs:
+        mine = doc["pages"] or list(range(1, pages + 1))
+        shares = len(mine) == 1 and seen_pages.get(mine[0], 0) > 1
+        if shares and doc.get("box"):
+            img = receipt_pdf_page_image(raw, mine[0], max_side=RECEIPT_KEEP_MAX_SIDE)
+            cut = receipt_crop(img, doc["box"])
+            reading, fields = _receipt_closer(cut, doc)
+            made.append((_receipt_keep(cut, "jpg"), reading, fields,
+                         dict(doc["box"], page=mine[0])))
+        else:
+            part = receipt_pdf_part(raw, mine)
+            reading, fields = _receipt_closer(part, doc, "application/pdf")
+            made.append((_receipt_keep(part, "pdf"), reading, fields, {"pages": mine}))
+    _receipt_save_parts(row, made, found)
+
+
+def _receipt_pdf_parts(row, raw, pages):
+    """A PDF longer than the reader takes at once, cut into parts of
+    RECEIPT_PDF_PAGES_PER_READ pages. Nothing is read here: each part is a
+    receipt-to-be that the worker reads and splits in its turn. (An invoice
+    running across a cut is read as two; the owner's page shows both.)"""
+    made = []
+    for first in range(1, pages + 1, RECEIPT_PDF_PAGES_PER_READ):
+        span = list(range(first, min(pages, first + RECEIPT_PDF_PAGES_PER_READ - 1) + 1))
+        made.append((_receipt_keep(receipt_pdf_part(raw, span), "pdf"), None, None,
+                     {"pages": [span[0], span[-1]]}))
+    _receipt_save_parts(row, made, None, doc_kind="long_pdf")
+
+
+def _receipt_pdf_step(snap_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    conn.close()
+    if row["filename"].lower().endswith(".pdf"):
+        _receipt_set(snap_id, pdf_filename=row["filename"])
+        return
+    with open(os.path.join(UPLOAD_DIR, row["filename"]), "rb") as fh:
+        raw = fh.read()
+    pdf_bytes, ext = ensure_pdf(raw, "image/jpeg", row["vendor"] or "Receipt")
+    if ext != "pdf":
+        raise ValueError("the photograph could not be made into a PDF")
+    stored = f"receipt_{snap_id}_{secrets.token_hex(5)}.pdf"
+    with open(os.path.join(UPLOAD_DIR, stored), "wb") as fh:
+        fh.write(pdf_bytes)
+    conn = get_db()
+    conn.execute("UPDATE receipt_snaps SET pdf_filename = ? WHERE id = ?", (stored, snap_id))
+    conn.commit()
+    conn.close()
+
+
+# --- the bank lines ---------------------------------------------------------
+
+_pennylane_pace = {"last": 0.0}
+_pennylane_pace_lock = threading.Lock()
+
+
+def pennylane_paced_call(fn, *args, **kw):
+    """One Pennylane call, kept under its 25 requests in five seconds.
+
+    A backlog of six hundred is three thousand requests, and Pennylane
+    answers a 429 to the twenty-sixth in any five seconds. Paced here rather
+    than retried after the fact, and a 429 that arrives anyway (the owner
+    pressing Send on the Expenses page at the same moment) is waited out.
+    `fn` is _pennylane_request or one of the helpers built on it.
+    """
+    payload = None
+    for attempt in range(4):
+        with _pennylane_pace_lock:
+            wait = _pennylane_pace["last"] + PENNYLANE_MIN_GAP - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            _pennylane_pace["last"] = time.monotonic()
+        ok, payload = fn(*args, **kw)
+        if ok or "(429)" not in str(payload) or attempt == 3:
+            return ok, payload
+        time.sleep((2 + 2 * attempt) if PENNYLANE_MIN_GAP else 0)
+    return False, payload
+
+
+def pennylane_paced(method, path, **kw):
+    return pennylane_paced_call(_pennylane_request, method, path, **kw)
+
+
+def _pennylane_money(value):
+    try:
+        return round(float(value), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def sync_pennylane_bank_lines(conn, *, since=None, max_pages=300, max_checks=250):
+    """Read the bank lines from Pennylane into pennylane_transactions.
+
+    Every line since the start date, then -- for the ones Pennylane says need
+    a receipt -- whether anything is matched to them yet. That second part is
+    a request per line, so it is done for lines that are new or have changed
+    since they were last asked about, up to max_checks a run; a backlog of six
+    hundred is covered in three runs and after that each run asks about the
+    few that moved.
+
+    No write is open while Pennylane is asked: everything is read first and
+    written after (see "No write open across the network").
+
+    (ok, counts) or (False, why).
+    """
+    since = since or receipts_bank_since(conn)
+    seen, cursor, pages = [], None, 0
+    while pages < max_pages:
+        params = {"limit": 100, "filter": json.dumps(
+            [{"field": "date", "operator": "gteq", "value": since.isoformat()}])}
+        if cursor:
+            params["cursor"] = cursor
+        ok, payload = pennylane_paced("GET", "/transactions", params=params)
+        if not ok:
+            return False, payload
+        items = (payload or {}).get("items") or []
+        seen.extend(items)
+        pages += 1
+        cursor = (payload or {}).get("next_cursor")
+        if not ((payload or {}).get("has_more") and cursor):
+            break
+    now = datetime.now(timezone.utc).isoformat()
+    ids = []
+    for t in seen:
+        if not t.get("id"):
+            continue
+        tid = str(t["id"])
+        ids.append(tid)
+        conn.execute(
+            """INSERT INTO pennylane_transactions
+                   (id, txn_date, label, amount, currency, currency_amount,
+                    attachment_required, supplier_id, customer_id, updated_at,
+                    synced_at, gone_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)
+               ON CONFLICT(id) DO UPDATE SET
+                   txn_date = excluded.txn_date, label = excluded.label,
+                   amount = excluded.amount, currency = excluded.currency,
+                   currency_amount = excluded.currency_amount,
+                   attachment_required = excluded.attachment_required,
+                   supplier_id = excluded.supplier_id, customer_id = excluded.customer_id,
+                   updated_at = excluded.updated_at, synced_at = excluded.synced_at,
+                   gone_at = NULL""",
+            (tid, (t.get("date") or "")[:10] or None, (t.get("label") or "")[:300],
+             _pennylane_money(t.get("amount")), (t.get("currency") or "EUR")[:3],
+             _pennylane_money(t.get("currency_amount")),
+             1 if t.get("attachment_required") else 0,
+             str((t.get("supplier") or {}).get("id") or "") or None,
+             str((t.get("customer") or {}).get("id") or "") or None,
+             t.get("updated_at"), now))
+    # A line Pennylane no longer lists (archived, or the bank feed redone) is
+    # not deleted: a receipt may point at it. It is marked, and no receipt is
+    # matched to it again.
+    if pages < max_pages:
+        conn.execute(
+            "CREATE TEMP TABLE IF NOT EXISTS _pl_seen (id TEXT PRIMARY KEY)")
+        conn.execute("DELETE FROM _pl_seen")
+        conn.executemany("INSERT OR IGNORE INTO _pl_seen (id) VALUES (?)", [(i,) for i in ids])
+        conn.execute(
+            """UPDATE pennylane_transactions SET gone_at = ?
+                WHERE gone_at IS NULL AND txn_date >= ?
+                  AND id NOT IN (SELECT id FROM _pl_seen)""", (now, since.isoformat()))
+        conn.execute("DROP TABLE IF EXISTS _pl_seen")
+    conn.commit()
+
+    to_check = conn.execute(
+        """SELECT id, updated_at FROM pennylane_transactions
+            WHERE gone_at IS NULL AND attachment_required = 1
+              AND (matched_seen_updated IS NULL
+                   OR matched_seen_updated != COALESCE(updated_at, ''))
+            ORDER BY txn_date DESC LIMIT ?""", (max_checks,)).fetchall()
+    answers, failed = [], None
+    for t in to_check:
+        ok, payload = pennylane_paced("GET", f"/transactions/{t['id']}/matched_invoices",
+                                      params={"limit": 100})
+        if not ok:
+            failed = payload
+            break
+        answers.append((len((payload or {}).get("items") or []), t["updated_at"] or "", t["id"]))
+    stamp = datetime.now(timezone.utc).isoformat()
+    conn.executemany(
+        """UPDATE pennylane_transactions SET matched_count = ?, matched_seen_updated = ?,
+                  matched_checked_at = ? WHERE id = ?""",
+        [(n, upd, stamp, tid) for n, upd, tid in answers])
+    conn.execute("INSERT INTO app_settings (key, value) VALUES ('receipts_bank_synced_at', ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (stamp,))
+    conn.commit()
+    left = conn.execute(
+        """SELECT COUNT(*) FROM pennylane_transactions
+            WHERE gone_at IS NULL AND attachment_required = 1
+              AND (matched_seen_updated IS NULL
+                   OR matched_seen_updated != COALESCE(updated_at, ''))""").fetchone()[0]
+    counts = {"lines": len(ids), "checked": len(answers), "still_to_check": left,
+              "missing": bank_lines_missing_count(conn)}
+    if failed and not answers:
+        return False, failed
+    return True, counts
+
+
+def bank_lines_missing_query(where_extra=""):
+    return f"""
+        FROM pennylane_transactions t
+        WHERE t.gone_at IS NULL AND t.attachment_required = 1
+          AND COALESCE(t.matched_count, 0) = 0
+          AND NOT EXISTS (SELECT 1 FROM receipt_snaps s WHERE s.bank_txn_id = t.id
+                            AND s.set_aside_at IS NULL)
+          {where_extra}"""
+
+
+def bank_lines_missing_count(conn):
+    """Bank lines Pennylane says want a receipt, with none matched yet. The
+    six hundred, and the number that goes down."""
+    return conn.execute("SELECT COUNT(*) " + bank_lines_missing_query()).fetchone()[0]
+
+
+def _receipt_words(text):
+    """The words of a shop name or a bank label worth comparing: capitals, no
+    accents, none of the words every card payment carries."""
+    text = unicodedata.normalize("NFKD", text or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).upper()
+    words = re.findall(r"[A-Z]{3,}", text)
+    noise = {"CB", "CARTE", "PAIEMENT", "PAIEM", "ACHAT", "PRLV", "SEPA", "VIR", "SARL",
+             "SAS", "SASU", "EURL", "THE", "LES", "DES", "ET", "DU", "DE", "LA", "LE",
+             "FACTURE", "CARD", "PAYMENT", "FRANCE", "EUR", "TPE", "MAGASIN", "STE",
+             "SOCIETE", "RETRAIT", "DAB", "COMMERCE", "ELECTRONIQUE", "VISA", "MASTERCARD"}
+    return [w for w in words if w not in noise]
+
+
+def receipt_name_matches(shop, label):
+    """Whether a bank label names the shop: any word of the shop's name of
+    four letters or more in the label, or a label word in the shop's name.
+    "CB CARREFOUR MKT 12/11" names Carrefour Market."""
+    mine = [w for w in _receipt_words(shop) if len(w) >= 4]
+    theirs = _receipt_words(label)
+    if not mine or not theirs:
+        return False
+    flat = " ".join(theirs)
+    return any(w in flat for w in mine) or any(
+        len(w) >= 5 and w in " ".join(mine) for w in theirs)
+
+
+def receipt_bank_candidates(conn, snap, *, wider=False):
+    """The bank lines this receipt could be, best first.
+
+    The total to the cent -- in euros, or in the receipt's own currency when
+    it is not euros -- on a day near the receipt's, not already justified in
+    Pennylane, not taken by another receipt, and not money coming in from a
+    customer. `wider` doubles the days either side, for the owner choosing by
+    hand.
+    """
+    total, day = snap["total"], parse_date(snap["spent_on"] or "")
+    if not total or not day:
+        return []
+    before = _receipt_int_setting(conn, "receipts_days_before", 0, 60)
+    after = _receipt_int_setting(conn, "receipts_days_after", 0, 90)
+    if snap["doc_kind"] == "invoice":
+        after = max(after, RECEIPT_INVOICE_DAYS_AFTER)
+    due = parse_date(snap["due_date"] or "")
+    if due and due > day:
+        # Paid on its terms: up to a fortnight after the day it falls due.
+        after = max(after, (due - day).days + 15)
+    if wider:
+        before, after = before * 2 + 3, after * 2 + 3
+    currency = (snap["currency"] or "EUR").upper()
+    column = "amount" if currency == "EUR" else "currency_amount"
+    rows = conn.execute(
+        f"""SELECT t.* FROM pennylane_transactions t
+             WHERE t.gone_at IS NULL AND t.customer_id IS NULL
+               AND t.txn_date BETWEEN ? AND ?
+               AND (ABS(ABS(t.{column}) - ?) < 0.005 OR ABS(ABS(t.{column}) - ?) < 0.005)
+               AND (? = 'EUR' OR UPPER(COALESCE(t.currency, 'EUR')) = ?)
+               AND COALESCE(t.matched_count, 0) = 0
+               AND NOT EXISTS (SELECT 1 FROM receipt_snaps s WHERE s.bank_txn_id = t.id
+                                 AND s.id != ? AND s.set_aside_at IS NULL)""",
+        ((day - timedelta(days=before)).isoformat(), (day + timedelta(days=after)).isoformat(),
+         float(total), float(snap["amount_due"] or total), currency, currency,
+         snap["id"])).fetchall()
+    out = []
+    for t in rows:
+        t_day = parse_date(t["txn_date"] or "")
+        out.append({"row": t, "id": t["id"], "date": t["txn_date"], "label": t["label"],
+                    "amount": t["amount"], "needs": bool(t["attachment_required"]),
+                    "named": receipt_name_matches(snap["vendor"], t["label"]),
+                    "days": (t_day - day).days if t_day else 99,
+                    # Money going out is negative on a bank feed. A refund of
+                    # the same amount is the commonest look-alike, so it sorts
+                    # last rather than being left out on a sign the API
+                    # reference does not state.
+                    "outgoing": (t["amount"] or 0) < 0})
+    out.sort(key=lambda c: (not c["needs"], not c["named"], not c["outgoing"],
+                            abs(c["days"]), c["date"] or ""))
+    return out
+
+
+def receipt_bank_choice(conn, snap, candidates=None):
+    """(the bank line to match by itself, or None; how many lines it could be).
+
+    Only ever one answer, and only when it is not a guess:
+      - exactly one line wants a receipt and it is a debit, and either the
+        label names the shop or no other line in two months carries that
+        total (so a second coffee at the same price cannot be the one); or
+      - several could, and exactly one of them names the shop.
+    Anything else is the owner's to pick.
+    """
+    candidates = receipt_bank_candidates(conn, snap) if candidates is None else candidates
+    wanting = [c for c in candidates if c["needs"] and c["outgoing"]]
+    if len(wanting) == 1:
+        only = wanting[0]
+        if only["named"]:
+            return only, len(candidates)
+        day = parse_date(snap["spent_on"])
+        currency = (snap["currency"] or "EUR").upper()
+        column = "amount" if currency == "EUR" else "currency_amount"
+        alike = conn.execute(
+            f"""SELECT COUNT(*) FROM pennylane_transactions
+                 WHERE gone_at IS NULL AND ABS(ABS({column}) - ?) < 0.005
+                   AND txn_date BETWEEN ? AND ?""",
+            (float(snap["total"]), (day - timedelta(days=30)).isoformat(),
+             (day + timedelta(days=30)).isoformat())).fetchone()[0]
+        if alike == 1:
+            return only, len(candidates)
+    named = [c for c in wanting if c["named"]]
+    if len(named) == 1:
+        return named[0], len(candidates)
+    return None, len(candidates)
+
+
+def _receipt_match_step(snap_id):
+    """Look for the receipt's bank line among those last read from Pennylane.
+
+    Stamped, so it is looked for again only after the next read of the bank
+    lines rather than on every pass of the worker.
+    """
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    if snap["pl_early"] and snap["pl_invoice_id"] and not snap["pl_matched_at"]:
+        # A bill sent before its payment: Pennylane may have matched it
+        # itself, which takes the line out of those this could find.
+        conn.close()
+        if _receipt_paid_in_pennylane(snap):
+            return
+        conn = get_db()
+    choice, n = receipt_bank_choice(conn, snap)
+    now = datetime.now(timezone.utc).isoformat()
+    if choice and not receipts_auto_pennylane(conn):
+        # Sending by itself is off: the line is offered, not taken.
+        choice, n = None, max(n, 1)
+    if choice:
+        try:
+            conn.execute(
+                """UPDATE receipt_snaps SET bank_txn_id = ?, bank_how = 'auto',
+                          bank_choices = ?, bank_looked_at = ?, pl_error = NULL
+                    WHERE id = ? AND bank_txn_id IS NULL""",
+                (choice["id"], n, now, snap_id))
+        except sqlite3.IntegrityError:
+            # Another receipt took it a moment ago. Look again next time.
+            conn.execute("UPDATE receipt_snaps SET bank_looked_at = ?, bank_choices = ? "
+                         "WHERE id = ?", (now, n, snap_id))
+    else:
+        conn.execute("UPDATE receipt_snaps SET bank_looked_at = ?, bank_choices = ? WHERE id = ?",
+                     (now, n, snap_id))
+    conn.commit()
+    conn.close()
+
+
+# --- into Pennylane ---------------------------------------------------------
+
+_receipt_supplier_ids = {}
+
+
+def receipt_vat_split(snap, total, tax):
+    """The VAT summary printed on the paper, as Pennylane lines at their own
+    rates: [[gross, vat, code], ...], or None.
+
+    A supermarket bill has food at 5.5% and wine at 20%; a restaurant's has
+    the meal at 10% and the bottle at 20%. Sent as one "mixed" line, the
+    split is the accountant's to do again by hand. Sent as the paper prints
+    it, it is done. Only when there are two or more rates, every rate is a
+    French one, and the lines add up to the total and the VAT kept on the
+    receipt -- which the owner may have corrected since it was read, and
+    then the paper's summary no longer describes it. A cent of rounding goes
+    on the largest line, so the lines are the total exactly.
+    """
+    raw = snap["read_json"] if "read_json" in snap.keys() else None
+    try:
+        found = json.loads(raw or "null")
+    except (ValueError, TypeError):
+        return None
+    if isinstance(found, dict) and isinstance(found.get("receipts"), list):
+        found = found["receipts"][0] if len(found["receipts"]) == 1 else None
+    if not isinstance(found, dict):
+        return None
+    printed = [ln for ln in found.get("vat_lines") or [] if isinstance(ln, dict)]
+    if len(printed) < 2:
+        return None
+    lines = []
+    for ln in printed:
+        try:
+            rate, base, vat = float(ln["rate"]), float(ln["base"]), float(ln["tax"])
+        except (TypeError, ValueError, KeyError):
+            return None
+        code = "exempt" if rate == 0 and vat == 0 else next(
+            (c for r, c in RECEIPT_VAT_CODES if abs(rate - r) < 0.05), None)
+        if code is None:
+            return None
+        lines.append([round(base + vat, 2), round(vat, 2), code])
+    gross = round(sum(ln[0] for ln in lines), 2)
+    vats = round(sum(ln[1] for ln in lines), 2)
+    if abs(gross - total) > 0.02 or abs(vats - tax) > 0.02:
+        return None
+    biggest = max(lines, key=lambda ln: ln[0])
+    biggest[0] = round(biggest[0] + total - gross, 2)
+    biggest[1] = round(biggest[1] + tax - vats, 2)
+    return lines
+
+
+# --- each supplier's category, learned from Pennylane (9 Dec 2026) -------------
+#
+# The accountant files each supplier's invoices under an account of the chart
+# -- Leclerc under 6061 purchases of supplies, EDF under 6061 energy, the
+# plumber under 6152 repairs. That choice is already in Pennylane, on every
+# invoice of theirs filed before. So a new receipt from the same supplier goes
+# in under the same account, read back from those invoices, and the
+# accountant has nothing to file. Never a guess of ours: a supplier with no
+# filed invoice goes in with no account, as before, for the accountant.
+
+RECEIPT_ACCOUNT_RELEARN_DAYS = 30
+# A supplier with nothing filed yet is asked about again sooner: its first
+# invoice may be filed any day.
+RECEIPT_ACCOUNT_RETRY_DAYS = 7
+RECEIPT_ACCOUNT_HISTORY = 8
+
+
+def supplier_account_from_lines(history):
+    """The account most of a supplier's past invoices are filed under.
+
+    `history` is each invoice's lines, newest first. Each invoice counts once,
+    by its largest line on an expense (6...) or a fixed-asset (2...) account,
+    so a supplier who once sold a tool among the cleaning products is still
+    filed under cleaning products. A tie goes to the newer filing.
+    (ledger account id, number, invoices agreeing, invoices filed) or None.
+    """
+    votes, first_seen, ids = {}, {}, {}
+    filed = 0
+    for i, lines in enumerate(history):
+        best = None
+        for ln in lines or []:
+            acct = ln.get("ledger_account") or {}
+            number = str(acct.get("number") or "")
+            if not acct.get("id") or number[:1] not in ("6", "2"):
+                continue
+            try:
+                size = abs(float(ln.get("currency_amount") or 0))
+            except (TypeError, ValueError):
+                size = 0
+            if best is None or size > best[0]:
+                best = (size, int(acct["id"]), number)
+        if best is None:
+            continue
+        filed += 1
+        _size, acct_id, number = best
+        votes[number] = votes.get(number, 0) + 1
+        first_seen.setdefault(number, i)
+        ids.setdefault(number, acct_id)
+    if not votes:
+        return None
+    number = max(votes, key=lambda n: (votes[n], -first_seen[n]))
+    return ids[number], number, votes[number], filed
+
+
+def learn_supplier_account(supplier_id):
+    """The account the accountant files this supplier under, from its last
+    invoices in Pennylane, kept a month. (ok, the learned row as a dict, or
+    None when it has nothing filed or Pennylane refused). A refusal is kept
+    too, in words, so a receipt never waits on this and it is not asked again
+    for a week. Never the refusal's words in place of the row: the sender
+    reads what comes back as an account."""
+    sid = str(supplier_id)
+    now = datetime.now(timezone.utc)
+    conn = get_db()
+    known = conn.execute("SELECT * FROM receipt_supplier_accounts WHERE pl_supplier_id = ?",
+                         (sid,)).fetchone()
+    conn.close()
+    if known:
+        try:
+            age = now - datetime.fromisoformat(known["learned_at"])
+        except ValueError:
+            age = timedelta(days=365)
+        keep = RECEIPT_ACCOUNT_RELEARN_DAYS if known["ledger_account_id"] \
+            else RECEIPT_ACCOUNT_RETRY_DAYS
+        if age < timedelta(days=keep):
+            return True, (dict(known) if known["ledger_account_id"] else None)
+
+    def remember(acct_id=None, number=None, label=None, said=None, seen=0):
+        conn = get_db()
+        conn.execute(
+            """INSERT INTO receipt_supplier_accounts (pl_supplier_id, ledger_account_id,
+                      ledger_number, ledger_label, learned_from, invoices_seen, learned_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(pl_supplier_id) DO UPDATE SET
+                      ledger_account_id = excluded.ledger_account_id,
+                      ledger_number = excluded.ledger_number,
+                      ledger_label = excluded.ledger_label,
+                      learned_from = excluded.learned_from,
+                      invoices_seen = excluded.invoices_seen,
+                      learned_at = excluded.learned_at""",
+            (sid, acct_id, number, label, (said or "")[:200] or None, seen, now.isoformat()))
+        conn.commit()
+        row = conn.execute("SELECT * FROM receipt_supplier_accounts WHERE pl_supplier_id = ?",
+                           (sid,)).fetchone()
+        conn.close()
+        return dict(row)
+
+    ok, payload = pennylane_paced("GET", "/supplier_invoices", params={
+        "filter": json.dumps([{"field": "supplier_id", "operator": "eq", "value": sid}]),
+        "limit": 50})
+    if not ok:
+        remember(said=f"Pennylane would not list its invoices: {payload}")
+        return False, None
+    invoices = [i for i in (payload or {}).get("items") or [] if i.get("id")]
+    invoices.sort(key=lambda i: (str(i.get("date") or ""), str(i.get("id"))), reverse=True)
+    history = []
+    for inv in invoices[:RECEIPT_ACCOUNT_HISTORY]:
+        ok, lines = pennylane_paced("GET", f"/supplier_invoices/{inv['id']}/invoice_lines",
+                                    params={"limit": 100})
+        if not ok:
+            remember(said=f"Pennylane would not give an invoice's lines: {lines}")
+            return False, None
+        history.append((lines or {}).get("items") or [])
+    best = supplier_account_from_lines(history)
+    if not best:
+        remember(said=f"none of its {len(history)} invoices in Pennylane is filed yet",
+                 seen=len(history))
+        return True, None
+    acct_id, number, agreeing, filed = best
+    conn = get_db()
+    chart = conn.execute("SELECT label FROM pennylane_accounts WHERE number = ?",
+                         (number,)).fetchone()
+    conn.close()
+    return True, remember(acct_id, number, chart["label"] if chart else None,
+                          f"{agreeing} of its last {filed} filed invoices", len(history))
+
+
+def receipt_account_words(acct):
+    """'6061 Fournitures non stockables', for the page."""
+    if not acct:
+        return None
+    return " ".join(p for p in (acct.get("ledger_number"), acct.get("ledger_label")) if p)
+
+
+def receipt_invoice_lines(snap):
+    """One invoice line, at the VAT the receipt states. (lines, tax).
+
+    The line's amount is the receipt's TOTAL, VAT included: Pennylane's
+    reference calls a line's currency_amount its "total amount", gives the
+    line no figure before tax, and checks the lines against the invoice's
+    total. The VAT rides beside it as currency_tax.
+
+    The rate is worked out from the VAT and the total and must be one of the
+    French rates within half a point; a till that mixes rates, or a VAT
+    figure that fits none of them, goes as "mixed" with the stated amount, so
+    the VAT is what the paper says and the split is the accountant's. No VAT
+    stated is sent as none, never as a rate assumed at.
+    """
+    total = round(float(snap["total"]), 2)
+    tax = round(float(snap["tax"] or 0), 2)
+    label = (snap["description"] or snap["vendor"] or "Receipt")[:200]
+    split = receipt_vat_split(snap, total, tax) if 0 < tax < total else None
+    if split:
+        return [{"currency_amount": f"{gross:.2f}", "currency_tax": f"{vat:.2f}",
+                 "vat_rate": code, "label": label} for gross, vat, code in split], tax
+    if tax <= 0 or tax >= total:
+        return [{"currency_amount": f"{total:.2f}", "currency_tax": "0.00",
+                 "vat_rate": "exempt", "label": label}], 0.0
+    return [{"currency_amount": f"{total:.2f}", "currency_tax": f"{tax:.2f}",
+             "vat_rate": pennylane_vat_code_for(total, tax), "label": label}], tax
+
+
+def _receipt_supplier(snap, txn):
+    """Pennylane's supplier for a receipt: the one Pennylane already put on
+    the bank line if it did, so a shop is not created twice under two
+    spellings; else found by the shop's name, or made."""
+    if txn is not None and txn["supplier_id"]:
+        return True, txn["supplier_id"]
+    name = (snap["vendor"] or "").strip()
+    key = name.casefold()
+    if key in _receipt_supplier_ids:
+        return True, _receipt_supplier_ids[key]
+    ok, supplier_id = pennylane_paced_call(pennylane_find_supplier, name)
+    if ok and supplier_id:
+        _receipt_supplier_ids[key] = supplier_id
+    return ok, supplier_id
+
+
+def _receipt_pennylane_fail(snap_id, why, *, final=False, retry_minutes=30):
+    conn = get_db()
+    row = conn.execute("SELECT pl_attempts FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    tries = RECEIPT_PENNYLANE_TRIES if final else (row["pl_attempts"] or 0) + 1
+    conn.execute("UPDATE receipt_snaps SET pl_error = ?, pl_attempts = ?, next_try_at = ? "
+                 "WHERE id = ?",
+                 (redact_secrets(str(why))[:400], tries,
+                  (datetime.now(timezone.utc) + timedelta(minutes=retry_minutes * tries)).isoformat(),
+                  snap_id))
+    conn.commit()
+    conn.close()
+
+
+def _receipt_set(snap_id, **values):
+    conn = get_db()
+    cols = ", ".join(f"{k} = ?" for k in values)
+    conn.execute(f"UPDATE receipt_snaps SET {cols} WHERE id = ?", (*values.values(), snap_id))
+    conn.commit()
+    conn.close()
+
+
+def receipt_vendor_key(name):
+    """A supplier's name reduced to what two spellings of it share: no
+    accents, no legal form, letters and digits only."""
+    folded = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    words = [w for w in re.findall(r"[a-z0-9]+", folded.casefold())
+             if w not in ("sas", "sasu", "sarl", "sa", "eurl", "snc", "sci", "ltd", "gmbh",
+                          "inc", "et", "cie", "the", "le", "la", "les")]
+    return "".join(words)
+
+
+def receipt_same_supplier(a, b):
+    """Two documents from one supplier: the same VAT number where both print
+    one, else the same name, one spelling inside the other."""
+    vat_a = re.sub(r"\W", "", (a["vendor_vat"] or "")).upper()
+    vat_b = re.sub(r"\W", "", (b["vendor_vat"] or "")).upper()
+    if vat_a and vat_b:
+        return vat_a == vat_b
+    ka, kb = receipt_vendor_key(a["vendor"]), receipt_vendor_key(b["vendor"])
+    if len(ka) < 3 or len(kb) < 3:
+        return False
+    return ka == kb or (min(len(ka), len(kb)) >= 5 and (ka in kb or kb in ka))
+
+
+def _invoice_number_key(number):
+    return re.sub(r"[^0-9a-z]", "", (number or "").casefold())
+
+
+def receipt_twin(conn, snap):
+    """An earlier receipt that is this same invoice: the same supplier, the
+    same invoice number and the same total. Only by number -- two coffees at
+    the same price on the same morning are two receipts."""
+    number = _invoice_number_key(snap["invoice_number"])
+    if len(number) < 3 or not snap["total"]:
+        return None
+    for other in conn.execute(
+            """SELECT * FROM receipt_snaps WHERE id < ? AND invoice_number IS NOT NULL
+                 AND set_aside_at IS NULL AND split_count IS NULL
+                 AND ABS(total - ?) < 0.005 ORDER BY id""",
+            (snap["id"], snap["total"])).fetchall():
+        if _invoice_number_key(other["invoice_number"]) == number \
+                and receipt_same_supplier(other, snap):
+            return other
+    return None
+
+
+def receipt_iban_was(conn, snap):
+    """The IBAN the same supplier's last bill gave, when it is not this one's.
+
+    The commonest fraud a small business meets is a supplier's invoice that
+    arrives looking exactly right with the bank details changed. A new IBAN
+    from a known supplier is said in red on the bill and on the list of what
+    to pay, so somebody rings the supplier before paying into it."""
+    if not snap["iban"]:
+        return None
+    for other in conn.execute(
+            """SELECT * FROM receipt_snaps WHERE id < ? AND iban IS NOT NULL
+                 AND split_count IS NULL ORDER BY id DESC LIMIT 200""",
+            (snap["id"],)).fetchall():
+        if receipt_same_supplier(other, snap):
+            return other["iban"] if other["iban"] != snap["iban"] else None
+    return None
+
+
+def _expense_twin_for_receipt(conn, snap):
+    """A bill somebody already typed in on the Expenses page that this
+    receipt is: the same supplier and total, and the same invoice number or
+    a date within three days."""
+    day = parse_date(snap["spent_on"] or "")
+    number = _invoice_number_key(snap["invoice_number"])
+    for e in conn.execute(
+            """SELECT * FROM expenses WHERE kind = 'supplier_invoice'
+                 AND status != 'rejected' AND receipt_snap_id IS NULL
+                 AND ABS(amount - ?) < 0.005 ORDER BY id DESC""",
+            (snap["total"],)).fetchall():
+        if not receipt_same_supplier({"vendor": e["vendor_name"], "vendor_vat": None},
+                                     {"vendor": snap["vendor"], "vendor_vat": None}):
+            continue
+        theirs = _invoice_number_key(e["invoice_number"])
+        if number and theirs:
+            if number == theirs:
+                return e
+            continue
+        when = parse_date(e["invoice_date"] or "")
+        if day and when and abs((when - day).days) <= 3:
+            return e
+    return None
+
+
+def receipt_bill_bridge(conn, snap):
+    """A bill to pay, put on the list of what the house owes. (expense id or
+    None.)
+
+    As an expense -- supplier invoice, bill to pay, with its due date -- not a
+    list of its own, so the Expenses page, Money Ahead, the supplier
+    statements and the invoices-to-pay page all count it the one way they
+    already count a bill somebody typed in. One already typed in is linked
+    rather than doubled, and if it is in Pennylane already, the receipt takes
+    that invoice instead of sending a second one."""
+    if snap["payment_state"] != "to_pay" or snap["doc_kind"] != "invoice" \
+            or not receipt_ready(snap):
+        return None
+    now = datetime.now(timezone.utc).isoformat()
+    mine = conn.execute("SELECT * FROM expenses WHERE receipt_snap_id = ?",
+                        (snap["id"],)).fetchone()
+    if mine:
+        if not mine["pennylane_invoice_id"] and not mine["paid_at"]:
+            # Corrected on the receipt's page since: the bill follows.
+            conn.execute(
+                """UPDATE expenses SET vendor_name = ?, amount = ?, tax_amount = ?,
+                          invoice_number = ?, invoice_date = ?, due_date = ? WHERE id = ?""",
+                (snap["vendor"], snap["total"], snap["tax"], snap["invoice_number"],
+                 snap["spent_on"], snap["due_date"], mine["id"]))
+        return mine["id"]
+    twin = _expense_twin_for_receipt(conn, snap)
+    if twin is not None:
+        conn.execute(
+            """UPDATE expenses SET receipt_snap_id = ?, due_date = COALESCE(due_date, ?),
+                      invoice_number = COALESCE(invoice_number, ?),
+                      doc_type = COALESCE(doc_type, 'bill_to_pay') WHERE id = ?""",
+            (snap["id"], snap["due_date"], snap["invoice_number"], twin["id"]))
+        if twin["pennylane_invoice_id"] and not snap["pl_invoice_id"]:
+            conn.execute(
+                """UPDATE receipt_snaps SET pl_invoice_id = ?, pl_sent_at = ?, pl_early = 1
+                    WHERE id = ?""",
+                (twin["pennylane_invoice_id"], twin["pennylane_synced_at"] or now, snap["id"]))
+        return twin["id"]
+    where = (f"read from {snap['mail_box']}" if snap["mail_box"] else "photographed")
+    cur = conn.execute(
+        """INSERT INTO expenses (kind, vendor_name, description, amount, filename, status,
+                  owner_note, submitted_at, doc_type, invoice_number, invoice_date, due_date,
+                  tax_amount, receipt_snap_id, pennylane_invoice_id, pennylane_synced_at)
+           VALUES ('supplier_invoice', ?, ?, ?, ?, 'approved', ?, ?, 'bill_to_pay',
+                   ?, ?, ?, ?, ?, ?, ?)""",
+        (snap["vendor"], (snap["description"] or f"Invoice from {snap['vendor']}")[:200],
+         snap["total"], snap["pdf_filename"] or snap["filename"],
+         f"From the receipts: {where}, receipt #{snap['id']}.", now,
+         snap["invoice_number"], snap["spent_on"], snap["due_date"], snap["tax"], snap["id"],
+         snap["pl_invoice_id"], snap["pl_sent_at"]))
+    log_audit(conn, "bill_from_receipt", f"receipt #{snap['id']}",
+              f"{snap['vendor']} {snap['total']:.2f}, due {snap['due_date'] or 'no date'}",
+              actor=None)
+    return cur.lastrowid
+
+
+def receipt_bill_settled(conn, snap_id, how):
+    """The bill a receipt put on the list of what the house owes, marked paid
+    when its payment is found: matched to its bank line, or paid in
+    Pennylane. The caller commits."""
+    bill = conn.execute(
+        "SELECT id FROM expenses WHERE receipt_snap_id = ? AND paid_at IS NULL "
+        "AND status != 'rejected'", (snap_id,)).fetchone()
+    if not bill:
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """UPDATE expenses SET status = 'paid', paid_at = ?, paid_reference = ?,
+                  decided_at = COALESCE(decided_at, ?) WHERE id = ?""",
+        (now, how[:120], now, bill["id"]))
+    log_audit(conn, "expense_paid", f"expense #{bill['id']}", how[:200], actor=None)
+
+
+def receipt_read_kind(snap):
+    """What the reader called the document: till_receipt, invoice, card_slip
+    or other. From the reading kept, since doc_kind keeps only invoice or not."""
+    try:
+        found = json.loads(snap["read_json"] or "null")
+    except ValueError:
+        return None
+    if isinstance(found, dict) and isinstance(found.get("receipts"), list):
+        found = found["receipts"][0] if len(found["receipts"]) == 1 else None
+    return found.get("kind") if isinstance(found, dict) else None
+
+
+def _receipt_settle_step(snap_id):
+    """What follows from a reading, once, before anything is filed or sent.
+
+    A document the house issued itself, a credit note, or a second copy of an
+    invoice already here is set aside, saying which -- none of them is a
+    purchase to put in the books again. A bill still to pay goes on the list
+    of what the house owes (receipt_bill_bridge). An IBAN not the one the same
+    supplier's last bill gave is kept beside it, to be said in red."""
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    now = datetime.now(timezone.utc).isoformat()
+    why, twin = None, None
+    if not snap["pl_sent_at"]:
+        if snap["issued_by_house"]:
+            why = "issued by the house itself, so not a purchase"
+        elif snap["credit_note"]:
+            why = ("a credit note (avoir), money back: put it into Pennylane by hand, against "
+                   "the invoice it credits")
+        elif snap["source"] == "mail" and receipt_read_kind(snap) == "other":
+            why = "came by email, and is not an invoice or a receipt"
+        else:
+            twin = receipt_twin(conn, snap)
+            if twin is not None:
+                why = f"the same invoice as receipt #{twin['id']}"
+    if why:
+        conn.execute(
+            """UPDATE receipt_snaps SET set_aside_at = ?, set_aside_why = ?, settled_at = ?,
+                      duplicate_of = ? WHERE id = ?""",
+            (now, why, now, twin["id"] if twin is not None else None, snap_id))
+        log_audit(conn, "receipt_set_aside", f"receipt #{snap_id}", why, actor=None)
+        conn.commit()
+        conn.close()
+        return
+    conn.execute("UPDATE receipt_snaps SET settled_at = ?, iban_was = ? WHERE id = ?",
+                 (now, receipt_iban_was(conn, snap), snap_id))
+    receipt_bill_bridge(conn, conn.execute("SELECT * FROM receipt_snaps WHERE id = ?",
+                                           (snap_id,)).fetchone())
+    conn.commit()
+    conn.close()
+
+
+def _receipt_paid_in_pennylane(snap):
+    """Whether a bill sent before its payment has been paid in Pennylane's own
+    books -- matched there by Pennylane or the accountant, or marked paid. Asked
+    at most once a day. True when it has, and it is marked so here."""
+    last = snap["pl_paid_checked_at"]
+    now = datetime.now(timezone.utc)
+    if last and now - datetime.fromisoformat(last) < timedelta(hours=20):
+        return False
+    ok, payload = pennylane_paced("GET", f"/supplier_invoices/{snap['pl_invoice_id']}")
+    conn = get_db()
+    conn.execute("UPDATE receipt_snaps SET pl_paid_checked_at = ? WHERE id = ?",
+                 (now.isoformat(), snap["id"]))
+    paid = ok and isinstance(payload, dict) and (
+        payload.get("paid") is True
+        or payload.get("payment_status") in ("fully_paid", "paid_offline"))
+    if paid:
+        conn.execute(
+            """UPDATE receipt_snaps SET pl_matched_at = ?, bank_how = 'pennylane',
+                      next_try_at = NULL, pl_error = NULL WHERE id = ?""",
+            (now.isoformat(), snap["id"]))
+        receipt_bill_settled(conn, snap["id"], "paid in Pennylane")
+        log_audit(conn, "receipt_paid_in_pennylane", f"receipt #{snap['id']}",
+                  f"{snap['vendor']} {snap['total']}", actor=None)
+    conn.commit()
+    conn.close()
+    return paid
+
+
+def _receipt_pennylane_step(snap_id):
+    """Send one receipt to Pennylane and, when it has one, match its bank line.
+
+    Four requests, each one's answer kept the moment it comes back, so a
+    receipt that fails half way resumes where it stopped rather than sending
+    the photograph twice:
+
+      1. the bank line asked about once more, in case somebody matched it by
+         hand in Pennylane since the lines were read
+      2. the PDF uploaded
+      3. the supplier invoice made -- unless one carrying this receipt's own
+         reference is already there, because a timeout after Pennylane made it
+         looks exactly like a failure
+      4. the bank line matched to it
+    """
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    txn = (conn.execute("SELECT * FROM pennylane_transactions WHERE id = ?",
+                        (snap["bank_txn_id"],)).fetchone() if snap["bank_txn_id"] else None)
+    conn.close()
+    ref = f"gudanes-receipt-{snap_id}"
+
+    if txn is not None and not snap["pl_invoice_id"]:
+        ok, payload = pennylane_paced("GET", f"/transactions/{txn['id']}/matched_invoices",
+                                      params={"limit": 100})
+        if not ok:
+            return _receipt_pennylane_fail(snap_id, payload)
+        if (payload or {}).get("items"):
+            # Justified in Pennylane by hand since the lines were read. The
+            # line is not this receipt's to claim any more.
+            conn = get_db()
+            conn.execute("UPDATE pennylane_transactions SET matched_count = ? WHERE id = ?",
+                         (len(payload["items"]), txn["id"]))
+            conn.execute(
+                """UPDATE receipt_snaps SET bank_txn_id = NULL, bank_how = NULL,
+                          pl_error = ?, bank_looked_at = NULL WHERE id = ?""",
+                ("that bank line was justified in Pennylane by hand meanwhile", snap_id))
+            conn.commit()
+            conn.close()
+            return
+
+    if not snap["pl_invoice_id"]:
+        ok, supplier_id = _receipt_supplier(snap, txn)
+        if not ok or not supplier_id:
+            return _receipt_pennylane_fail(snap_id, f"the supplier: {supplier_id}")
+        _receipt_set(snap_id, pl_supplier_id=str(supplier_id))
+        found = None
+        ok, payload = pennylane_paced("GET", "/supplier_invoices", params={
+            "filter": json.dumps([{"field": "external_reference", "operator": "eq",
+                                   "value": ref}])})
+        if ok and (payload or {}).get("items"):
+            found = str(payload["items"][0].get("id") or "") or None
+        if not found:
+            file_id = snap["pl_file_id"]
+            if not file_id:
+                with open(os.path.join(UPLOAD_DIR, snap["pdf_filename"]), "rb") as fh:
+                    pdf = fh.read()
+                ok, file_id = pennylane_paced_call(pennylane_upload_file, pdf,
+                                                   receipt_file_name(snap))
+                if not ok:
+                    return _receipt_pennylane_fail(snap_id, f"the photograph: {file_id}")
+                _receipt_set(snap_id, pl_file_id=str(file_id))
+            lines, tax = receipt_invoice_lines(snap)
+            # Filed under the account the accountant files this supplier
+            # under, if Pennylane has any of its invoices filed. Never waited
+            # on: a refusal here sends the receipt with no account, as before.
+            _learned_ok, acct = learn_supplier_account(supplier_id)
+
+            def send(lines):
+                result = None
+                for attempt in range(3):
+                    ok, result = pennylane_paced_call(
+                        pennylane_import_supplier_invoice,
+                        file_attachment_id=int(file_id), supplier_id=int(supplier_id),
+                        date=snap["spent_on"], deadline=snap["due_date"] or snap["spent_on"],
+                        amount=float(snap["total"]), tax=tax, lines=lines,
+                        currency=(snap["currency"] or "EUR").upper(),
+                        invoice_number=snap["invoice_number"], external_reference=ref)
+                    # 409: the file is not ready at Pennylane yet; "retry after
+                    # a few seconds", says their reference.
+                    if ok or "(409)" not in str(result):
+                        break
+                    time.sleep((3 + 3 * attempt) if PENNYLANE_MIN_GAP else 0)
+                return ok, result
+
+            if acct:
+                ok, result = send([dict(ln, ledger_account_id=int(acct["ledger_account_id"]))
+                                   for ln in lines])
+                if not ok and "(422)" in str(result):
+                    # The account is refused -- closed in the chart since, say.
+                    # Sent without it, for the accountant to file.
+                    acct = None
+                    ok, result = send(lines)
+            else:
+                ok, result = send(lines)
+            if not ok:
+                return _receipt_pennylane_fail(snap_id, f"the invoice: {result}")
+            _receipt_set(snap_id, pl_account=receipt_account_words(acct),
+                         pl_account_checked_at=datetime.now(timezone.utc).isoformat())
+            found = str((result or {}).get("id") or "") or None
+            if not found:
+                return _receipt_pennylane_fail(snap_id, "Pennylane made the invoice but "
+                                               "did not say which it was", final=True)
+        sent = datetime.now(timezone.utc).isoformat()
+        _receipt_set(snap_id, pl_invoice_id=found, pl_sent_at=sent)
+        conn = get_db()
+        conn.execute("UPDATE expenses SET pennylane_invoice_id = ?, pennylane_synced_at = ? "
+                     "WHERE receipt_snap_id = ? AND pennylane_invoice_id IS NULL",
+                     (found, sent, snap_id))
+        conn.commit()
+        conn.close()
+        snap = dict(snap, pl_invoice_id=found)
+
+    if txn is None:
+        # Sent on purpose with no bank line (paid in cash, or the owner said
+        # so), or a bill sent before its payment, which is matched when it comes.
+        _receipt_set(snap_id, pl_error=None, next_try_at=None,
+                     pl_early=0 if snap["pl_no_bank"] else (1 if receipt_is_bill(snap) else 0))
+        return
+    ok, payload = pennylane_paced(
+        "POST", f"/supplier_invoices/{snap['pl_invoice_id']}/matched_transactions",
+        json_body={"transaction_id": int(txn["id"])})
+    if not ok:
+        return _receipt_pennylane_fail(snap_id, f"matching the bank line: {payload}")
+    conn = get_db()
+    conn.execute("UPDATE receipt_snaps SET pl_matched_at = ?, pl_error = NULL, next_try_at = NULL "
+                 "WHERE id = ?", (datetime.now(timezone.utc).isoformat(), snap_id))
+    conn.execute("UPDATE pennylane_transactions SET matched_count = COALESCE(matched_count, 0) + 1 "
+                 "WHERE id = ?", (txn["id"],))
+    receipt_bill_settled(conn, snap_id, f"bank line {txn['txn_date'] or ''} {txn['label'] or ''}".strip())
+    log_audit(conn, "receipt_matched_in_pennylane", f"receipt #{snap_id}",
+              f"{snap['vendor']} {snap['total']} — bank line {txn['id']} "
+              f"({'chosen' if snap['bank_how'] == 'chosen' else 'matched by itself'})",
+              actor=None)
+    conn.commit()
+    conn.close()
+
+
+# --- OneDrive ---------------------------------------------------------------
+
+_onedrive_token_cache = {"token": None, "expires_at": 0.0, "for": None, "error": ""}
+
+
+def onedrive_credentials():
+    """(tenant, client id, secret) for filing to OneDrive, or None.
+
+    Its own app registration when MS_FILES_CLIENT_ID is set -- the cleaner
+    arrangement, because Files.ReadWrite.All reaches every OneDrive in the
+    tenant and the inbox reader is locked to one mailbox -- else the inbox
+    reader's, given that permission too. DEPLOY.md, "Receipts to OneDrive".
+    """
+    cid = MS_FILES_CLIENT_ID or MS_GRAPH_CLIENT_ID
+    secret = MS_FILES_CLIENT_SECRET if MS_FILES_CLIENT_ID else MS_GRAPH_CLIENT_SECRET
+    if MS_GRAPH_TENANT_ID and cid and secret:
+        return MS_GRAPH_TENANT_ID, cid, secret
+    return None
+
+
+def onedrive_configured():
+    return onedrive_credentials() is not None
+
+
+def onedrive_token():
+    creds = onedrive_credentials()
+    if not creds:
+        return None
+    now = time.time()
+    if (_onedrive_token_cache["token"] and _onedrive_token_cache["for"] == creds[1]
+            and now < _onedrive_token_cache["expires_at"]):
+        return _onedrive_token_cache["token"]
+    ok, payload = onedrive_request(
+        "POST", f"https://login.microsoftonline.com/{creds[0]}/oauth2/v2.0/token",
+        form={"client_id": creds[1], "client_secret": creds[2],
+              "scope": "https://graph.microsoft.com/.default",
+              "grant_type": "client_credentials"})
+    token = (payload or {}).get("access_token") if ok else None
+    if not token:
+        _onedrive_token_cache["error"] = payload if not ok else "Microsoft answered without a token"
+        return None
+    _onedrive_token_cache["token"] = token
+    _onedrive_token_cache["for"] = creds[1]
+    _onedrive_token_cache["error"] = ""
+    _onedrive_token_cache["expires_at"] = now + max(60, int(payload.get("expires_in") or 3600) - 120)
+    return token
+
+
+def onedrive_request(method, url, *, token=None, data=None, form=None, content_type=None):
+    """One request to Microsoft for the receipts. (ok, parsed body or why).
+
+    Kept apart from graph_get/graph_send so the suite can stand this one in
+    by name (tests/_harness.py), and so a refusal comes back as Microsoft's
+    own words for the page rather than a None.
+    """
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    body = data
+    if form is not None:
+        body = urlencode(form).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif content_type:
+        headers["Content-Type"] = content_type
+    try:
+        with urlopen(Request(url, data=body, headers=headers, method=method), timeout=60) as resp:
+            raw = resp.read()
+    except HTTPError as e:
+        return False, graph_failure_words(e)
+    except Exception as e:
+        return False, redact_secrets(f"{type(e).__name__}: {getattr(e, 'reason', e)}")[:240]
+    if not raw:
+        return True, {}
+    try:
+        return True, json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return True, {}
+
+
+def onedrive_put(user, path, data):
+    """Upload one file to a path in somebody's OneDrive. (ok, item or why).
+
+    A name already there is kept and this one numbered beside it, never
+    replaced: two receipts from one shop on one day for the same total are
+    two receipts.
+    """
+    token = onedrive_token()
+    if not token:
+        return False, ("could not sign in to Microsoft: "
+                       + str(_onedrive_token_cache.get("error") or "no answer"))
+    url = (f"{GRAPH_BASE_URL}/users/{quote(user, safe='@')}/drive/root:/"
+           f"{quote(path)}:/content?@microsoft.graph.conflictBehavior=rename")
+    return onedrive_request("PUT", url, token=token, data=data, content_type="application/pdf")
+
+
+def onedrive_remove(user, item_id):
+    """Move one of the receipts' own files to the OneDrive recycle bin, where
+    it stays for ninety days. Only ever a file this filed itself."""
+    token = onedrive_token()
+    if not token:
+        return False, "could not sign in to Microsoft"
+    return onedrive_request(
+        "DELETE", f"{GRAPH_BASE_URL}/users/{quote(user, safe='@')}/drive/items/"
+                  f"{quote(item_id, safe='')}", token=token)
+
+
+def _receipt_onedrive_step(snap_id):
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    user = receipts_onedrive_user(conn)
+    folder = receipt_folder(conn, snap)
+    conn.close()
+    name = receipt_file_name(snap)
+    with open(os.path.join(UPLOAD_DIR, snap["pdf_filename"]), "rb") as fh:
+        pdf = fh.read()
+    ok, item = onedrive_put(user, f"{folder}/{name}", pdf)
+    now = datetime.now(timezone.utc)
+    if not ok:
+        # A refusal (no permission, no such OneDrive) is not cured by asking
+        # again in a minute; six hours, and the owner home says why.
+        _receipt_set(snap_id, onedrive_error=str(item)[:400],
+                     next_try_at=(now + timedelta(hours=6)).isoformat())
+        return
+    item = item or {}
+    old = snap["onedrive_item_id"]
+    # The name OneDrive gave it, which is ours with " 1" on the end when a
+    # receipt of that name was already there.
+    filed_as = f"{folder}/{item.get('name') or name}"
+    _receipt_set(snap_id, onedrive_item_id=item.get("id"), onedrive_path=filed_as[:400],
+                 onedrive_at=now.isoformat(), onedrive_error=None)
+    if old and old != item.get("id"):
+        # Filed again under a corrected name: the first copy goes to the
+        # recycle bin rather than staying beside it under the wrong one.
+        onedrive_remove(user, old)
+
+
+# --- the email --------------------------------------------------------------
+
+RECEIPT_EMAIL_WHY = {
+    # reason -> (end of the subject, what the email says)
+    "no_line": ("no bank line yet",
+                "No bank line in Pennylane has matched it in the {days} days since its date. "
+                "Paid in cash, on a card Pennylane does not read, or a figure misread? Check the "
+                "total and the date on its page, or send it to Pennylane without a bank line. It "
+                "is still looked for every hour, and goes to Pennylane by itself if one comes."),
+    "choose": ("pick its bank line",
+               "{choices} bank lines have exactly this total near its date, so it was not sent "
+               "by itself. Pick the right one on its page and it goes."),
+    "cash": ("paid in cash",
+             "Paid in cash, so there is no bank line to match it to. Send it to Pennylane from "
+             "its page."),
+    "doubt": ("check its figures",
+              "It was read twice and its figures still do not add up: {doubt}. Check them "
+              "against the photograph on its page; once saved, it carries on by itself."),
+    "unreadable": ("could not be read",
+                   "The shop, the date or the total could not be read off the photograph. Type "
+                   "them on its page and it carries on by itself."),
+    "pennylane_refused": ("Pennylane refused it",
+                          "Pennylane refused it {tries} times, the last time saying: {error}. Try "
+                          "again from its page."),
+    "pennylane_off": ("",
+                      "Pennylane is not connected, so this email and OneDrive are where it is "
+                      "filed."),
+}
+
+
+def receipt_context(conn):
+    """What every receipt's next step is decided against, read once a pass."""
+    return {"synced_at": receipt_setting(conn, "receipts_bank_synced_at"),
+            "wait_days": _receipt_int_setting(conn, "receipts_wait_days", 1, 60),
+            "today": house_today(), "reader_on": claude_configured(),
+            "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured(),
+            "bills_early": receipt_setting(conn, "receipts_bills_early") != "0"}
+
+
+def receipt_email_reason(snap, ctx):
+    """Why accounts should hear about this receipt, as a RECEIPT_EMAIL_WHY key,
+    or None. None for every receipt that went to Pennylane or is on its way."""
+    if snap["set_aside_at"] or snap["pl_sent_at"] or snap["pl_matched_at"] or snap["split_count"]:
+        return None
+    if not receipt_ready(snap):
+        # Reading over and nothing to file it under. Given a day first: the
+        # phone said "take it again" the moment it knew, and a retake sets
+        # this one aside.
+        if (ctx["reader_on"] and not snap["read_at"] and not snap["read_error"]
+                and not snap["checked_at"]):
+            return None
+        received = datetime.fromisoformat(snap["received_at"])
+        if datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS):
+            return None
+        return "unreadable"
+    if receipt_doubtful(snap):
+        received = datetime.fromisoformat(snap["received_at"])
+        if datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS):
+            return None
+        return "doubt"
+    if not ctx["pennylane_on"]:
+        return "pennylane_off"
+    refused = (snap["pl_attempts"] or 0) >= RECEIPT_PENNYLANE_TRIES
+    if snap["bank_txn_id"] or snap["pl_no_bank"]:
+        return "pennylane_refused" if refused else None
+    if snap["paid_cash"]:
+        return "cash"
+    # Not until it has been looked for among bank lines read since it was
+    # last looked for, and not until the days for its line to arrive are up.
+    synced = ctx["synced_at"]
+    if not synced or not snap["bank_looked_at"] or snap["bank_looked_at"] < synced:
+        return None
+    day = parse_date(snap["spent_on"] or "")
+    if not day or (ctx["today"] - day).days < receipt_wait_days(snap, ctx["wait_days"]):
+        return None
+    return "choose" if (snap["bank_choices"] or 0) > 0 else "no_line"
+
+
+def receipt_email(conn, snap, reason):
+    """(subject, body) for the email to accounts about a receipt that did not
+    go to Pennylane. Plain, like every notice the house sends itself: it is
+    read in Outlook as work."""
+    link = conn.execute("SELECT label FROM receipt_links WHERE id = ?",
+                        (snap["link_id"],)).fetchone() if snap["link_id"] else None
+    total = receipt_total_words(snap) or "—"
+    tail, said = RECEIPT_EMAIL_WHY[reason]
+    subject = "Receipt: " + " · ".join(
+        b for b in (snap["spent_on"], snap["vendor"], total) if b and b != "—")
+    if tail:
+        subject += f" — {tail}"
+    day = parse_date(snap["spent_on"] or "")
+    lines = [said.format(days=(house_today() - day).days if day else "",
+                         choices=snap["bank_choices"] or "Several",
+                         tries=snap["pl_attempts"] or 0,
+                         error=snap["pl_error"] or "nothing useful",
+                         doubt=(snap["read_doubt"] or "").rstrip(".")), ""]
+    lines.append(f"Shop:   {snap['vendor'] or 'not read'}")
+    lines.append(f"Date:   {format_date_human(snap['spent_on']) if snap['spent_on'] else 'not read'}")
+    lines.append(f"Total:  {total}" + (f" (VAT {money(snap['tax'])})" if snap["tax"] else ""))
+    if snap["description"]:
+        lines.append(f"What:   {snap['description']}")
+    if snap["onedrive_path"]:
+        lines.append(f"OneDrive:  {snap['onedrive_path']}")
+    lines += ["", f"Photographed on {link['label'] if link else 'the phone'} "
+                  f"{local_datetime_str(snap['received_at'])}, and read off the photograph, "
+                  "not typed. Its page:",
+              house_url_for("admin_receipt", snap_id=snap["id"], _external=True)]
+    return subject[:200], "\n".join(lines)
+
+
+def _receipt_email_step(snap_id):
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    reason = receipt_email_reason(snap, receipt_context(conn))
+    if not reason:
+        conn.close()
+        return
+    to = receipts_email_to(conn)
+    subject, body = receipt_email(conn, snap, reason)
+    conn.close()
+    report = {}
+    went = send_email(
+        to, subject, body, area="accounts", keep=True, report=report,
+        attachments=[{"filename": receipt_file_name(snap),
+                      "path": os.path.join(UPLOAD_DIR, snap["pdf_filename"]),
+                      "mime": "application/pdf"}])
+    # Sent, or held in the outbox -- which sends it later by itself. Either
+    # way it is not sent again from here, or accounts gets it twice.
+    _receipt_set(snap_id, emailed_at=datetime.now(timezone.utc).isoformat(),
+                 email_error=None if went else (report.get("why") or "held in the outbox")[:300])
+
+
+# --- the worker -------------------------------------------------------------
+
+def receipt_next_step(conn, snap, *, ctx=None):
+    """The next thing to do for this receipt, or None while it waits for
+    something -- a person, a bank line, a retry coming due."""
+    ctx = ctx or receipt_context(conn)
+    if snap["set_aside_at"] or snap["split_count"]:
+        return None
+    if not snap["read_at"] and not snap["checked_at"]:
+        if (ctx["reader_on"] and not snap["read_error"]
+                and (snap["read_attempts"] or 0) < RECEIPT_READ_TRIES):
+            return "read"
+    if not receipt_ready(snap) or receipt_doubtful(snap):
+        # Not filed under a name it does not have, or under figures that do
+        # not add up. Emailed, with its PDF, once its day for a retake is up
+        # (receipt_email_reason).
+        if not snap["emailed_at"] and receipt_email_reason(snap, ctx):
+            return "email" if snap["pdf_filename"] else "pdf"
+        return None
+    if not snap["settled_at"]:
+        return "settle"
+    if not snap["pdf_filename"]:
+        return "pdf"
+    # Matching runs whether or not sending by itself is on: with it off a match
+    # is only counted, never taken (_receipt_match_step), and a line the owner
+    # chose, or a receipt they sent without one, goes because they said so.
+    if receipt_ready(snap) and ctx["pennylane_on"] and not snap["pl_matched_at"]:
+        tries_left = (snap["pl_attempts"] or 0) < RECEIPT_PENNYLANE_TRIES
+        if snap["bank_txn_id"] and tries_left:
+            return "pennylane"
+        if snap["pl_no_bank"] and not snap["pl_sent_at"] and tries_left:
+            return "pennylane"
+        if ctx["bills_early"] and receipt_is_bill(snap) and not snap["pl_sent_at"] and tries_left:
+            return "pennylane"
+        synced = ctx["synced_at"]
+        if (not snap["bank_txn_id"] and not snap["paid_cash"] and not snap["pl_no_bank"]
+                and synced and (not snap["bank_looked_at"] or snap["bank_looked_at"] < synced)):
+            return "match"
+    if ctx["onedrive_on"] and not snap["onedrive_at"]:
+        return "onedrive"
+    if not snap["emailed_at"] and receipt_email_reason(snap, ctx):
+        return "email"
+    return None
+
+
+RECEIPT_STEPS = {"read": _receipt_read_step, "settle": _receipt_settle_step,
+                 "pdf": _receipt_pdf_step,
+                 "match": _receipt_match_step, "pennylane": _receipt_pennylane_step,
+                 "onedrive": _receipt_onedrive_step, "email": _receipt_email_step}
+
+
+def process_receipt_snap(snap_id, *, max_steps=12):
+    """Take one receipt as far as it can go now. Returns the steps done.
+
+    Claimed first, so two workers (a restart overlapping the old process)
+    cannot both send it. A step that raises is written on the receipt and
+    retried later; it never takes the worker down.
+    """
+    now = datetime.now(timezone.utc)
+    stale = (now - timedelta(minutes=RECEIPT_CLAIM_STALE_MINUTES)).isoformat()
+    conn = get_db()
+    claimed = conn.execute(
+        "UPDATE receipt_snaps SET claimed_at = ? WHERE id = ? "
+        "AND (claimed_at IS NULL OR claimed_at < ?)", (now.isoformat(), snap_id, stale)).rowcount
+    conn.commit()
+    conn.close()
+    if not claimed:
+        return []
+    done = []
+    try:
+        for _ in range(max_steps):
+            conn = get_db()
+            snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+            step = receipt_next_step(conn, snap, ctx=receipt_context(conn)) if snap else None
+            conn.close()
+            if not step:
+                break
+            try:
+                RECEIPT_STEPS[step](snap_id)
+            except Exception as e:
+                log_line(f"[receipts] #{snap_id} {step} failed: {e}")
+                note_site_error("job", f"the receipt worker ({step})", e)
+                column = {"read": "read_error", "onedrive": "onedrive_error",
+                          "email": "email_error"}.get(step, "pl_error")
+                _receipt_set(snap_id, **{column: redact_secrets(f"{type(e).__name__}: {e}")[:300],
+                                         "next_try_at": (datetime.now(timezone.utc)
+                                                         + timedelta(minutes=30)).isoformat()})
+                if step == "read":
+                    _receipt_set(snap_id, read_attempts=RECEIPT_READ_TRIES)
+                done.append(step + " (failed)")
+                break
+            done.append(step)
+            conn = get_db()
+            after = conn.execute("SELECT next_try_at FROM receipt_snaps WHERE id = ?",
+                                 (snap_id,)).fetchone()
+            conn.close()
+            if after and after["next_try_at"] and after["next_try_at"] > datetime.now(timezone.utc).isoformat():
+                break
+    finally:
+        _receipt_set(snap_id, claimed_at=None)
+    return done
+
+
+def receipts_due(conn, limit=40):
+    """Receipts with something to do now, oldest first."""
+    now = datetime.now(timezone.utc).isoformat()
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=RECEIPT_CLAIM_STALE_MINUTES)).isoformat()
+    ctx = receipt_context(conn)
+    rows = conn.execute(
+        """SELECT * FROM receipt_snaps
+            WHERE set_aside_at IS NULL AND pl_matched_at IS NULL AND split_count IS NULL
+              AND (claimed_at IS NULL OR claimed_at < ?)
+              AND (next_try_at IS NULL OR next_try_at <= ?)
+            ORDER BY received_at, id""", (stale, now)).fetchall()
+    # No LIMIT on that: most of a backlog is waiting for its bank line with
+    # nothing to do, and a limit taken before that is known left everything
+    # past the first four hundred unread for good.
+    rows += conn.execute(
+        """SELECT * FROM receipt_snaps
+            WHERE set_aside_at IS NULL AND pl_matched_at IS NOT NULL
+              AND onedrive_at IS NULL
+              AND (claimed_at IS NULL OR claimed_at < ?)
+              AND (next_try_at IS NULL OR next_try_at <= ?)
+            ORDER BY received_at, id""", (stale, now)).fetchall()
+    return [r["id"] for r in rows if receipt_next_step(conn, r, ctx=ctx)][:limit]
+
+
+_RECEIPT_WAKE = threading.Event()
+
+
+def wake_receipt_worker():
+    _RECEIPT_WAKE.set()
+
+
+def work_through_receipts():
+    """Everything due, one receipt at a time, until nothing is. The count.
+
+    A receipt is taken up at most three times a pass: one that keeps finding
+    something to do without getting anywhere must not hold the rest behind it.
+    """
+    total, seen = 0, {}
+    while True:
+        conn = get_db()
+        due = [i for i in receipts_due(conn, limit=200) if seen.get(i, 0) < 3][:40]
+        conn.close()
+        if not due:
+            return total
+        moved = 0
+        for snap_id in due:
+            seen[snap_id] = seen.get(snap_id, 0) + 1
+            if process_receipt_snap(snap_id):
+                moved += 1
+        total += moved
+        if not moved:
+            return total
+
+
+def receipt_worker_loop():
+    while True:
+        _RECEIPT_WAKE.wait(timeout=RECEIPT_WORKER_IDLE_SECONDS)
+        _RECEIPT_WAKE.clear()
+        try:
+            with app.test_request_context(base_url=PUBLIC_BASE_URL or None):
+                g.change_job = "receipts"
+                work_through_receipts()
+        except Exception as e:
+            log_line(f"[receipts] worker pass failed: {e}")
+            note_site_error("loop", "the receipt worker", e)
+
+
+def run_receipt_bank_sync_job(conn):
+    """Hourly: the bank lines read from Pennylane, and the receipts waiting
+    for one looked at again against them."""
+    if not pennylane_configured():
+        raise JobNotSetUp("Pennylane is not connected")
+    ok, counts = sync_pennylane_bank_lines(conn)
+    if not ok:
+        raise JobFailed(f"Pennylane would not give the bank lines: {counts}")
+    wake_receipt_worker()
+    return (f"{counts['lines']} bank lines read, {counts['missing']} still want a receipt"
+            + (f"; {counts['still_to_check']} still to ask Pennylane about"
+               if counts["still_to_check"] else ""))
+
+
+def _bank_sync_in_background():
+    with app.test_request_context(base_url=PUBLIC_BASE_URL or None):
+        g.change_job = "receipt_bank_sync"
+        conn = get_db()
+        try:
+            try:
+                result = run_receipt_bank_sync_job(conn)
+                record_job_run(conn, "receipt_bank_sync", True, str(result))
+            except (JobNotSetUp, JobFailed) as e:
+                record_job_run(conn, "receipt_bank_sync", False, str(e),
+                               idle=isinstance(e, JobNotSetUp))
+            except Exception as e:
+                record_job_run(conn, "receipt_bank_sync", False, f"{type(e).__name__}: {e}")
+                note_site_error("job", "reading the bank lines", e)
+        finally:
+            conn.close()
+
+
+# --- an email as a PDF (9 Dec 2026) ------------------------------------------
+#
+# Some invoices are the email itself: an online order's confirmation, an app's
+# receipt, a supplier who types the bill into the message. Pennylane and
+# OneDrive both want a document, so the email is drawn as one -- who sent it,
+# when, to which inbox, and every word of it, with its tables kept as tables
+# so a total stays beside its label. Remote pictures are never fetched: a
+# tracking pixel would tell the sender the house opened it, and a logo adds
+# nothing to the accounts. Drawn with reportlab's own fonts, whose Windows
+# character set has the euro sign and every French accent.
+
+from xml.sax.saxutils import escape as xml_escape  # noqa: E402
+
+_MAIL_SKIP_TAGS = {"script", "style", "head", "title", "noscript", "template", "svg", "xml"}
+_MAIL_VOID_TAGS = {"br", "img", "hr", "meta", "link", "input", "col", "area", "base", "wbr",
+                   "source", "param", "embed", "track"}
+_MAIL_BLOCK_TAGS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
+                    "section", "article", "header", "footer", "blockquote", "center",
+                    "address", "pre", "dl", "dt", "dd", "form", "fieldset", "main", "nav",
+                    "aside", "figure", "figcaption", "caption"}
+EMAIL_PDF_MAX_CHARS = 200_000
+
+
+class _MailTree(HTMLParser):
+    """An email's HTML as a small tree of {tag, children}, forgiving of the
+    unclosed tags mail is full of."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = {"tag": "root", "attrs": {}, "children": []}
+        self.stack = [self.root]
+        self.skipping = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _MAIL_SKIP_TAGS:
+            self.skipping += 1
+            return
+        if self.skipping:
+            return
+        # A new row, cell or list item closes the one still open.
+        if tag in ("tr", "td", "th", "li", "p") and self.stack[-1]["tag"] == tag:
+            self.stack.pop()
+        if tag == "tr" and self.stack[-1]["tag"] in ("td", "th"):
+            while len(self.stack) > 1 and self.stack[-1]["tag"] != "tr":
+                self.stack.pop()
+            if self.stack[-1]["tag"] == "tr":
+                self.stack.pop()
+        node = {"tag": tag, "attrs": dict(attrs), "children": []}
+        self.stack[-1]["children"].append(node)
+        if tag not in _MAIL_VOID_TAGS:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in _MAIL_SKIP_TAGS or self.skipping:
+            return
+        self.stack[-1]["children"].append({"tag": tag, "attrs": dict(attrs), "children": []})
+
+    def handle_endtag(self, tag):
+        if tag in _MAIL_SKIP_TAGS:
+            self.skipping = max(0, self.skipping - 1)
+            return
+        if self.skipping or tag in _MAIL_VOID_TAGS:
+            return
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i]["tag"] == tag:
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        if not self.skipping and data:
+            self.stack[-1]["children"].append(data)
+
+
+def _mail_has(node, tag):
+    return any(isinstance(c, dict) and (c["tag"] == tag or _mail_has(c, tag))
+               for c in node["children"])
+
+
+def _mail_inline(node):
+    """The words inside a node, on one line except where it breaks them,
+    with bold kept. Marked up for reportlab's Paragraph."""
+    out = []
+    for c in node["children"]:
+        if isinstance(c, str):
+            out.append(xml_escape(re.sub(r"\s+", " ", c)))
+        elif c["tag"] == "br":
+            out.append("<br/>")
+        elif c["tag"] == "img":
+            alt = (c["attrs"].get("alt") or "").strip()
+            if len(alt) > 2:
+                out.append(xml_escape(f"[{alt}]"))
+        elif c["tag"] in ("b", "strong") and _mail_inline(c).strip():
+            out.append("<b>" + _mail_inline(c) + "</b>")
+        else:
+            inner = _mail_inline(c)
+            if c["tag"] in _MAIL_BLOCK_TAGS or c["tag"] in ("tr", "table"):
+                inner = "<br/>" + inner + "<br/>"
+            elif c["tag"] in ("td", "th"):
+                inner = inner + " "
+            out.append(inner)
+    return "".join(out)
+
+
+def _mail_clean(markup):
+    text = re.sub(r"(\s*<br/>\s*){3,}", "<br/><br/>", markup)
+    text = re.sub(r"^(\s*<br/>)+|(<br/>\s*)+$", "", text.strip())
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
+
+
+def email_blocks(html):
+    """An email's HTML as what to draw, in order: ("p", markup, heading?)
+    and ("table", rows of cell markup). A table holding another table is
+    layout, and its cells are read in turn; a table holding only words is
+    data, and is drawn as a table."""
+    tree = _MailTree()
+    try:
+        tree.feed(html or "")
+        tree.close()
+    except Exception:
+        pass
+    blocks, words = [], []
+
+    def flush(heading=False):
+        text = _mail_clean("".join(words))
+        words.clear()
+        if re.sub(r"<[^>]+>|\s", "", text):
+            blocks.append(("p", text, heading))
+
+    def walk(node):
+        for c in node["children"]:
+            if isinstance(c, str):
+                words.append(xml_escape(re.sub(r"\s+", " ", c)))
+                continue
+            tag = c["tag"]
+            if tag == "br":
+                words.append("<br/>")
+            elif tag == "hr":
+                flush()
+            elif tag == "img":
+                alt = (c["attrs"].get("alt") or "").strip()
+                if len(alt) > 2:
+                    words.append(xml_escape(f"[{alt}]"))
+            elif tag == "table":
+                flush()
+                if _mail_has(c, "table"):
+                    walk(c)
+                else:
+                    table(c)
+            elif tag in ("tr", "td", "th", "tbody", "thead", "tfoot"):
+                walk(c)
+                if tag in ("tr", "td", "th"):
+                    flush()
+            elif tag in ("b", "strong"):
+                inner = _mail_inline(c)
+                if inner.strip():
+                    words.append("<b>" + inner + "</b>")
+            elif tag in _MAIL_BLOCK_TAGS:
+                flush()
+                if tag == "li":
+                    words.append("• ")
+                walk(c)
+                flush(heading=tag in ("h1", "h2", "h3"))
+            else:
+                walk(c)
+
+    def table(node):
+        rows = []
+
+        def collect(n):
+            for c in n["children"]:
+                if isinstance(c, dict):
+                    if c["tag"] == "tr":
+                        cells = []
+                        for td in c["children"]:
+                            if isinstance(td, dict) and td["tag"] in ("td", "th"):
+                                words_ = _mail_clean(_mail_inline(td))
+                                cells.append(f"<b>{words_}</b>" if td["tag"] == "th"
+                                             and words_ and "<b>" not in words_ else words_)
+                        if any(re.sub(r"<[^>]+>|\s", "", x) for x in cells):
+                            rows.append(cells)
+                    else:
+                        collect(c)
+        collect(node)
+        if not rows:
+            return
+        if max(len(r) for r in rows) == 1:
+            for r in rows:
+                blocks.append(("p", r[0], False))
+            return
+        blocks.append(("table", rows[:500]))
+
+    walk(tree.root)
+    flush()
+    return blocks
+
+
+def _pdf_safe(text):
+    """Text the standard PDF fonts can draw: anything outside the Windows
+    character set (which has the euro and every French accent) is put the
+    nearest way into it, or left out."""
+    out = []
+    for ch in text:
+        try:
+            ch.encode("cp1252")
+            out.append(ch)
+        except UnicodeEncodeError:
+            if ch in "    ":
+                out.append(" ")
+            else:
+                out.append(unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode())
+    return "".join(out)
+
+
+def email_to_pdf(meta, html=None, text=None):
+    """An email drawn as a PDF: a box of who, when and where, then every word.
+    `meta` holds from, to, date, subject and mailbox. The bytes."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    body = ParagraphStyle("body", fontName="Helvetica", fontSize=9.5, leading=12.5,
+                          spaceAfter=4)
+    head = ParagraphStyle("head", parent=body, fontName="Helvetica-Bold", fontSize=11.5,
+                          leading=14, spaceBefore=4)
+    small = ParagraphStyle("small", parent=body, fontSize=8.5, leading=11, spaceAfter=0)
+    label = ParagraphStyle("label", parent=small, fontName="Helvetica-Bold")
+
+    def para(markup, style):
+        try:
+            return Paragraph(_pdf_safe(markup), style)
+        except Exception:
+            # Markup the paragraph parser will not take: drawn as plain words.
+            return Paragraph(xml_escape(_pdf_safe(re.sub(r"<[^>]+>", " ", markup))), style)
+
+    buf = io.BytesIO()
+    width = A4[0] - 36 * mm
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+                            topMargin=16 * mm, bottomMargin=16 * mm,
+                            title=_pdf_safe(meta.get("subject") or "Email"),
+                            author=_pdf_safe(meta.get("from") or ""))
+    rows = [(k, meta.get(key)) for k, key in (("From", "from"), ("To", "to"), ("Date", "date"),
+                                               ("Subject", "subject"),
+                                               ("Received in", "mailbox"))]
+    box = Table([[para(k, label), para(xml_escape(str(v or "—")), small)] for k, v in rows],
+                colWidths=[28 * mm, width - 28 * mm])
+    box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f1efe9")),
+                             ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                             ("TOPPADDING", (0, 0), (-1, -1), 3),
+                             ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+    story = [box, Spacer(1, 8 * mm)]
+    if html and html.strip():
+        blocks = email_blocks(html[:EMAIL_PDF_MAX_CHARS])
+    else:
+        blocks = [("p", xml_escape(chunk).replace("\n", "<br/>"), False)
+                  for chunk in re.split(r"\n\s*\n", (text or "")[:EMAIL_PDF_MAX_CHARS])
+                  if chunk.strip()]
+    for block in blocks:
+        if block[0] == "p":
+            story.append(para(block[1], head if block[2] else body))
+            continue
+        cells = block[1]
+        ncols = max(len(r) for r in cells)
+        weights = []
+        for i in range(ncols):
+            longest = max((len(re.sub(r"<[^>]+>", "", r[i])) for r in cells if i < len(r)),
+                          default=0)
+            weights.append(min(max(longest, 4), 40))
+        widths = [width * w / sum(weights) for w in weights]
+        grid = Table([[para(r[i] if i < len(r) else "", small) for i in range(ncols)]
+                      for r in cells], colWidths=widths, repeatRows=0)
+        grid.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                  ("LINEBELOW", (0, 0), (-1, -1), 0.25,
+                                   colors.HexColor("#d9d4c7")),
+                                  ("TOPPADDING", (0, 0), (-1, -1), 2),
+                                  ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+        story.extend([grid, Spacer(1, 3 * mm)])
+    if not blocks:
+        story.append(para("(The email has no words in it.)", body))
+    doc.build(story)
+    return buf.getvalue()
+
+# --- invoices from the inboxes (9 Dec 2026) -----------------------------------
+#
+# Most invoices arrive by email, not on paper. Each hour the accounts inbox --
+# or whichever inboxes the owner names -- is read for new mail, oldest first:
+#
+#   - mail the app sent itself is left alone, by the header every letter it
+#     sends now carries (APP_MAIL_HEADERS) and, for older mail, by its address;
+#   - each other email is sorted by a small, cheap model: is there an invoice,
+#     a receipt or a credit note in it, attached or as the email itself?
+#   - an attached invoice joins the receipts as it is; an email that IS the
+#     invoice is drawn as a PDF (email_to_pdf) and joins them as that;
+#   - from there it is a receipt like any photographed one: read, checked,
+#     sent to Pennylane, matched to its bank line, filed on OneDrive;
+#   - once every document from an email is in Pennylane, the email is tagged
+#     green ("On Pennylane") in Outlook, and, if the owner has named a folder,
+#     moved into it, by year.
+#
+# Every email looked at is written down once (receipt_mail_seen), with what
+# was found and why, so the list of what it skipped can be read on its own
+# page. Ids are Microsoft's immutable ones, so a message the owner moves or
+# that is filed here keeps its id.
+
+RECEIPT_MAIL_TAG = "On Pennylane"
+# Outlook's preset colours run 0 red, 1 orange, 2 brown, 3 yellow, 4 green.
+RECEIPT_MAIL_TAG_COLOUR = "preset4"
+RECEIPT_MAIL_PER_RUN = 40
+RECEIPT_MAIL_FILE_MAX = 20 * 1024 * 1024
+# A picture smaller than this in an email is a logo or a signature.
+RECEIPT_MAIL_IMAGE_MIN = 12 * 1024
+RECEIPT_MAIL_TRIAGE_MODEL = "claude-haiku-5-5"
+RECEIPT_MAIL_PREFER = {"Prefer": 'IdType="ImmutableId"'}
+RECEIPT_MAIL_TYPES = {"application/pdf": "pdf", "image/jpeg": "img", "image/jpg": "img",
+                      "image/png": "img", "image/heic": "img", "image/heif": "img",
+                      "image/webp": "img", "image/tiff": "img"}
+RECEIPT_MAIL_OUTCOMES = {
+    "read": "Invoice taken in",
+    "not_a_bill": "Not an invoice",
+    "ours": "Sent by the app",
+    "guest": "From a guest, left alone",
+    "elsewhere": "Already read in another inbox",
+    "failed": "Could not be read",
+}
+
+
+def receipt_mail_on(conn):
+    return receipt_setting(conn, "receipts_mail_on") == "1" and graph_enabled()
+
+
+def receipt_mail_boxes(conn):
+    """The inboxes read for invoices: those the owner named, else accounts."""
+    named = [a.strip().lower() for a in re.split(r"[,;\s]+", receipt_setting(
+        conn, "receipts_mail_boxes")) if "@" in a]
+    if named:
+        return named
+    accounts = (house_address_for(conn, "accounts") or "").strip().lower()
+    return [accounts] if "@" in accounts else []
+
+
+def receipt_mail_since(conn):
+    """The day reading starts: the owner's, else the bank lines' first day, so
+    invoices and the payments they explain cover the same months."""
+    day = parse_date(receipt_setting(conn, "receipts_mail_since") or "") \
+        or parse_date(receipt_setting(conn, "receipts_bank_since") or "") \
+        or date(house_today().year - 1, 1, 1)
+    return day
+
+
+# A letter the app logged as sent counts as the one in the inbox when the
+# subject and the inbox agree and it arrived within this long.
+RECEIPT_MAIL_OWN_WINDOW = timedelta(minutes=30)
+
+
+def receipt_mail_is_ours(msg, mailbox=None):
+    """Mail the app sent itself. Three facts, never a guess at the sender:
+
+      - the header every letter it sends has carried since 9 Dec 2026;
+      - a sender on the domain only the app sends from (APP_MAIL_DOMAINS),
+        which no person writes from;
+      - for what it sent before the header, its own record of sending it: a
+        letter in the mail log to this inbox, with this subject, sent within
+        half an hour of its arrival. That is what catches a receipt the app
+        emailed to accounts last month, which would otherwise come back in
+        as a second copy of itself.
+
+    Never a house address as such. The app may send from reservations@, and
+    so does a person; the owner forwarding a supplier's invoice to accounts@
+    from there is exactly the mail this reader is for."""
+    if _message_header(msg, APP_MAIL_HEADER.lower()) is not None:
+        return True
+    sender = (((msg.get("from") or {}).get("emailAddress") or {}).get("address") or "").lower()
+    if sender and _under(sender.rpartition("@")[2], set(APP_MAIL_DOMAINS)):
+        return True
+    subject, received = (msg.get("subject") or "").strip(), msg.get("receivedDateTime")
+    if not (mailbox and subject and received):
+        return False
+    try:
+        arrived = datetime.fromisoformat(str(received).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    conn = get_db()
+    sent = conn.execute(
+        """SELECT created_at FROM mail_log WHERE lower(to_address) = ? AND subject = ?
+              AND status = 'sent' AND created_at >= ? AND created_at <= ?""",
+        (mailbox.lower(), subject,
+         (arrived - RECEIPT_MAIL_OWN_WINDOW).isoformat(),
+         (arrived + timedelta(minutes=5)).isoformat())).fetchall()
+    conn.close()
+    return bool(sent)
+
+
+RECEIPT_MAIL_TRIAGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "holds": {"type": "string", "enum": ["attachments", "email", "none"],
+                  "description": "attachments: an attached file is an invoice, receipt or "
+                                 "credit note. email: none is attached, and the email itself "
+                                 "is one. none: anything else."},
+        "attachments": {"type": "array", "items": {"type": "string"},
+                        "description": "The names of the attached files that are invoices, "
+                                       "receipts or credit notes, exactly as listed."},
+        "why": {"type": "string", "description": "A few words on what the email is."},
+    },
+    "required": ["holds", "attachments", "why"],
+    "additionalProperties": False,
+}
+
+RECEIPT_MAIL_TRIAGE_SYSTEM = (
+    "You sort the email of the Château de Gudanes, a house that takes guests in France, "
+    "for its bookkeeping. Most of it is in French. Say whether an email carries a "
+    "document the house must account for as something it bought: a supplier's invoice "
+    "or bill (facture), a receipt (reçu, ticket), a credit note (avoir), an online "
+    "order's or a subscription's confirmation that states what was bought and the "
+    "amount. Not a cost: a guest writing, a booking, a newsletter or an advert, a quote "
+    "(devis) not yet accepted, a statement of account (relevé), a payment the house "
+    "RECEIVED, an invoice the house itself SENT, a delivery note with no prices. When "
+    "an attached PDF may be an invoice and you cannot tell, say attachments: it is read "
+    "properly afterwards, and one missed is worse than one read for nothing."
+)
+
+
+def triage_invoice_mail(subject, sender, text, files):
+    """Whether an email holds an invoice, and where. A dict like the schema,
+    or None when it could not be asked (then receipt_mail_guess decides)."""
+    if not claude_configured():
+        return None
+    listing = "\n".join(f"- {f['name']} ({f['type']}, {f['size'] // 1024} KB)"
+                        for f in files) or "(none)"
+    ask = (f"From: {sender}\nSubject: {subject}\nAttached files:\n{listing}\n\n"
+           f"The email:\n{text[:12000]}")
+    try:
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        parsed, why = claude_structured(
+            client, schema=RECEIPT_MAIL_TRIAGE_SCHEMA, effort="low",
+            model=RECEIPT_MAIL_TRIAGE_MODEL, max_tokens=4000,
+            system=RECEIPT_MAIL_TRIAGE_SYSTEM,
+            messages=[{"role": "user", "content": ask}])
+    except Exception as e:
+        log_line(f"[claude] invoice mail sorting failed: {e}")
+        return None
+    if why:
+        log_line(f"[claude] invoice mail sorting failed: {why}")
+        return None
+    return parsed
+
+
+_RECEIPT_MAIL_WORDS = re.compile(
+    r"\b(factur\w*|invoice|re[çc]u|receipt|avoir|credit note|ticket|commande|order|"
+    r"abonnement|subscription|paiement|payment|montant|total)\b", re.I)
+
+
+def receipt_mail_guess(subject, text, files):
+    """Where there is no reader to ask: an attached PDF is read; an email
+    whose words say invoice, with no PDF, is drawn as one."""
+    pdfs = [f["name"] for f in files if f["kind"] == "pdf"]
+    if pdfs:
+        return {"holds": "attachments", "attachments": pdfs, "why": "a PDF is attached"}
+    if _RECEIPT_MAIL_WORDS.search(f"{subject}\n{text[:4000]}") and re.search(r"\d[,.]\d\d", text):
+        return {"holds": "email", "attachments": [], "why": "it reads like an invoice"}
+    return {"holds": "none", "attachments": [], "why": "nothing in it reads like an invoice"}
+
+
+def _graph_next(link):
+    """A nextLink's path, for graph_get."""
+    return link[len(GRAPH_BASE_URL):] if link.startswith(GRAPH_BASE_URL) else link
+
+
+def receipt_mail_text(html_or_text, is_html):
+    """An email's words, for sorting: its blocks run together."""
+    if not is_html:
+        return html_or_text or ""
+    out = []
+    for block in email_blocks(html_or_text or ""):
+        if block[0] == "p":
+            out.append(block[1])
+        else:
+            out.extend(" | ".join(row) for row in block[1])
+    text = "\n".join(out).replace("<br/>", "\n")
+    return re.sub(r"<[^>]+>", "", text).replace("&amp;", "&").replace("&lt;", "<") \
+        .replace("&gt;", ">")
+
+
+def _receipt_mail_files(token, mailbox, message_id):
+    """The files attached to an email that could be invoices, without their
+    contents: (list, or None when Microsoft would not say)."""
+    body = graph_get(f"/users/{mailbox}/messages/{message_id}/attachments", token,
+                     params={"$select": "id,name,contentType,size,isInline"},
+                     headers=RECEIPT_MAIL_PREFER)
+    if body is None:
+        return None
+    files = []
+    for a in body.get("value", []):
+        if a.get("@odata.type") != "#microsoft.graph.fileAttachment":
+            continue
+        name = (a.get("name") or "").strip() or "attachment"
+        ctype = (a.get("contentType") or "").lower().split(";")[0]
+        if name.lower().endswith(".pdf"):
+            ctype = "application/pdf"
+        kind = RECEIPT_MAIL_TYPES.get(ctype)
+        size = int(a.get("size") or 0)
+        if not kind or size > RECEIPT_MAIL_FILE_MAX:
+            continue
+        if kind == "img" and (a.get("isInline") or size < RECEIPT_MAIL_IMAGE_MIN):
+            continue
+        files.append({"id": a.get("id"), "name": name, "type": ctype, "kind": kind,
+                      "size": size})
+    return files
+
+
+def receipt_mail_from_guest(conn, msg):
+    """What a sender is to the house, when it is a guest: an address on a
+    guest's profile, a booking, an enquiry or a waiting list. None for
+    anybody else -- and for a guest who is a supplier on file too (the
+    plumber who once came to dinner), and for the house's own addresses,
+    whose forwarded invoices are what the reader is for."""
+    sender = (((msg.get("from") or {}).get("emailAddress") or {}).get("address") or "") \
+        .strip().lower()
+    if "@" not in sender:
+        return None
+    addresses, house_domains_, _own = inbox_house_senders()
+    if sender in addresses or _under(sender.rpartition("@")[2], set(house_domains_)):
+        return None
+    guest = _known_addresses(conn, [sender], INBOX_KNOWN_GUESTS).get(sender)
+    if guest and _known_addresses(conn, [sender], INBOX_KNOWN_PARTNERS).get(sender):
+        return None
+    return guest
+
+
+def _receipt_mail_seen(conn, mailbox, msg, outcome, why, documents=0, error=None, tries=0):
+    """One email looked at, written down. A guest's subject is not kept: what
+    a guest wrote is not this reader's to keep, only that it left it alone."""
+    sender = ((msg.get("from") or {}).get("emailAddress") or {})
+    conn.execute(
+        """INSERT INTO receipt_mail_seen (mailbox, message_id, internet_id, received_at,
+                  subject, sender, outcome, why, documents, seen_at, error, tries)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(mailbox, message_id) DO UPDATE SET outcome = excluded.outcome,
+                  why = excluded.why, documents = excluded.documents,
+                  seen_at = excluded.seen_at, error = excluded.error,
+                  tries = excluded.tries""",
+        (mailbox, msg["id"], msg.get("internetMessageId"), msg.get("receivedDateTime"),
+         None if outcome == "guest" else (msg.get("subject") or "")[:200],
+         (sender.get("address") or sender.get("name") or "")[:200], outcome,
+         (why or "")[:300] or None, documents, datetime.now(timezone.utc).isoformat(), error,
+         tries))
+
+
+def _graph_instant(moment):
+    """A stored moment as Graph's filters write one: UTC, to the second, Z."""
+    when = datetime.fromisoformat(str(moment).replace("Z", "+00:00"))
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# An email Microsoft would not give three times running is written down as
+# not read, and the inbox read on past it, rather than held up behind it.
+RECEIPT_MAIL_TRIES = 3
+
+
+def receipt_mail_one(token, mailbox, msg):
+    """Look at one email. (outcome, why, documents, error) -- error set when
+    Microsoft did not answer, and then it is looked at again next time."""
+    if receipt_mail_is_ours(msg, mailbox):
+        return "ours", "sent by the app", 0, None
+    conn = get_db()
+    # A guest's email is left alone before anything is fetched: not read, not
+    # sorted, not sent to Anthropic, its subject not kept. The privacy notice
+    # says so, and a guest writing to accounts about their bill is not an
+    # invoice to the house.
+    guest = receipt_mail_from_guest(conn, msg)
+    if guest:
+        conn.close()
+        return "guest", f"from a guest ({guest})", 0, None
+    other = conn.execute(
+        "SELECT mailbox FROM receipt_mail_seen WHERE internet_id = ? AND mailbox != ? "
+        "AND outcome = 'read'", (msg.get("internetMessageId"), mailbox)).fetchone() \
+        if msg.get("internetMessageId") else None
+    conn.close()
+    if other:
+        return "elsewhere", f"already taken in from {other['mailbox']}", 0, None
+    prefer = {"Prefer": 'IdType="ImmutableId", outlook.body-content-type="html"'}
+    full = graph_get(f"/users/{mailbox}/messages/{msg['id']}", token, headers=prefer,
+                     params={"$select": "body,toRecipients,from,subject,receivedDateTime"})
+    if full is None:
+        return None, None, 0, graph_last_error() or "the email could not be fetched"
+    body = full.get("body") or {}
+    is_html = (body.get("contentType") or "").lower() == "html"
+    text = receipt_mail_text(body.get("content") or "", is_html)
+    files = []
+    if msg.get("hasAttachments"):
+        files = _receipt_mail_files(token, mailbox, msg["id"])
+        if files is None:
+            return None, None, 0, graph_last_error() or "its attachments could not be listed"
+    sender = ((msg.get("from") or {}).get("emailAddress") or {})
+    sender_words = f"{sender.get('name') or ''} <{sender.get('address') or ''}>".strip()
+    subject = msg.get("subject") or ""
+    sorted_ = triage_invoice_mail(subject, sender_words, text, files) \
+        or receipt_mail_guess(subject, text, files)
+    holds = sorted_.get("holds")
+    why = (sorted_.get("why") or "").strip()
+    meta = {"source": "mail", "mail_box": mailbox, "mail_id": msg["id"]}
+    made = 0
+    if holds == "attachments":
+        wanted = {n.strip().casefold() for n in sorted_.get("attachments") or []}
+        chosen = [f for f in files if f["name"].casefold() in wanted] \
+            or [f for f in files if f["kind"] == "pdf"]
+        if not chosen:
+            holds = "email" if text.strip() else "none"
+        for f in chosen:
+            got = graph_get(f"/users/{mailbox}/messages/{msg['id']}/attachments/{f['id']}",
+                            token, headers=RECEIPT_MAIL_PREFER)
+            if got is None or not got.get("contentBytes"):
+                return None, None, 0, graph_last_error() or f"{f['name']} could not be fetched"
+            try:
+                raw = base64.b64decode(got["contentBytes"])
+                _id, _had = receive_receipt_photo(raw, **meta)
+                made += 1
+            except ValueError as e:
+                why = f"{why}; {f['name']} is not a document that can be read ({e})"
+    if holds == "email":
+        when = msg.get("receivedDateTime") or ""
+        try:
+            when_words = local_datetime_str(when)
+        except Exception:
+            when_words = when
+        to = ", ".join(((r.get("emailAddress") or {}).get("address") or "")
+                       for r in full.get("toRecipients") or [])
+        pdf = email_to_pdf({"from": sender_words, "to": to, "date": when_words,
+                            "subject": subject, "mailbox": mailbox},
+                           html=body.get("content") if is_html else None,
+                           text=None if is_html else body.get("content"))
+        _id, _had = receive_receipt_photo(pdf, **meta)
+        made += 1
+    if not made:
+        return "not_a_bill", why or "no invoice in it", 0, None
+    return "read", why, made, None
+
+
+def run_receipt_mail_job(conn):
+    """Hourly: new mail in the invoice inboxes read for invoices, and the
+    emails whose invoices are all in Pennylane tagged and filed."""
+    if not graph_enabled():
+        raise JobNotSetUp("Microsoft 365 is not connected")
+    if receipt_setting(conn, "receipts_mail_on") != "1":
+        raise JobNotSetUp("reading invoices from the inboxes is switched off")
+    boxes = receipt_mail_boxes(conn)
+    if not boxes:
+        raise JobNotSetUp("there is no accounts address to read")
+    token = get_graph_token()
+    if not token:
+        raise JobFailed("Microsoft would not give a token")
+    since = receipt_mail_since(conn)
+    conn.commit()
+    said, failed = [], []
+    for mailbox in boxes:
+        took, looked, error = receipt_mail_read_box(token, mailbox, since)
+        said.append(f"{mailbox}: {looked} looked at, {took} with an invoice")
+        if error:
+            failed.append(f"{mailbox}: {error}")
+    tagged, filed, tag_error = receipt_mail_follow_up(token)
+    if tagged or filed:
+        said.append(f"{tagged} tagged {RECEIPT_MAIL_TAG}, {filed} filed")
+    if tag_error:
+        failed.append(tag_error)
+    wake_receipt_worker()
+    if failed:
+        raise JobFailed("; ".join(said + failed))
+    return "; ".join(said)
+
+
+def receipt_mail_read_box(token, mailbox, since):
+    """New mail in one inbox, oldest first, up to RECEIPT_MAIL_PER_RUN. (emails
+    with an invoice, emails looked at, Microsoft's words if it stopped)."""
+    key = f"receipts_mail_cursor:{mailbox}"
+    conn = get_db()
+    cursor = receipt_setting(conn, key)
+    seen = {r["message_id"] for r in conn.execute(
+        "SELECT message_id FROM receipt_mail_seen WHERE mailbox = ? AND error IS NULL",
+        (mailbox,)).fetchall()}
+    conn.close()
+    start = _graph_instant(cursor or house_moment(since))
+    page = graph_get(f"/users/{mailbox}/mailFolders/inbox/messages", token,
+                     headers=RECEIPT_MAIL_PREFER,
+                     params={"$select": "id,internetMessageId,receivedDateTime,from,subject,"
+                                        "hasAttachments,internetMessageHeaders",
+                             "$filter": f"receivedDateTime ge {start}",
+                             "$orderby": "receivedDateTime asc", "$top": "25"})
+    took = looked = 0
+    while page is not None and looked < RECEIPT_MAIL_PER_RUN:
+        for msg in page.get("value", []):
+            if looked >= RECEIPT_MAIL_PER_RUN:
+                break
+            if msg["id"] in seen:
+                continue
+            outcome, why, documents, error = receipt_mail_one(token, mailbox, msg)
+            conn = get_db()
+            if error:
+                prior = conn.execute(
+                    "SELECT tries FROM receipt_mail_seen WHERE mailbox = ? AND message_id = ?",
+                    (mailbox, msg["id"])).fetchone()
+                tries = (prior["tries"] if prior else 0) + 1
+                if tries < RECEIPT_MAIL_TRIES:
+                    _receipt_mail_seen(conn, mailbox, msg, "failed", why, 0, error, tries)
+                    conn.commit()
+                    conn.close()
+                    return took, looked, error
+                # Given up on: written down as not read, with why, and passed.
+                _receipt_mail_seen(conn, mailbox, msg, "failed",
+                                   f"not read after {tries} tries: {error}", 0, None, tries)
+            else:
+                _receipt_mail_seen(conn, mailbox, msg, outcome, why, documents)
+            conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                         (key, msg.get("receivedDateTime") or start))
+            conn.commit()
+            conn.close()
+            looked += 1
+            took += 1 if documents else 0
+        nxt = page.get("@odata.nextLink")
+        if not nxt or looked >= RECEIPT_MAIL_PER_RUN:
+            break
+        page = graph_get(_graph_next(nxt), token, headers=RECEIPT_MAIL_PREFER)
+    if page is None:
+        return took, looked, graph_last_error() or "Microsoft did not answer"
+    return took, looked, None
+
+
+def receipt_mail_on_pennylane(conn, mailbox, message_id):
+    """Whether every document taken from one email is in Pennylane: sent, or
+    set aside as a copy of one that is. False while any is still on its way."""
+    docs = conn.execute(
+        "SELECT * FROM receipt_snaps WHERE mail_box = ? AND mail_id = ? "
+        "AND split_count IS NULL", (mailbox, message_id)).fetchall()
+    if not docs:
+        return False
+    for d in docs:
+        if d["pl_sent_at"] or d["pl_matched_at"]:
+            continue
+        if d["set_aside_at"] and d["duplicate_of"]:
+            twin = conn.execute("SELECT pl_sent_at FROM receipt_snaps WHERE id = ?",
+                                (d["duplicate_of"],)).fetchone()
+            if twin and twin["pl_sent_at"]:
+                continue
+        return False
+    return True
+
+
+def _receipt_mail_folder(token, mailbox, name, year, cache):
+    """The folder an email is filed in, made when it is not there: the owner's
+    folder, and inside it one for the year."""
+    key = (mailbox, name, year)
+    if key in cache:
+        return cache[key]
+
+    def child(parent_path, display):
+        quoted = display.replace("'", "''")
+        found = graph_get(parent_path, token, headers=RECEIPT_MAIL_PREFER,
+                          params={"$filter": f"displayName eq '{quoted}'", "$select": "id"})
+        if found is None:
+            return None, graph_last_error()
+        if found.get("value"):
+            return found["value"][0]["id"], None
+        status, made, err = graph_mailbox_write("POST", parent_path, token,
+                                                {"displayName": display},
+                                                headers=RECEIPT_MAIL_PREFER)
+        return ((made or {}).get("id"), None) if status in (200, 201) else (None, err)
+
+    top, err = child(f"/users/{mailbox}/mailFolders", name)
+    if not top:
+        return None, err
+    inner, err = child(f"/users/{mailbox}/mailFolders/{top}/childFolders", str(year))
+    cache[key] = (inner, err)
+    return inner, err
+
+
+def receipt_mail_follow_up(token):
+    """Each email whose invoices are all in Pennylane now: tagged in Outlook,
+    and filed in the owner's folder if one is named. (tagged, filed, the
+    first refusal in words, or None)."""
+    conn = get_db()
+    folder = receipt_setting(conn, "receipts_mail_folder").strip()
+    rows = conn.execute(
+        """SELECT * FROM receipt_mail_seen WHERE outcome = 'read' AND documents > 0
+             AND (tagged_at IS NULL OR (? != '' AND filed_at IS NULL))
+           ORDER BY received_at LIMIT 200""", (folder,)).fetchall()
+    ready = [r for r in rows if receipt_mail_on_pennylane(conn, r["mailbox"], r["message_id"])]
+    conn.close()
+    tagged = filed = 0
+    refused, categories_made, folders = None, set(), {}
+    for r in ready:
+        mailbox, mid = r["mailbox"], r["message_id"]
+        sets = {}
+        if not r["tagged_at"]:
+            if mailbox not in categories_made:
+                ensure_receipt_mail_category(token, mailbox)
+                categories_made.add(mailbox)
+            current = graph_get(f"/users/{mailbox}/messages/{mid}", token,
+                                headers=RECEIPT_MAIL_PREFER, params={"$select": "categories"})
+            if current is None:
+                refused = refused or f"{mailbox}: {graph_last_error() or 'no answer'}"
+                sets["error"] = graph_last_error()
+            else:
+                cats = list(current.get("categories") or [])
+                if RECEIPT_MAIL_TAG not in cats:
+                    status, _b, err = graph_mailbox_write(
+                        "PATCH", f"/users/{mailbox}/messages/{mid}", token,
+                        {"categories": cats + [RECEIPT_MAIL_TAG]}, headers=RECEIPT_MAIL_PREFER)
+                    if status not in (200, 204):
+                        refused = refused or (f"{mailbox}: tagging was refused ({err}). It "
+                                              "needs Mail.ReadWrite on the inbox app.")
+                        sets["error"] = err
+                if "error" not in sets:
+                    sets["tagged_at"] = datetime.now(timezone.utc).isoformat()
+                    tagged += 1
+        if folder and not r["filed_at"] and (r["tagged_at"] or sets.get("tagged_at")):
+            # The house's year, not UTC's: an invoice that came at 00:30 on
+            # 1 January is filed under the new year, where the owner looks.
+            arrived = house_date(r["received_at"]) if r["received_at"] else None
+            year = str((arrived or house_today()).year)
+            fid, err = _receipt_mail_folder(token, mailbox, folder, year, folders)
+            if fid:
+                status, _b, err = graph_mailbox_write(
+                    "POST", f"/users/{mailbox}/messages/{mid}/move", token,
+                    {"destinationId": fid}, headers=RECEIPT_MAIL_PREFER)
+            if fid and status in (200, 201):
+                sets["filed_at"] = datetime.now(timezone.utc).isoformat()
+                filed += 1
+            else:
+                refused = refused or f"{mailbox}: filing into {folder} was refused ({err})"
+                sets["error"] = err
+        if sets:
+            if "error" not in sets:
+                sets["error"] = None
+            conn = get_db()
+            cols = ", ".join(f"{k} = ?" for k in sets)
+            conn.execute(f"UPDATE receipt_mail_seen SET {cols} WHERE mailbox = ? AND "
+                         "message_id = ?", (*sets.values(), mailbox, mid))
+            conn.commit()
+            conn.close()
+    return tagged, filed, refused
+
+
+def ensure_receipt_mail_category(token, mailbox):
+    """The green "On Pennylane" category in a mailbox's list, so the tag has
+    its colour. Without MailboxSettings.ReadWrite the tag still goes on, by
+    name, uncoloured."""
+    listing = graph_get(f"/users/{mailbox}/outlook/masterCategories", token)
+    if listing is None:
+        return False
+    if any(c.get("displayName") == RECEIPT_MAIL_TAG for c in listing.get("value", [])):
+        return True
+    status, _made, _err = graph_mailbox_write(
+        "POST", f"/users/{mailbox}/outlook/masterCategories", token,
+        {"displayName": RECEIPT_MAIL_TAG, "color": RECEIPT_MAIL_TAG_COLOUR})
+    return status in (200, 201)
+
+
+def _receipt_mail_in_background():
+    with app.test_request_context(base_url=PUBLIC_BASE_URL or None):
+        g.change_job = "receipt_mail"
+        conn = get_db()
+        try:
+            try:
+                result = run_receipt_mail_job(conn)
+                record_job_run(conn, "receipt_mail", True, str(result))
+            except (JobNotSetUp, JobFailed) as e:
+                record_job_run(conn, "receipt_mail", False, str(e),
+                               idle=isinstance(e, JobNotSetUp))
+            except Exception as e:
+                record_job_run(conn, "receipt_mail", False, f"{type(e).__name__}: {e}")
+                note_site_error("job", "reading invoices from the inboxes", e)
+        finally:
+            conn.close()
+
+
+# --- what the owner sees ----------------------------------------------------
+
+def receipt_rows_for_owner(conn):
+    """Every receipt with its stage worked out, newest first."""
+    today = house_today()
+    reader_on, pennylane_on = claude_configured(), pennylane_configured()
+    wait_days = _receipt_int_setting(conn, "receipts_wait_days", 1, 60)
+    out = []
+    for r in conn.execute(
+            """SELECT receipt_snaps.*, receipt_links.label AS link_label,
+                      t.label AS bank_label, t.txn_date AS bank_date
+                 FROM receipt_snaps
+                 LEFT JOIN receipt_links ON receipt_links.id = receipt_snaps.link_id
+                 LEFT JOIN pennylane_transactions t ON t.id = receipt_snaps.bank_txn_id
+                WHERE receipt_snaps.split_count IS NULL
+                ORDER BY receipt_snaps.received_at DESC, receipt_snaps.id""").fetchall():
+        d = dict(r)
+        d["stage"] = receipt_stage(r, today=today, reader_on=reader_on,
+                                   pennylane_on=pennylane_on, wait_days=wait_days)
+        d["stage_words"] = RECEIPT_STAGE_WORDS[d["stage"]]
+        d["needs"] = d["stage"] in RECEIPT_NEEDS_SOMEBODY
+        d["problem"] = (d["read_error"] if d["stage"] == "needs_you" and d["read_error"] else
+                        d["pl_error"] or d["onedrive_error"] or None)
+        out.append(d)
+    return out
+
+
+def receipt_mail_setup(conn):
+    """The inboxes' line on the receipts page."""
+    if not graph_enabled():
+        return {"name": "Inboxes", "ok": False,
+                "said": "Microsoft 365 is not connected, so no inbox is read for invoices."}
+    if receipt_setting(conn, "receipts_mail_on") != "1":
+        return {"name": "Inboxes", "ok": False,
+                "said": "Not read for invoices: tick it under the settings below to start."}
+    boxes = ", ".join(receipt_mail_boxes(conn)) or "no inbox"
+    refused = conn.execute(
+        "SELECT error FROM receipt_mail_seen WHERE error IS NOT NULL ORDER BY seen_at DESC "
+        "LIMIT 1").fetchone()
+    taken = conn.execute("SELECT COUNT(*), COALESCE(SUM(documents), 0) FROM receipt_mail_seen "
+                         "WHERE outcome = 'read'").fetchone()
+    folder = receipt_setting(conn, "receipts_mail_folder")
+    said = (f"Read every hour for invoices: {boxes}, from "
+            f"{format_date_short(receipt_mail_since(conn).isoformat())}. "
+            f"{taken[0]} email{'' if taken[0] == 1 else 's'} so far held "
+            f"{taken[1]} invoice{'' if taken[1] == 1 else 's'}. Each email is tagged "
+            f"“{RECEIPT_MAIL_TAG}” in green once its invoice is in Pennylane"
+            + (f", and moved to the {folder} folder, by year." if folder else "."))
+    if refused:
+        said += f" Microsoft refused the last one: {refused['error']}"
+    return {"name": "Inboxes", "ok": not refused, "said": said}
+
+
+def receipt_setup(conn):
+    """What is connected, for the page's first panel: each part, whether it
+    works, and if not, the one thing that would make it."""
+    synced = receipt_setting(conn, "receipts_bank_synced_at")
+    od_fail = conn.execute(
+        """SELECT onedrive_error FROM receipt_snaps WHERE onedrive_error IS NOT NULL
+             AND onedrive_at IS NULL ORDER BY id DESC LIMIT 1""").fetchone()
+    return [
+        {"name": "Reading", "ok": claude_configured(),
+         "said": "Each photograph is read by Claude." if claude_configured() else
+                 "ANTHROPIC_API_KEY is not set, so nothing is read: each receipt waits for "
+                 "you to type the shop, date and total."},
+        {"name": "Email", "ok": True,
+         "said": (f"Only a receipt that did not go to Pennylane is emailed, to "
+                  f"{receipts_email_to(conn)} with the PDF: no bank line "
+                  f"{_receipt_int_setting(conn, 'receipts_wait_days', 1, 60)} days after its "
+                  f"date, paid in cash, or not readable. One that went to Pennylane is only "
+                  f"filed on OneDrive.")},
+        {"name": "OneDrive", "ok": onedrive_configured() and not od_fail,
+         "said": (f"Filed in {receipts_onedrive_user(conn)}'s OneDrive, under "
+                  f"{receipt_setting(conn, 'receipts_onedrive_folder')}/year/month."
+                  if onedrive_configured() and not od_fail else
+                  f"Microsoft refused the last one: {od_fail['onedrive_error']}" if od_fail else
+                  "Not connected. DEPLOY.md, “Receipts to OneDrive”, says what to add.")},
+        {"name": "Pennylane", "ok": pennylane_configured() and bool(synced),
+         "said": ("Not connected — PENNYLANE_API_TOKEN is not set." if not pennylane_configured()
+                  else "Connected; the bank lines have not been read yet." if not synced else
+                  f"Bank lines last read {local_datetime_str(synced)}."
+                  + ("" if receipts_auto_pennylane(conn) else
+                     " Sending by itself is switched off below."))},
+    ]
+
+
+# --- taking a photograph in --------------------------------------------------
+
+def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_box=None,
+                          mail_id=None):
+    """Keep one photograph of a receipt. (receipt id, already had it).
+
+    `source` is where it came from -- 'phone', 'upload' or 'mail' -- and an
+    email's document carries the inbox and the message, so the email can be
+    tagged once it is in Pennylane.
+
+    Raises ValueError, in words for the phone, when it is not a photograph.
+    The same bytes twice -- a phone retrying after the answer was lost on a
+    bad signal -- is the receipt it already made, not a second one.
+    """
+    if not raw:
+        raise ValueError("The photograph arrived empty. Try it again.")
+    if len(raw) > RECEIPT_MAX_BYTES:
+        raise ValueError("That photograph is too big to send.")
+    digest = hashlib.sha256(raw).hexdigest()
+    conn = get_db()
+    seen = conn.execute("SELECT id, mail_id FROM receipt_snaps WHERE sha256 = ?",
+                        (digest,)).fetchone()
+    if seen and mail_id and not seen["mail_id"]:
+        # The same document, photographed or dropped already, now come by
+        # email too: the email is tagged when that receipt reaches Pennylane.
+        conn.execute("UPDATE receipt_snaps SET mail_box = ?, mail_id = ? WHERE id = ?",
+                     (mail_box, mail_id, seen["id"]))
+        conn.commit()
+    conn.close()
+    if seen:
+        return seen["id"], True
+    if raw[:5] == b"%PDF-":
+        # An invoice that arrived as a PDF, dropped on the page from a
+        # computer: kept as it is, and filed as it is.
+        body, stored = raw, f"receipt_{secrets.token_hex(8)}.pdf"
+    else:
+        body, stored = receipt_image_normalise(raw), f"receipt_{secrets.token_hex(8)}.jpg"
+    path = os.path.join(UPLOAD_DIR, stored)
+    with open(path, "wb") as fh:
+        fh.write(body)
+    now = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "INSERT INTO receipt_snaps (link_id, uploaded_by_user_id, filename, sha256, "
+            "received_at, source, mail_box, mail_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (link_id, user_id, stored, digest, now,
+             source or ("phone" if link_id else "upload"), mail_box, mail_id))
+    except sqlite3.IntegrityError:
+        # The same photograph, arriving twice at the same moment.
+        conn.close()
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        conn = get_db()
+        row = conn.execute("SELECT id FROM receipt_snaps WHERE sha256 = ?", (digest,)).fetchone()
+        conn.close()
+        return row["id"], True
+    new_id = cur.lastrowid
+    if link_id:
+        conn.execute("UPDATE receipt_links SET last_used_at = ?, uses = uses + 1 WHERE id = ?",
+                     (now, link_id))
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    return new_id, False
+
+
+def receipt_link_page(body, status=200):
+    """A camera page as sent: never indexed, never framed, and its address --
+    which is the key -- never passed on in a Referer."""
+    resp = app.make_response((body, status))
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/r/<token>")
+def receipt_camera(token):
+    """The page a camera link opens: one button, and it opens the camera.
+
+    No sign-in. The link is the key (see RECEIPTS FROM A PHONE), so a
+    switched-off or mistyped one says so in words and nothing else.
+    """
+    conn = get_db()
+    link = receipt_link_for(conn, token, live_only=False)
+    conn.close()
+    if not link or link["revoked_at"]:
+        return receipt_link_page(render_template("receipt_link_gone.html",
+                                                 switched_off=bool(link)), 404)
+    who = ((link["made_by"] or "").split() or ["The office"])[0]
+    return receipt_link_page(render_template("receipt_camera.html", token=token, link=link,
+                                             who=who))
+
+
+receipt_camera.staff_only = True
+
+
+@app.route("/r/<token>/app.webmanifest")
+def receipt_camera_manifest(token):
+    """The home-screen icon's own manifest: it opens this link and nothing
+    else, under its own name, so it sits on a phone apart from the staff app."""
+    conn = get_db()
+    link = receipt_link_for(conn, token)
+    conn.close()
+    if not link:
+        abort(404)
+    start = url_for("receipt_camera", token=token)
+    body = json.dumps({
+        "name": "Gudanes Receipts", "short_name": "Receipts",
+        "start_url": start, "scope": start, "id": start,
+        "display": "standalone", "orientation": "portrait",
+        "background_color": "#f6f1e7", "theme_color": "#2f3b2f",
+        "icons": [
+            {"src": url_for("static", filename="receipts-icon-192.png"),
+             "sizes": "192x192", "type": "image/png"},
+            {"src": url_for("static", filename="receipts-icon-512.png"),
+             "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ]})
+    resp = receipt_link_page(body)
+    resp.headers["Content-Type"] = "application/manifest+json"
+    return resp
+
+
+receipt_camera_manifest.staff_only = True
+
+
+@app.route("/r/<token>/photo", methods=["POST"])
+@csrf.exempt
+def receipt_camera_photo(token):
+    """One photograph from a camera link. JSON back, always.
+
+    Exempt from the CSRF check because nothing here rides on a cookie: the
+    key is in the address, and a page elsewhere that knew it would not need
+    to trick anybody's browser into sending it.
+    """
+    conn = get_db()
+    link = receipt_link_for(conn, token)
+    if not link:
+        conn.close()
+        return jsonify(error="This link has been switched off."), 404
+    since = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    lately = conn.execute("SELECT COUNT(*) FROM receipt_snaps WHERE link_id = ? "
+                          "AND received_at > ?", (link["id"], since)).fetchone()[0]
+    conn.close()
+    if lately >= RECEIPT_LINK_HOURLY:
+        return jsonify(error="That is a great many in one hour. They will go in a little "
+                             "while, by themselves."), 429
+    upload = request.files.get("photo")
+    try:
+        snap_id, had = receive_receipt_photo(upload.read() if upload else b"",
+                                             link_id=link["id"])
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    replaced = receipt_replace(link["id"], request.form.get("replaces"), snap_id)
+    return jsonify(id=snap_id, already_had_it=had, replaced=replaced)
+
+
+def receipt_replace(link_id, old_id, new_id):
+    """A photograph taken again: the one the phone said it could not read is
+    set aside, so it is neither emailed nor left for the owner. Only one from
+    the same link, only one that really could not be read, and never the new
+    one itself. The id it set aside, or None."""
+    try:
+        old_id = int(old_id or 0)
+    except ValueError:
+        return None
+    if not old_id or old_id == new_id:
+        return None
+    conn = get_db()
+    old = conn.execute("SELECT * FROM receipt_snaps WHERE id = ? AND link_id = ?",
+                       (old_id, link_id)).fetchone()
+    if not old or not receipt_unreadable(old) or old["pl_sent_at"]:
+        conn.close()
+        return None
+    conn.execute("UPDATE receipt_snaps SET set_aside_at = ?, set_aside_why = ? WHERE id = ?",
+                 (datetime.now(timezone.utc).isoformat(), f"taken again as #{new_id}", old_id))
+    conn.commit()
+    conn.close()
+    return old_id
+
+
+receipt_camera_photo.staff_only = True
+
+
+@app.route("/r/<token>/recent")
+def receipt_camera_recent(token):
+    """What became of this link's photographs over the last three days, in
+    the phone's words. Nothing but what was read off them."""
+    conn = get_db()
+    link = receipt_link_for(conn, token)
+    if not link:
+        conn.close()
+        return jsonify(error="This link has been switched off."), 404
+    since = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    rows = conn.execute(
+        "SELECT * FROM receipt_snaps WHERE link_id = ? AND received_at > ? "
+        "ORDER BY received_at DESC, id LIMIT 60", (link["id"], since)).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        state, words = receipt_phone_words(r, link["made_by"])
+        out.append({"id": r["id"], "state": state, "words": words})
+    resp = jsonify(items=out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+receipt_camera_recent.staff_only = True
+
+
+# --- the owner's pages -------------------------------------------------------
+
+def _receipt_row(conn, snap_id):
+    row = conn.execute(
+        """SELECT receipt_snaps.*, receipt_links.label AS link_label,
+                  uploader.name AS uploaded_by_name, checker.name AS checked_by_name,
+                  chooser.name AS bank_chosen_by_name
+             FROM receipt_snaps
+             LEFT JOIN receipt_links ON receipt_links.id = receipt_snaps.link_id
+             LEFT JOIN users uploader ON uploader.id = receipt_snaps.uploaded_by_user_id
+             LEFT JOIN users checker ON checker.id = receipt_snaps.checked_by_user_id
+             LEFT JOIN users chooser ON chooser.id = receipt_snaps.bank_chosen_by_user_id
+            WHERE receipt_snaps.id = ?""", (snap_id,)).fetchone()
+    if not row:
+        conn.close()
+        abort(404)
+    return row
+
+
+def receipts_list_view(rows, args):
+    return list_view(
+        rows, args,
+        search=("vendor", "description", "spent_on", "bank_label", "link_label",
+                lambda r: f"{r['total']:.2f}" if r["total"] else None),
+        facets=(
+            facet("who", "Who has it", lambda r: "you" if r["needs"] else "house",
+                  order=["you", "house"], labels={"you": "Needs you", "house": "In hand"}),
+            facet("stage", "Where it is", lambda r: r["stage"],
+                  order=RECEIPT_STAGE_ORDER, labels=RECEIPT_STAGE_WORDS),
+            facet("month", "Month", lambda r: (r["spent_on"] or "")[:7] or None, limit=14),
+        ),
+        sorts=(
+            sort_option("received", "Newest photograph", lambda r: r["received_at"] or "",
+                        reverse=True),
+            sort_option("date", "Receipt date", lambda r: r["spent_on"] or "", reverse=True),
+            sort_option("total", "Largest", lambda r: r["total"] or 0, reverse=True),
+            sort_option("shop", "Shop", lambda r: (r["vendor"] or "").casefold()),
+        ),
+        search_hint="Search shop, date or total")
+
+
+@app.route("/admin/receipts")
+@owner_required
+def admin_receipts():
+    conn = get_db()
+    rows = receipt_rows_for_owner(conn)
+    lv = list_page(receipts_list_view(rows, request.args), request.args)
+    links = conn.execute(
+        """SELECT receipt_links.*, users.name AS made_by,
+                  (SELECT COUNT(*) FROM receipt_snaps WHERE link_id = receipt_links.id) AS photos
+             FROM receipt_links LEFT JOIN users ON users.id = receipt_links.created_by_user_id
+            ORDER BY receipt_links.revoked_at IS NOT NULL, receipt_links.created_at DESC"""
+    ).fetchall()
+    lines_known = conn.execute("SELECT COUNT(*) FROM pennylane_transactions "
+                               "WHERE gone_at IS NULL").fetchone()[0]
+    missing = bank_lines_missing_count(conn) if lines_known else None
+    counts = {k: 0 for k in RECEIPT_STAGE_WORDS}
+    for r in rows:
+        counts[r["stage"]] += 1
+    overview = [
+        overview_cell("Need you", sum(1 for r in rows if r["needs"]),
+                      alert=any(r["needs"] for r in rows)),
+        overview_cell("Waiting for a bank line", counts["waiting"]),
+        overview_cell("In Pennylane", counts["in_pennylane"] + counts["sent_no_line"]),
+        overview_cell("Bank lines still wanting a receipt",
+                      missing if missing is not None else "—",
+                      hint=None if missing is not None else "Read the bank lines to count them"),
+    ]
+    settings = {k: receipt_setting(conn, k) for k in RECEIPT_SETTING_DEFAULTS}
+    setup = receipt_setup(conn) + [receipt_mail_setup(conn)]
+    email_default = house_address_for(conn, "accounts")
+    conn.close()
+    return render_template(
+        "admin_receipts.html", lv=lv, rows=lv["rows"], links=links, overview=overview,
+        setup=setup, settings=settings, graph_on=graph_enabled(),
+        email_default=email_default, pennylane_on=pennylane_configured(),
+        since_default=date(house_today().year - 1, 1, 1).isoformat())
+
+
+@app.route("/admin/receipts/<int:snap_id>")
+@owner_required
+def admin_receipt(snap_id):
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    snap = dict(row)
+    snap["stage"] = receipt_stage(
+        row, wait_days=_receipt_int_setting(conn, "receipts_wait_days", 1, 60))
+    snap["stage_words"] = RECEIPT_STAGE_WORDS[snap["stage"]]
+    bank = (conn.execute("SELECT * FROM pennylane_transactions WHERE id = ?",
+                         (row["bank_txn_id"],)).fetchone() if row["bank_txn_id"] else None)
+    choices = []
+    if not row["pl_sent_at"] and receipt_ready(row):
+        choices = receipt_bank_candidates(conn, row, wider=True)
+    # The next one that needs somebody, so a backlog is worked through
+    # without going back to the list each time.
+    later = [r for r in receipt_rows_for_owner(conn) if r["needs"] and r["id"] != snap_id]
+    next_id = later[-1]["id"] if later else None
+    reading = json.loads(row["read_json"]) if row["read_json"] else None
+    if reading and isinstance(reading.get("receipts"), list):
+        reading = reading["receipts"][0] if len(reading["receipts"]) == 1 else None
+    parts = conn.execute(
+        "SELECT id, vendor, spent_on, total, currency FROM receipt_snaps WHERE parent_id = ? "
+        "ORDER BY id", (snap_id,)).fetchall()
+    conn.close()
+    return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
+                           next_id=next_id, reading=reading, parts=parts,
+                           is_pdf=row["filename"].lower().endswith(".pdf"),
+                           pdf_preview=bool(pdf_library()),
+                           file_name=receipt_file_name(row) if receipt_ready(row) else None,
+                           pennylane_on=pennylane_configured(), iban_spaced=iban_spaced,
+                           pay_words=RECEIPT_PAYMENT_WORDS,
+                           owed=receipt_owed_bill(snap_id))
+
+
+@app.route("/admin/receipts/<int:snap_id>/photo")
+@owner_required
+def admin_receipt_photo(snap_id):
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    conn.close()
+    if request.args.get("pdf") and row["pdf_filename"]:
+        return send_file(os.path.join(UPLOAD_DIR, row["pdf_filename"]),
+                         mimetype="application/pdf", download_name=receipt_file_name(row))
+    if row["filename"].lower().endswith(".pdf"):
+        if request.args.get("preview") and pdf_library():
+            # Its first page as a picture, so the owner sees what it is
+            # without opening it.
+            try:
+                with open(os.path.join(UPLOAD_DIR, row["filename"]), "rb") as fh:
+                    img = receipt_pdf_page_image(fh.read(), 1, max_side=1600)
+                out = io.BytesIO()
+                img.save(out, "JPEG", quality=85)
+                out.seek(0)
+                return send_file(out, mimetype="image/jpeg")
+            except Exception as e:
+                log_line(f"[receipts] #{snap_id} PDF preview failed: {e}")
+                abort(404)
+        return send_file(os.path.join(UPLOAD_DIR, row["filename"]), mimetype="application/pdf")
+    return send_file(os.path.join(UPLOAD_DIR, row["filename"]), mimetype="image/jpeg")
+
+
+def _receipt_back(snap_id):
+    return redirect(url_for("admin_receipt", snap_id=snap_id))
+
+
+@app.route("/admin/receipts/<int:snap_id>/save", methods=["POST"])
+@owner_required
+def admin_receipt_save(snap_id):
+    """What the owner says the receipt says. It wins over the reading, and a
+    receipt whose figures changed is matched against the bank again."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    if row["pl_sent_at"]:
+        conn.close()
+        flash("This receipt is already in Pennylane. Change it there: nothing here would "
+              "reach it.", "error")
+        return _receipt_back(snap_id)
+    f = request.form
+    day = parse_date(f.get("spent_on") or "")
+    # Typed the way the paper prints it: '1 234,56' as readily as '1234.56'.
+    total = parse_printed_amount(f.get("total"))
+    total = round(total, 2) if total is not None else None
+    tax_text = (f.get("tax") or "").strip()
+    tax = parse_printed_amount(tax_text) if tax_text else None
+    tax = round(tax, 2) if tax is not None else None
+    due_text = (f.get("due_date") or "").strip()
+    due = parse_date(due_text) if due_text else None
+    state = f.get("payment_state") or ""
+    iban_text = (f.get("iban") or "").strip()
+    iban = iban_clean(iban_text) if iban_text else None
+    problems = []
+    if tax_text and tax is None:
+        problems.append("the VAT, which is not a figure")
+    if due_text and not due:
+        problems.append("the due date")
+    if due and day and due < day:
+        problems.append("the due date, which is before the invoice's own")
+    if iban_text and not iban:
+        problems.append("the IBAN, which does not pass its own check digits")
+    if state not in ("", "paid", "direct_debit", "to_pay"):
+        problems.append("how it is paid")
+    if not (f.get("vendor") or "").strip():
+        problems.append("the shop")
+    if not day:
+        problems.append("the date")
+    if not total or total <= 0:
+        problems.append("the total")
+    if tax is not None and total and tax >= total:
+        problems.append("the VAT, which is more than the total")
+    if problems:
+        conn.close()
+        flash("Nothing was saved: " + ", ".join(problems) + " needs filling in properly.",
+              "error")
+        return _receipt_back(snap_id)
+    currency = (f.get("currency") or "EUR").strip().upper()[:3]
+    if not re.fullmatch(r"[A-Z]{3}", currency):
+        currency = "EUR"
+    new = {"vendor": f.get("vendor").strip()[:80], "spent_on": day.isoformat(),
+           "total": total, "tax": tax, "currency": currency,
+           "description": (f.get("description") or "").strip()[:200] or None,
+           "paid_cash": 1 if f.get("paid_cash") else 0,
+           "due_date": due.isoformat() if due else None,
+           "invoice_number": (f.get("invoice_number") or "").strip()[:60] or None,
+           "payment_state": state or None, "iban": iban,
+           "payment_ref": (f.get("payment_ref") or "").strip()[:80] or None}
+    if state in ("to_pay", "direct_debit"):
+        # Only an invoice is owed; somebody saying it is to pay says it is one.
+        new["doc_kind"] = "invoice"
+    figures_moved = (new["total"] != row["total"] or new["spent_on"] != row["spent_on"]
+                     or new["currency"] != (row["currency"] or "EUR"))
+    renamed = receipt_file_name({**dict(row), **new}) != receipt_file_name(row)
+    now = datetime.now(timezone.utc).isoformat()
+    user = current_user()
+    sets = dict(new, checked_at=now, checked_by_user_id=user["id"] if user else None,
+                pl_error=None, pl_attempts=0, next_try_at=None, bank_looked_at=None,
+                settled_at=None)
+    if figures_moved and row["bank_txn_id"] and not row["pl_invoice_id"]:
+        sets.update(bank_txn_id=None, bank_how=None)
+    if renamed and row["onedrive_at"]:
+        # Filed again under the corrected name; the old copy goes to the bin.
+        sets.update(onedrive_at=None, onedrive_error=None)
+    if not row["pdf_filename"]:
+        sets["pdf_filename"] = None
+    cols = ", ".join(f"{k} = ?" for k in sets)
+    conn.execute(f"UPDATE receipt_snaps SET {cols} WHERE id = ?", (*sets.values(), snap_id))
+    log_audit(conn, "receipt_corrected", f"receipt #{snap_id}",
+              f"{new['vendor']}, {new['spent_on']}, {new['total']:.2f} {currency}")
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    flash("Saved. " + ("It will be looked for among the bank lines again."
+                       if figures_moved else "The figures are unchanged."), "success")
+    return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/<int:snap_id>/bank", methods=["POST"])
+@owner_required
+def admin_receipt_bank(snap_id):
+    """The owner says which bank line it is. Only one the page offered: the
+    same total, near the date, not justified already, not another receipt's."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    wanted = (request.form.get("txn_id") or "").strip()
+    offered = {c["id"]: c for c in receipt_bank_candidates(conn, row, wider=True)}
+    if row["pl_sent_at"] or wanted not in offered:
+        conn.close()
+        flash("That bank line cannot be this receipt's now: it has been matched to something "
+              "else, or the receipt is already in Pennylane.", "error")
+        return _receipt_back(snap_id)
+    user = current_user()
+    try:
+        conn.execute(
+            """UPDATE receipt_snaps SET bank_txn_id = ?, bank_how = 'chosen',
+                      bank_chosen_by_user_id = ?, pl_no_bank = 0, pl_error = NULL,
+                      pl_attempts = 0, next_try_at = NULL, checked_at = COALESCE(checked_at, ?)
+                WHERE id = ?""",
+            (wanted, user["id"] if user else None, datetime.now(timezone.utc).isoformat(),
+             snap_id))
+    except sqlite3.IntegrityError:
+        conn.close()
+        flash("Another receipt took that bank line a moment ago.", "error")
+        return _receipt_back(snap_id)
+    line = offered[wanted]
+    log_audit(conn, "receipt_bank_line_chosen", f"receipt #{snap_id}",
+              f"bank line {wanted}: {line['label']} {line['date']}")
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    flash("Chosen. It goes to Pennylane, matched to that line, in a moment.", "success")
+    return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/<int:snap_id>/no-bank-line", methods=["POST"])
+@owner_required
+def admin_receipt_no_bank(snap_id):
+    """Send it to Pennylane with no bank line: paid in cash, by somebody who
+    is paid back, or on a card whose bank Pennylane does not read."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    if row["pl_sent_at"] or not receipt_ready(row):
+        conn.close()
+        flash("It needs a date and a total first, and must not be in Pennylane already.",
+              "error")
+        return _receipt_back(snap_id)
+    conn.execute(
+        """UPDATE receipt_snaps SET pl_no_bank = 1, bank_txn_id = NULL, bank_how = NULL,
+                  pl_error = NULL, pl_attempts = 0, next_try_at = NULL,
+                  checked_at = COALESCE(checked_at, ?) WHERE id = ?""",
+        (datetime.now(timezone.utc).isoformat(), snap_id))
+    log_audit(conn, "receipt_sent_without_bank_line", f"receipt #{snap_id}",
+              f"{row['vendor']} {row['total']}")
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    flash("It goes to Pennylane without a bank line in a moment.", "success")
+    return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/<int:snap_id>/read-again", methods=["POST"])
+@owner_required
+def admin_receipt_read_again(snap_id):
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    if row["split_count"]:
+        conn.close()
+        flash("Not read again: this photograph was split into its receipts, and those are read "
+              "on their own pages.", "error")
+        return _receipt_back(snap_id)
+    if row["pl_sent_at"] or row["checked_at"]:
+        conn.close()
+        flash("Not read again: you have already said what it says, and a new reading would "
+              "write over you.", "error")
+        return _receipt_back(snap_id)
+    conn.execute(
+        """UPDATE receipt_snaps SET read_at = NULL, read_error = NULL, read_attempts = 0,
+                  next_try_at = NULL, bank_looked_at = NULL WHERE id = ?""", (snap_id,))
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    flash("It will be read again in a moment.", "success")
+    return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/<int:snap_id>/retry", methods=["POST"])
+@owner_required
+def admin_receipt_retry(snap_id):
+    """Try the filing again now rather than when its wait runs out."""
+    conn = get_db()
+    _receipt_row(conn, snap_id)
+    conn.execute(
+        """UPDATE receipt_snaps SET pl_attempts = 0, pl_error = NULL, onedrive_error = NULL,
+                  next_try_at = NULL, claimed_at = NULL WHERE id = ?""", (snap_id,))
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    flash("Trying again now.", "success")
+    return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/<int:snap_id>/set-aside", methods=["POST"])
+@owner_required
+def admin_receipt_set_aside(snap_id):
+    """Out of the way, or back. Set aside, it lets go of any bank line it was
+    waiting to be matched to, and nothing more is done with it."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    if row["set_aside_at"]:
+        try:
+            conn.execute("UPDATE receipt_snaps SET set_aside_at = NULL, set_aside_why = NULL, "
+                         "bank_looked_at = NULL WHERE id = ?", (snap_id,))
+        except sqlite3.IntegrityError:
+            conn.execute("UPDATE receipt_snaps SET set_aside_at = NULL, set_aside_why = NULL, "
+                         "bank_txn_id = NULL, bank_how = NULL, bank_looked_at = NULL "
+                         "WHERE id = ?", (snap_id,))
+        said = "Back in the list."
+        log_audit(conn, "receipt_set_aside_undone", f"receipt #{snap_id}")
+    else:
+        why = (request.form.get("why") or "").strip()[:200] or None
+        conn.execute(
+            """UPDATE receipt_snaps SET set_aside_at = ?, set_aside_why = ?,
+                      bank_txn_id = CASE WHEN pl_invoice_id IS NULL THEN NULL ELSE bank_txn_id END
+                WHERE id = ?""", (datetime.now(timezone.utc).isoformat(), why, snap_id))
+        said = "Set aside. Nothing more will be done with it."
+        log_audit(conn, "receipt_set_aside", f"receipt #{snap_id}", why)
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    flash(said, "success")
+    return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/upload", methods=["POST"])
+@owner_required
+def admin_receipts_upload():
+    """Photographs and PDFs already on a computer. The same door as the phone's."""
+    user = current_user()
+    done, skipped = 0, []
+    for upload in request.files.getlist("photos"):
+        if not upload or not upload.filename:
+            continue
+        try:
+            _, had = receive_receipt_photo(upload.read(), user_id=user["id"] if user else None)
+        except ValueError as e:
+            skipped.append((upload.filename, str(e).rstrip(".").lower()))
+            continue
+        if had:
+            skipped.append((upload.filename, "already here"))
+        else:
+            done += 1
+    message, category = bulk_message("Received", "file", done, skipped)
+    flash(message, category)
+    return redirect(url_for("admin_receipts"))
+
+
+@app.route("/admin/receipts/links", methods=["POST"])
+@owner_required
+def admin_receipt_link_new():
+    """A new camera link, shown once, here, and never again: only its hash is
+    kept. Drawn from the POST rather than redirected to, so the link is never
+    in a cookie or an address bar's history."""
+    label = (request.form.get("label") or "").strip()[:80]
+    if not label:
+        flash("Say whose phone it is for, so it can be switched off by name.", "error")
+        return redirect(url_for("admin_receipts") + "#links")
+    user = current_user()
+    conn = get_db()
+    token = make_receipt_link(conn, label, user["id"] if user else None)
+    log_audit(conn, "receipt_link_made", label)
+    conn.commit()
+    conn.close()
+    resp = app.make_response(render_template(
+        "admin_receipt_link_made.html", label=label, url=receipt_link_url(token)))
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+@app.route("/admin/receipts/links/<int:link_id>/off", methods=["POST"])
+@owner_required
+def admin_receipt_link_off(link_id):
+    conn = get_db()
+    link = conn.execute("SELECT * FROM receipt_links WHERE id = ?", (link_id,)).fetchone()
+    if not link:
+        conn.close()
+        abort(404)
+    if not link["revoked_at"]:
+        conn.execute("UPDATE receipt_links SET revoked_at = ? WHERE id = ?",
+                     (datetime.now(timezone.utc).isoformat(), link_id))
+        log_audit(conn, "receipt_link_switched_off", link["label"])
+        conn.commit()
+    conn.close()
+    flash(f"The link for {link['label']} is switched off. The icon on that phone now says so.",
+          "success")
+    return redirect(url_for("admin_receipts") + "#links")
+
+
+@app.route("/admin/receipts/bank-sync", methods=["POST"])
+@owner_required
+def admin_receipts_bank_sync():
+    if not pennylane_configured():
+        flash("Pennylane is not connected, so there are no bank lines to read.", "error")
+        return redirect(url_for("admin_receipts"))
+    if RECEIPT_SYNC_IN_BACKGROUND:
+        threading.Thread(target=_bank_sync_in_background, daemon=True,
+                         name="receipt-bank-sync").start()
+        flash("Reading the bank lines from Pennylane. A long backlog takes a few minutes; "
+              "this page shows when it last finished.", "success")
+    else:
+        _bank_sync_in_background()
+        flash("The bank lines are read.", "success")
+    return redirect(url_for("admin_receipts"))
+
+
+@app.route("/admin/receipts/settings", methods=["POST"])
+@owner_required
+def admin_receipts_settings():
+    f = request.form
+    values = {}
+    for key in ("receipts_email_to", "receipts_onedrive_user"):
+        v = (f.get(key) or "").strip()
+        if v and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
+            flash(f"“{v}” is not an email address. Nothing was saved.", "error")
+            return redirect(url_for("admin_receipts") + "#settings")
+        values[key] = v
+    folder = re.sub(r'[\\:*?"<>|#%]', "", (f.get("receipts_onedrive_folder") or "")).strip("/ ")
+    values["receipts_onedrive_folder"] = folder[:120] or "Receipts"
+    since = parse_date(f.get("receipts_bank_since") or "")
+    values["receipts_bank_since"] = since.isoformat() if since else ""
+    for key, low, high in (("receipts_days_before", 0, 60), ("receipts_days_after", 0, 90),
+                           ("receipts_wait_days", 1, 60)):
+        try:
+            values[key] = str(max(low, min(high, int(f.get(key) or RECEIPT_SETTING_DEFAULTS[key]))))
+        except ValueError:
+            values[key] = RECEIPT_SETTING_DEFAULTS[key]
+    values["receipts_auto_pennylane"] = "1" if f.get("receipts_auto_pennylane") else "0"
+    values["receipts_bills_early"] = "1" if f.get("receipts_bills_early") else "0"
+    values["receipts_mail_on"] = "1" if f.get("receipts_mail_on") else "0"
+    boxes = [a.strip().lower() for a in re.split(r"[,;\s]+", f.get("receipts_mail_boxes") or "")
+             if a.strip()]
+    bad = [a for a in boxes if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a)]
+    if bad:
+        flash(f"“{bad[0]}” is not an email address. Nothing was saved.", "error")
+        return redirect(url_for("admin_receipts") + "#settings")
+    values["receipts_mail_boxes"] = ", ".join(boxes)
+    mail_since = parse_date(f.get("receipts_mail_since") or "")
+    values["receipts_mail_since"] = mail_since.isoformat() if mail_since else ""
+    values["receipts_mail_folder"] = re.sub(r'[\\/:*?"<>|#%]', "",
+                                            (f.get("receipts_mail_folder") or "")).strip()[:60]
+    conn = get_db()
+    for k, v in values.items():
+        conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+    # A different window changes which bank line a receipt could be.
+    conn.execute("UPDATE receipt_snaps SET bank_looked_at = NULL WHERE bank_txn_id IS NULL")
+    log_audit(conn, "receipt_settings_changed", None,
+              "; ".join(f"{k}={v}" for k, v in values.items()))
+    conn.commit()
+    conn.close()
+    wake_receipt_worker()
+    flash("Saved.", "success")
+    return redirect(url_for("admin_receipts") + "#settings")
+
+
+@app.route("/admin/receipts/mail-now", methods=["POST"])
+@owner_required
+def admin_receipts_mail_now():
+    """Read the invoice inboxes now rather than at the hour."""
+    conn = get_db()
+    on = receipt_mail_on(conn)
+    conn.close()
+    if not on:
+        flash("Reading the inboxes is switched off, or Microsoft 365 is not connected.",
+              "error")
+        return redirect(url_for("admin_receipts"))
+    if RECEIPT_SYNC_IN_BACKGROUND:
+        threading.Thread(target=_receipt_mail_in_background, daemon=True,
+                         name="receipt-mail").start()
+        flash("Reading the inboxes for invoices. Each new one appears here as it is read.",
+              "success")
+    else:
+        _receipt_mail_in_background()
+        flash("The inboxes are read.", "success")
+    return redirect(url_for("admin_receipts_inbox"))
+
+
+@app.route("/admin/receipts/inbox")
+@owner_required
+def admin_receipts_inbox():
+    """Every email the invoice reader has looked at, and what it made of it:
+    taken in, not an invoice (and why), the app's own, or not readable. So
+    what it skipped can be checked, not taken on trust."""
+    conn = get_db()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM receipt_mail_seen ORDER BY received_at DESC").fetchall()]
+    snaps = {}
+    for s in conn.execute(
+            "SELECT id, mail_box, mail_id, vendor, total, set_aside_at FROM receipt_snaps "
+            "WHERE mail_id IS NOT NULL AND split_count IS NULL").fetchall():
+        snaps.setdefault((s["mail_box"], s["mail_id"]), []).append(dict(s))
+    for r in rows:
+        r["snaps"] = snaps.get((r["mailbox"], r["message_id"]), [])
+        r["outcome_words"] = RECEIPT_MAIL_OUTCOMES.get(r["outcome"], r["outcome"])
+    on = receipt_setting(conn, "receipts_mail_on") == "1"
+    conn.close()
+    lv = list_view(
+        rows, request.args,
+        search=("subject", "sender", "why", "mailbox"),
+        facets=(facet("outcome", "What it was", lambda r: r["outcome"],
+                      order=list(RECEIPT_MAIL_OUTCOMES), labels=RECEIPT_MAIL_OUTCOMES),
+                facet("tag", "In Outlook", lambda r: (
+                    "tagged" if r["tagged_at"] else "waiting" if r["outcome"] == "read"
+                    else None),
+                    order=["tagged", "waiting"],
+                    labels={"tagged": f"Tagged {RECEIPT_MAIL_TAG}",
+                            "waiting": "Not in Pennylane yet"}),
+                facet("month", "Month", lambda r: house_date_iso(r["received_at"])[:7] or None,
+                      limit=14)),
+        sorts=(sort_option("newest", "Newest", lambda r: r["received_at"] or "", reverse=True),
+               sort_option("oldest", "Oldest", lambda r: r["received_at"] or ""),
+               sort_option("sender", "Sender", lambda r: (r["sender"] or "").casefold())),
+        search_hint="Search the subject, the sender or why")
+    lv = list_page(lv, request.args)
+    return render_template("admin_receipts_inbox.html", lv=lv, rows=lv["rows"], on=on,
+                           graph_on=graph_enabled(), tag=RECEIPT_MAIL_TAG)
+
+
+@app.route("/admin/receipts/missing")
+@owner_required
+def admin_receipts_missing():
+    """The bank lines Pennylane says want a receipt and have none: the
+    backlog, as the bank sees it, with each one's date and amount to look
+    for in the shoebox."""
+    conn = get_db()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT t.* " + bank_lines_missing_query() + " ORDER BY t.txn_date DESC").fetchall()]
+    synced = receipt_setting(conn, "receipts_bank_synced_at")
+    conn.close()
+    lv = list_view(
+        rows, request.args,
+        search=("label", "txn_date", lambda r: f"{abs(r['amount'] or 0):.2f}"),
+        facets=(facet("month", "Month", lambda r: (r["txn_date"] or "")[:7] or None, limit=14),
+                facet("size", "Amount", lambda r: (
+                    "under20" if abs(r["amount"] or 0) < 20 else
+                    "under100" if abs(r["amount"] or 0) < 100 else "over100"),
+                    order=["under20", "under100", "over100"],
+                    labels={"under20": "Under €20", "under100": "€20–100",
+                            "over100": "€100 and over"})),
+        sorts=(sort_option("date", "Newest", lambda r: r["txn_date"] or "", reverse=True),
+               sort_option("oldest", "Oldest", lambda r: r["txn_date"] or ""),
+               sort_option("amount", "Largest", lambda r: abs(r["amount"] or 0), reverse=True)),
+        search_hint="Search the bank's words, a date or an amount")
+    lv = list_page(lv, request.args)
+    return render_template("admin_receipts_missing.html", lv=lv, rows=lv["rows"], synced=synced)
 
 
 def suggest_photo_caption(image_bytes):
@@ -109448,6 +114235,7 @@ WATCH_TASK_KINDS = {
     "toulouse": "An atelier's Toulouse meeting: who is coming, and the car",
     "newsletter": "An occasion's newsletter drafted and waiting for you to send it",
     "site_error": "A page of the site that keeps failing, or a payment page that failed",
+    "bill": "A supplier invoice to pay, due this week or overdue",
 }
 
 # One failure is a mail server having a bad morning. Two in a row, on jobs that
@@ -113175,6 +117963,26 @@ def watch_task_findings(conn, today=None):
             f"{r['times']} time{'' if r['times'] == 1 else 's'}, last {r['when']}.\n\nAdmin → Site errors.",
             today.isoformat(), "high" if r["urgent"] else "normal"))
     found.extend(take("site_error", failing_pages))
+
+    # A SUPPLIER INVOICE TO PAY, due within the week or past it (9 Dec 2026).
+    # One task per bill, on its due date, so it is on the calendar the day it
+    # is due. Titled by the supplier and the invoice, which do not move; the
+    # amount and the IBAN are in the note. Paid, it is no longer found, and
+    # the task closes itself.
+    bills = []
+    try:
+        owed = invoices_to_pay_rows(conn, today)
+    except sqlite3.Error:
+        owed = []
+    for r in owed:
+        if r["when"] not in ("overdue", "due_soon"):
+            continue
+        what = f"invoice {r['invoice_number']}" if r.get("invoice_number") \
+            else f"bill #{r['id']}"
+        bills.append((
+            "bill", f"Pay {r['supplier']}: {what}", invoice_to_pay_note(r),
+            r["due_date"], "high" if r["when"] == "overdue" or r.get("iban_was") else "normal"))
+    found.extend(take("bill", bills))
 
     return found, dropped
 
@@ -119973,6 +124781,7 @@ def send_backup_email(to_address, zip_bytes, filename, note=""):
             "from": RESEND_FROM, "to": [to_address],
             "subject": "Château de Gudanes — automated backup",
             "text": note or "Attached: a full backup of the database and uploaded files.",
+            "headers": dict(APP_MAIL_HEADERS),
             "attachments": [{
                 "filename": filename,
                 "content": base64.b64encode(zip_bytes).decode("ascii"),
@@ -119997,6 +124806,8 @@ def send_backup_email(to_address, zip_bytes, filename, note=""):
         msg["Subject"] = "Château de Gudanes — automated backup"
         msg["From"] = SMTP_FROM
         msg["To"] = to_address
+        for name, value in APP_MAIL_HEADERS.items():
+            msg[name] = value
         msg.set_content(note or "Attached: a full backup of the database and uploaded files.")
         msg.add_attachment(zip_bytes, maintype="application", subtype="zip", filename=filename)
         context = ssl.create_default_context()
@@ -124469,6 +129280,11 @@ INBOX_NEVER_FLAG_DEFAULT = "\n".join((
 )) + "\n"
 # The app's own letters come from here (RESEND_FROM's domain is added to it).
 APP_MAIL_DOMAINS = ("send.chateaugudanes.com",)
+# And every letter it sends says so in a header of its own (9 Dec 2026), so
+# whatever reads the house's mail -- the invoice reader first -- can leave the
+# app's own letters alone by a fact rather than a guess at the sender.
+APP_MAIL_HEADER = "X-Gudanes-Sent-By"
+APP_MAIL_HEADERS = {APP_MAIL_HEADER: "app"}
 # Why the app closed a flag nobody ticked off: (after a number, on the flag).
 INBOX_CLOSE_REASONS = {
     "mailing": ("from a mailing list or newsletter", "a mailing list or newsletter"),
@@ -132300,6 +137116,27 @@ def get_calendar_graph_token():
 def graph_send(method, path, token, body=None, headers=None):
     """POST, PATCH or DELETE against Graph: (status, parsed body or None,
     Microsoft's words on failure or None). Never raises."""
+    return _graph_write(method, path, token, body, headers)
+
+
+# What the invoice reader may write into a mailbox, and nothing else: an
+# email's categories, a move into a folder, a folder made, the category list.
+GRAPH_MAILBOX_WRITES = re.compile(
+    r"/users/[^/]+/(?:messages/[^/]+(?:/move)?|mailFolders(?:/[^/]+/childFolders)?"
+    r"|outlook/masterCategories)")
+
+
+def graph_mailbox_write(method, path, token, body=None, headers=None):
+    """A write into the house's own mailbox, for the invoice reader: tag an
+    email, file it, make the folder or the green category. Refused for any
+    other address -- a calendar event most of all, which everybody who works
+    here reads. As graph_send otherwise."""
+    if not GRAPH_MAILBOX_WRITES.fullmatch(path or ""):
+        return 0, None, f"not a mailbox write: {path}"
+    return _graph_write(method, path, token, body, headers)
+
+
+def _graph_write(method, path, token, body=None, headers=None):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = Request(f"{GRAPH_BASE_URL}{path}", data=data, method=method,
                   headers={**(headers or {}), "Authorization": f"Bearer {token}",
@@ -133495,6 +138332,14 @@ AUTOMATION_JOBS = [
     # it is not behind this list; this is the check on that pass's record.
     ("house_calendar_reconcile", "automation_house_calendar_enabled", None, 24 * 3600,
      run_house_calendar_reconcile_job),
+    # Hourly: the bank lines read from Pennylane, so a receipt photographed
+    # before its payment reached the bank finds it when it does (9 Dec 2026).
+    ("receipt_bank_sync", "automation_receipt_bank_sync_enabled", None, 3600,
+     run_receipt_bank_sync_job),
+    # Hourly: the invoice inboxes read for new invoices, and the emails whose
+    # invoices are in Pennylane tagged and filed (9 Dec 2026).
+    ("receipt_mail", "automation_receipt_mail_enabled", None, 3600,
+     run_receipt_mail_job),
     ("photo_mirror", "automation_photo_mirror_enabled", None, 3600,
      run_photo_mirror_job),
 ]
@@ -134082,6 +138927,18 @@ AUTOMATION_SWITCHES = [
      "label": "Check the front door lock",
      "what": "Every half hour, asks the lock whether it can be reached and how its "
              "batteries are. Never opens it."},
+    {"key": "automation_receipt_bank_sync_enabled", "job": "receipt_bank_sync",
+     "runs": ("run_receipt_bank_sync_job",), "group": "records", "reaches": (),
+     "label": "Read the bank lines from Pennylane",
+     "what": "Hourly, so each receipt photographed on a phone is matched to its card "
+             "payment when the payment reaches the bank. Only reads."},
+    {"key": "automation_receipt_mail_enabled", "job": "receipt_mail",
+     "runs": ("run_receipt_mail_job",), "group": "records", "reaches": (),
+     "label": "Read invoices from the inboxes",
+     "what": "Hourly, the accounts inbox is read for invoices and receipts, which join the "
+             "photographed ones on their way to Pennylane. Leaves the app's own mail alone, "
+             "and tags each email green once its invoice is in Pennylane. Nothing is sent. "
+             "Off until it is ticked on the Receipts page."},
     {"key": "automation_photo_mirror_enabled", "job": "photo_mirror",
      "runs": ("run_photo_mirror_job",), "group": "records", "reaches": (),
      "label": "Keep the house's own copy of the site's photographs",
@@ -136065,7 +140922,7 @@ def claude_configured():
     return bool(ANTHROPIC_API_KEY)
 
 
-def claude_structured(client, *, schema, **request):
+def claude_structured(client, *, schema, effort=None, **request):
     """One call that answers in JSON. (dict, None), or (None, why it did not).
 
     THE ANSWER IS IN THE TEXT. messages.parse() fills `parsed_output` only
@@ -136084,9 +140941,13 @@ def claude_structured(client, *, schema, **request):
     JSON when the model finished -- so a refusal or a cut-off answer is named
     as one rather than read as an empty reply.
     """
-    response = client.messages.create(
-        output_config={"format": {"type": "json_schema", "schema": schema}},
-        **request)
+    request = dict(request, output_config={"format": {"type": "json_schema", "schema": schema}})
+    if effort:
+        # How hard the model thinks before it answers, low to max. The receipts
+        # reader asks for more than the default, because a misread total is
+        # the owner's money.
+        request["output_config"]["effort"] = effort
+    response = client.messages.create(**request)
     stop = getattr(response, "stop_reason", None)
     if stop == "refusal":
         return None, "the model declined"
@@ -138450,6 +143311,103 @@ def payables_ageing(conn, today=None):
             "total": round(sum(totals.values()), 2)}
 
 
+# --- invoices to pay (9 Dec 2026) --------------------------------------------
+#
+# Every supplier invoice the house still owes, soonest due first, with what is
+# needed to pay it: the amount, the IBAN and the reference printed on the
+# invoice. The list is payables_ageing's -- the one definition of what the
+# house owes, which Money Ahead and the Expenses page count too -- so a bill
+# read off a photograph or an email and a bill somebody typed in are on it the
+# same way. Paying it is the owner's, at the bank; marking it paid here takes
+# it off, and a bill sent to Pennylane is also marked paid by itself when its
+# payment is matched there.
+
+INVOICE_DUE_SOON_DAYS = 7
+# How a bill is paid, in the owner's words, for the receipt's page and form.
+RECEIPT_PAYMENT_WORDS = {"to_pay": "Still to pay, by transfer",
+                         "direct_debit": "Taken by direct debit",
+                         "paid": "Already paid when it was bought"}
+INVOICE_WHEN_WORDS = {"overdue": "Overdue", "due_soon": "Due this week",
+                      "not_yet_due": "Due later", "no_date": "No due date"}
+
+
+def receipt_owed_bill(snap_id):
+    """The bill a receipt put on the list of what is owed, if it did."""
+    conn = get_db()
+    row = conn.execute("SELECT id, status, paid_at, paid_reference FROM expenses "
+                       "WHERE receipt_snap_id = ? ORDER BY id DESC LIMIT 1",
+                       (snap_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def iban_spaced(iban):
+    """An IBAN in fours, as it is read out over the telephone."""
+    clean = re.sub(r"\s+", "", iban or "").upper()
+    return " ".join(clean[i:i + 4] for i in range(0, len(clean), 4))
+
+
+def invoices_to_pay_rows(conn, today=None):
+    """What the house owes, each bill as a dict with when it is due in words
+    and, for one that came in as a receipt, the IBAN, the reference and
+    whether the IBAN is not the one the same supplier gave last time."""
+    day = today or house_today()
+    ageing = payables_ageing(conn, day)
+    snaps = {}
+    ids = [r["receipt_snap_id"] for rows in ageing["buckets"].values() for r in rows
+           if "receipt_snap_id" in r.keys() and r["receipt_snap_id"]]
+    if ids:
+        marks = ",".join("?" * len(ids))
+        snaps = {s["id"]: s for s in conn.execute(
+            f"""SELECT id, iban, iban_was, payment_ref, mail_box, pl_invoice_id, source
+                  FROM receipt_snaps WHERE id IN ({marks})""", ids).fetchall()}
+    out = []
+    for when, rows in ageing["buckets"].items():
+        for r in rows:
+            row = dict(r)
+            snap = snaps.get(row.get("receipt_snap_id"))
+            due = parse_date(row["due_date"]) if row.get("due_date") else None
+            row.update({
+                "when": when, "when_words": INVOICE_WHEN_WORDS[when],
+                "days": (due - day).days if due else None,
+                "supplier": row.get("vendor_display") or row.get("vendor_name") or "A supplier",
+                "iban": iban_spaced(snap["iban"]) if snap and snap["iban"] else None,
+                "iban_was": iban_spaced(snap["iban_was"]) if snap and snap["iban_was"] else None,
+                "payment_ref": snap["payment_ref"] if snap else None,
+                "snap_id": snap["id"] if snap else None,
+                "came_by": ("email" if snap and snap["source"] == "mail"
+                            else "receipt" if snap else "typed"),
+            })
+            out.append(row)
+    return out
+
+
+def invoices_to_pay_summary(rows):
+    """{when: (count, total)} and the IBAN changes, for the owner home and tasks."""
+    out = {k: [0, 0.0] for k in INVOICE_WHEN_WORDS}
+    for r in rows:
+        out[r["when"]][0] += 1
+        out[r["when"]][1] = round(out[r["when"]][1] + float(r["amount"] or 0), 2)
+    return out
+
+
+def invoice_to_pay_note(r):
+    """What a task about one bill says: everything needed to pay it."""
+    parts = [f"{money(r['amount'])} to {r['supplier']}"
+             + (f", invoice {r['invoice_number']}" if r.get("invoice_number") else "")
+             + (f", due {format_date_short(r['due_date'])}" if r.get("due_date") else "") + "."]
+    if r.get("iban"):
+        parts.append(f"IBAN {r['iban']}" + (f", reference {r['payment_ref']}"
+                                             if r.get("payment_ref") else "") + ".")
+    if r.get("iban_was"):
+        parts.append(f"THE IBAN IS NOT THE ONE {r['supplier'].upper()} GAVE LAST TIME "
+                     f"({r['iban_was']}). Ring them on a number you already have before "
+                     "paying: a changed IBAN is how invoice fraud is done.")
+    parts.append("Mark it paid on Invoices to pay once it is paid; one sent to Pennylane "
+                 "is marked by itself when its payment is matched there.")
+    return " ".join(parts) + "\n\nAdmin → Invoices to pay."
+
+
 # What the card processor charges. Left empty on purpose: a fee figure the
 # house did not type is a guess, and a guessed cost of sale is worse than an
 # empty page because it gets quoted.
@@ -138874,7 +143832,7 @@ def pennylane_import_supplier_invoice(*, file_attachment_id, supplier_id, date, 
         "date": date, "deadline": deadline or date, "currency": currency,
         "currency_amount": money(amount),
         "currency_amount_before_tax": money(float(amount or 0) - float(tax or 0)),
-        "currency_tax": money(tax), "invoice_lines": lines,
+        "currency_tax": money(tax), "invoice_lines": pennylane_lines_with_accounts(lines),
     }
     if invoice_number:
         body["invoice_number"] = invoice_number
@@ -138906,7 +143864,7 @@ def pennylane_import_customer_invoice(*, customer_id, date, deadline, amount, ta
         "currency": currency,
         "currency_amount": money(amount),
         "currency_amount_before_tax": money(float(amount or 0) - float(tax or 0)),
-        "currency_tax": money(tax), "invoice_lines": lines,
+        "currency_tax": money(tax), "invoice_lines": pennylane_lines_with_accounts(lines),
     }
     if invoice_number:
         body["invoice_number"] = invoice_number
@@ -138951,9 +143909,67 @@ def pennylane_already_sent(conn, kind, source_id):
     return row
 
 
+# Pennylane's codes for the French rates (9 Dec 2026). Not a formula: the
+# one this replaced wrote 5.5% as FR_055, 2.1% as FR_021 and nothing as FR_000,
+# none of which Pennylane has, so every line at those rates was refused. Its
+# reference has FR_55, FR_21, and "exempt" for no VAT.
+PENNYLANE_FR_VAT = ((20.0, "FR_200"), (10.0, "FR_100"), (8.5, "FR_85"), (5.5, "FR_55"),
+                    (2.1, "FR_21"))
+
+
 def pennylane_vat_code(rate):
-    """Pennylane's code for a French VAT rate. 20 -> FR_200, 10 -> FR_100."""
-    return f"FR_{int(round(float(rate or 0) * 10)):03d}"
+    """Pennylane's code for a French VAT rate: 20 -> FR_200, 5.5 -> FR_55,
+    2.1 -> FR_21, none -> exempt. A rate France does not have goes as "mixed",
+    for the accountant, rather than as a code Pennylane refuses."""
+    r = round(float(rate or 0), 2)
+    if r == 0:
+        return "exempt"
+    return next((code for known, code in PENNYLANE_FR_VAT if abs(r - known) < 0.05), "mixed")
+
+
+def pennylane_vat_code_for(gross, tax):
+    """The code for a line from its figures: the rate its VAT is of its amount
+    before VAT, when that is a French rate within half a point; "mixed" when it
+    is none (a till that mixes rates); "exempt" when there is no VAT."""
+    gross, tax = float(gross or 0), float(tax or 0)
+    if tax <= 0:
+        return "exempt"
+    net = gross - tax
+    if net <= 0:
+        return "mixed"
+    rate = tax / net * 100
+    return next((code for known, code in PENNYLANE_FR_VAT if abs(rate - known) <= 0.5),
+                "mixed")
+
+
+def pennylane_lines_with_accounts(lines):
+    """Lines as Pennylane takes them. The house names an account by its number
+    in the chart (606300); Pennylane's import takes only the account's own id
+    and refuses a line carrying anything else. So the number is looked up in
+    the chart read from Pennylane and sent as its id -- or, when the chart has
+    no such account, left off, for the accountant to file, rather than
+    refusing the whole invoice. A number written with trailing zeros (606300
+    for 6063) is found too."""
+    numbers = {str(ln["ledger_account_number"]) for ln in lines
+               if ln.get("ledger_account_number")}
+    ids = {}
+    if numbers:
+        wanted = numbers | {n.rstrip("0") for n in numbers if len(n.rstrip("0")) >= 3}
+        conn = get_db()
+        marks = ",".join("?" * len(wanted))
+        ids = {r["number"]: r["pennylane_id"] for r in conn.execute(
+            f"SELECT number, pennylane_id FROM pennylane_accounts WHERE number IN ({marks}) "
+            "AND pennylane_id IS NOT NULL", tuple(wanted)).fetchall()}
+        conn.close()
+    out = []
+    for ln in lines:
+        ln = dict(ln)
+        number = str(ln.pop("ledger_account_number", None) or "")
+        found = ids.get(number) or ids.get(number.rstrip("0"))
+        if number and found and "ledger_account_id" not in ln:
+            ln["ledger_account_id"] = int(found)
+        out.append(ln)
+    return out
 
 
 def booking_pennylane_lines(conn, statement):
@@ -143352,6 +148368,9 @@ def start_background_work():
     # The house calendar keeps up on its own clock: every thirty seconds, so a
     # change is in everybody's Outlook within a minute. A no-op until set up.
     threading.Thread(target=house_calendar_loop, daemon=True).start()
+    # The receipts from a phone, one at a time as they arrive: a backlog of
+    # hundreds must not hold the automation list behind it.
+    threading.Thread(target=receipt_worker_loop, daemon=True, name="receipt-worker").start()
 
 
 if __name__ == "__main__":

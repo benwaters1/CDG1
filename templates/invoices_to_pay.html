@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Invoices to pay{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>Invoices to pay</h1>
+  <div class="filter-bar">
+    <a href="{{ url_for('admin_receipts') }}" class="btn-ghost">Receipts</a>
+    <a href="{{ url_for('expenses') }}" class="btn-ghost">Expenses &amp; invoices</a>
+  </div>
+</div>
+<p class="page-intro">Every supplier invoice the house still owes, soonest due first, with the IBAN and the reference
+  printed on it. Pay it at the bank, then mark it paid here. One already in Pennylane is marked paid by itself when its
+  payment is matched there. An IBAN in red is not the one the same supplier gave last time: ring them on a number you
+  already have before paying into it.</p>
+
+{% with cells = overview %}{% include "_overview_band.html" %}{% endwith %}
+
+{% include "_list_toolbar.html" %}
+{% if not rows %}
+<div class="empty-state">
+  {% if lv.filtered %}No invoice matches that. <a href="{{ url_for('invoices_to_pay') }}">Show all {{ lv.total }}</a>
+  {% else %}Nothing is owed. Every supplier invoice the house has is paid.{% endif %}
+</div>
+{% else %}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead><tr>
+      <th scope="col">Supplier</th>
+      <th scope="col">Due</th>
+      <th scope="col" class="num">Amount</th>
+      <th scope="col">Pay to</th>
+      <th scope="col">Mark paid</th>
+    </tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <th scope="row">{{ r.supplier }}
+          {% if r.invoice_number %}<br><span class="upload-hint">Invoice {{ r.invoice_number }}</span>{% endif %}
+          <br>{% if r.snap_id %}<a href="{{ url_for('admin_receipt', snap_id=r.snap_id) }}" class="small-link">The invoice</a>
+          {% else %}<a href="{{ url_for('view_expense_file', expense_id=r.id) }}" class="small-link">The invoice</a>{% endif %}
+        </th>
+        <td>
+          <span class="mini-status status-{{ 'overdue' if r.when == 'overdue' else ('pending' if r.when == 'due_soon' else 'confirmed') }}">{{ r.when_words }}</span>
+          {% if r.due_date %}<br>{{ r.due_date|date_short }}
+            {% if r.days is not none %}<span class="upload-hint">{% if r.days < 0 %}{{ -r.days }} day{{ '' if r.days == -1 else 's' }} late{% elif r.days == 0 %}today{% else %}in {{ r.days }} day{{ '' if r.days == 1 else 's' }}{% endif %}</span>{% endif %}
+          {% endif %}
+        </td>
+        <td class="num">{{ r.amount|money }}</td>
+        <td>
+          {% if r.iban %}<span{% if r.iban_was %} style="color:var(--danger);"{% endif %}>{{ r.iban }}</span>
+            {% if r.iban_was %}<br><strong style="color:var(--danger);">Not the IBAN {{ r.supplier }} gave last time ({{ r.iban_was }}).</strong>{% endif %}
+          {% else %}<span class="upload-hint">No IBAN read off it</span>{% endif %}
+          {% if r.payment_ref %}<br><span class="upload-hint">Reference</span> {{ r.payment_ref }}{% endif %}
+        </td>
+        <td>
+          <form method="post" action="{{ url_for('decide_expense', expense_id=r.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="status" value="paid">
+            <input type="hidden" name="next" value="to_pay">
+            <label class="visually-hidden" for="ref-{{ r.id }}">Payment reference for {{ r.supplier }}</label>
+            <input id="ref-{{ r.id }}" type="text" name="paid_reference" placeholder="Bank reference, if any" maxlength="120" aria-label="Bank reference for the payment to {{ r.supplier }}">
+            <button type="submit" class="btn-mini">Paid</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% with lv = lv %}{% include "_list_pager.html" %}{% endwith %}
+{% endif %}
+
+{% endblock %}

@@ -241,12 +241,33 @@ def run():
     vat = m.tax_rate(conn, "vat_food") or 20.0
     plain = _expense("Plain", amount=120.0)
     lines = m._expense_pennylane_lines(conn, _get(plain["id"]))
+    total, tax = m._expense_pennylane_figures(conn, _get(plain["id"]))
     conn.close()
-    gross = sum(float(l["currency_amount"]) + float(l["currency_tax"]) for l in lines)
+    # A line's currency_amount is its TOTAL, VAT included, in Pennylane's
+    # reference, and the lines must come to the invoice's. Until 9 Dec 2026
+    # this checked net plus tax -- the shape of the fault, not of the fix:
+    # every line went at its amount before VAT and Pennylane refused it.
+    gross = sum(float(l["currency_amount"]) for l in lines)
+    line_vat = sum(float(l["currency_tax"]) for l in lines)
     s.check("a cost with nothing stocked becomes one line", len(lines) == 1,
             detail=str(len(lines)))
-    s.check("and its net plus tax is the invoice total", abs(gross - 120.0) < 0.02,
+    s.check("and its line is the invoice total, VAT included", abs(gross - 120.0) < 0.005,
             detail=f"{gross:.2f} vs 120.00")
+    s.check("with the invoice's VAT beside it, not a second guess at it",
+            abs(line_vat - tax) < 0.005 and total == 120.0,
+            detail=f"{line_vat:.2f} vs {tax:.2f}")
+    s.check("at a VAT code Pennylane has",
+            all(l["vat_rate"] in ("FR_200", "FR_100", "FR_55", "FR_21", "exempt", "mixed")
+                for l in lines), detail=str([l["vat_rate"] for l in lines]))
+    # A supplier who charges no VAT (a micro-entreprise, "TVA non applicable,
+    # art. 293 B"). Pennylane has no FR_000: the code for it is "exempt", and
+    # until 9 Dec 2026 every such invoice was refused for the code alone.
+    conn = db()
+    no_vat = m._expense_pennylane_lines(conn, _get(plain["id"]), total=120.0, tax=0.0)
+    conn.close()
+    s.check("a supplier who charges no VAT goes as exempt, never as a code Pennylane lacks",
+            [l["vat_rate"] for l in no_vat] == ["exempt"]
+            and float(no_vat[0]["currency_tax"]) == 0.0, detail=str(no_vat))
 
     # Now with stock behind it: the classification already done here is what
     # the accountant receives.
@@ -266,14 +287,48 @@ def run():
     conn.commit()
     lines = m._expense_pennylane_lines(conn, _get(stocked["id"]))
     conn.close()
-    gross = sum(float(l["currency_amount"]) + float(l["currency_tax"]) for l in lines)
+    gross = sum(float(l["currency_amount"]) for l in lines)
     s.check("the stock line carries the item's ledger code",
             any(l.get("ledger_account_number") == "606100" for l in lines),
             detail=str([l.get("ledger_account_number") for l in lines]))
     s.check("what stock did not cover goes on a balancing line", len(lines) == 2,
             detail=str([l["label"] for l in lines]))
-    s.check("and the lines still come to the invoice total",
-            abs(gross - 240.0) < 0.02, detail=f"{gross:.2f} vs 240.00")
+    s.check("and the lines still come to the invoice total, to the cent",
+            abs(gross - 240.0) < 0.005, detail=f"{gross:.2f} vs 240.00")
+    s.check("each line's VAT less than its total",
+            all(0 <= float(l["currency_tax"]) < float(l["currency_amount"]) for l in lines),
+            detail=str([(l["currency_amount"], l["currency_tax"]) for l in lines]))
+
+    # The import turns the house's account number into the id Pennylane takes:
+    # its reference has no ledger_account_number, and refuses a line with one.
+    sent = []
+    real_request = m._pennylane_request
+    m._pennylane_request = lambda method, path, **kw: (sent.append(kw.get("json_body")) or
+                                                       (True, {"id": "inv_stand_in"}))
+    conn = db()
+    known = conn.execute("SELECT number, pennylane_id FROM pennylane_accounts "
+                         "WHERE pennylane_id IS NOT NULL AND number LIKE '6%' LIMIT 1").fetchone()
+    conn.close()
+    try:
+        m.pennylane_import_supplier_invoice(
+            file_attachment_id=1, supplier_id=2, date="2026-12-01", deadline="2026-12-31",
+            amount=12.0, tax=2.0,
+            lines=[{"currency_amount": "6.00", "currency_tax": "1.00", "vat_rate": "FR_200",
+                    "ledger_account_number": known["number"] if known else "699999"},
+                   {"currency_amount": "6.00", "currency_tax": "1.00", "vat_rate": "FR_200",
+                    "ledger_account_number": "000000"}])
+    finally:
+        m._pennylane_request = real_request
+    body_lines = sent[0]["invoice_lines"] if sent else []
+    s.check("no line goes to Pennylane with an account number it refuses",
+            sent and not any("ledger_account_number" in l for l in body_lines),
+            detail=str(body_lines))
+    s.check("an account in the chart goes as its Pennylane id",
+            not known or body_lines[0].get("ledger_account_id") == int(known["pennylane_id"]),
+            detail=str(body_lines[:1]))
+    s.check("and one the chart lacks goes with none, for the accountant",
+            len(body_lines) == 2 and "ledger_account_id" not in body_lines[1],
+            detail=str(body_lines[1:]))
 
     # And when stock accounts for all of it, no balancing line is invented.
     exact = _expense("Exact", amount=round(100 * (1 + vat / 100), 2))
@@ -284,7 +339,8 @@ def run():
     lines = m._expense_pennylane_lines(conn, _get(exact["id"]))
     conn.close()
     s.check("a fully stocked invoice gets no spurious extra line", len(lines) == 1,
-            detail=str([l["label"] for l in lines]))
+            detail=str([(l["label"], l["currency_amount"], l["currency_tax"]) for l in lines])
+            + f" for an invoice of {exact['amount']}")
 
     s.section("Scanning without a scanner")
     conn = db()

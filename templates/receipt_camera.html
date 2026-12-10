@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+{#
+  THE CAMERA LINK'S PAGE (9 Dec 2026). One button, for somebody who does not
+  want an app: the whole screen is the button, and one tap opens the camera.
+  (iOS will not open a camera without a tap, so one tap is the least there
+  can be.) Several receipts in one photograph are fine -- till receipts and A4
+  invoices side by side -- and the house cuts them apart. On a computer the
+  same link takes photographs and PDFs dropped anywhere on the page.
+
+  Everything after the tap happens without her: the photograph is made
+  smaller here, kept on the phone until the house has it (IndexedDB, so a
+  photograph taken in the cellar with no signal goes when the signal comes
+  back, even if the page was closed), and then the list underneath says what
+  became of it in a sentence. One the house cannot read is said to be so the
+  moment it knows, at the top, with a button to take it again; the retake
+  replaces it. It never shows a bank line or a figure the house did not read
+  off her own photograph.
+
+  Standalone, not public_base.html or base.html: no header, no menu, nothing
+  to tap by mistake.
+#}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Receipts">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#2f3b2f">
+<title>Receipts</title>
+<link rel="manifest" href="{{ url_for('receipt_camera_manifest', token=token) }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='receipts-icon-180.png') }}">
+<link rel="icon" href="{{ url_for('static', filename='receipts-icon-192.png') }}">
+<style>
+  :root { --cream: #f6f1e7; --ink: #2a2a26; --green: #2f3b2f; --soft: #6b6a60; --line: #e2d9c6;
+    --red: #9c3d29; }
+  * { box-sizing: border-box; }
+  /* A rule giving an element its own display (.pick is a block) beats the
+     browser's [hidden], so "hidden" did nothing on it. */
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--cream); color: var(--ink);
+    font: 19px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%; }
+  main { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+    max-width: 640px; margin: 0 auto;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+  .shoot { flex: 1 0 auto; min-height: 52vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px; text-align: center;
+    background: var(--green); color: #fff; border-radius: 28px; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; user-select: none; padding: 24px; }
+  .shoot:active { transform: scale(0.985); background: #26311f; }
+  .shoot svg { width: 112px; height: 112px; }
+  .shoot strong { font-size: 30px; line-height: 1.2; font-weight: 650; }
+  .shoot span { font-size: 18px; opacity: 0.88; max-width: 22em; }
+  input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .pick { display: block; margin: 14px auto 0; padding: 14px 18px; font-size: 18px;
+    color: var(--green); background: transparent; border: 2px solid var(--green);
+    border-radius: 14px; text-align: center; cursor: pointer; width: 100%; }
+  .note { margin: 14px 0 0; padding: 14px 16px; border-radius: 14px; background: #fff;
+    border: 1px solid var(--line); font-size: 17px; }
+  .note b { display: block; margin-bottom: 4px; }
+  .note button.quiet-btn { margin-top: 8px; font: inherit; font-size: 16px; color: var(--soft);
+    background: none; border: 0; padding: 6px 0; text-decoration: underline; }
+  .stopped { background: #fbe9e4; border-color: #e7b8aa; }
+  .retake-card { margin: 0 0 14px; padding: 18px; border-radius: 18px;
+    background: #fbe9e4; border: 2px solid var(--red); color: var(--ink); }
+  .retake-card b { display: block; font-size: 22px; color: var(--red); margin-bottom: 6px; }
+  .retake-card label { display: block; margin-top: 12px; padding: 16px; border-radius: 14px;
+    background: var(--red); color: #fff; font-size: 20px; font-weight: 650; text-align: center;
+    cursor: pointer; }
+  h2 { font-size: 17px; font-weight: 600; color: var(--soft); margin: 22px 0 8px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 12px; padding: 12px 0;
+    border-bottom: 1px solid var(--line); font-size: 18px; }
+  li img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; flex: none; }
+  li .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; background: #c9a646; }
+  li.done .dot { background: #4f7a4a; }
+  li.check .dot, li.failed .dot, li.retake .dot { background: var(--red); }
+  li.retake { color: var(--red); }
+  li.sending .dot, li.reading .dot { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  .got { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; background: rgba(47, 59, 47, 0.96); color: #fff;
+    font-size: 34px; font-weight: 650; text-align: center; padding: 24px; z-index: 5; }
+  .got.on { display: flex; }
+  .got span { font-size: 19px; font-weight: 400; opacity: 0.9; }
+  .drop { position: fixed; inset: 12px; display: none; align-items: center; justify-content: center;
+    border: 4px dashed #fff; border-radius: 28px; background: rgba(47, 59, 47, 0.92); color: #fff;
+    font-size: 30px; font-weight: 650; z-index: 6; pointer-events: none; }
+  body.dragging .drop { display: flex; }
+  .quiet { color: var(--soft); font-size: 16px; margin: 10px 0 0; }
+  @media (pointer: fine) { .shoot { min-height: 40vh; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="retake-card" id="retake" role="alert" hidden>
+    <b>Could not read that one</b>
+    <span id="retake-words">Please take it again: flat, in good light, all of it in the picture.</span>
+    <label for="cam" id="retake-go">Take it again</label>
+  </div>
+
+  <label class="shoot" for="cam" id="shoot">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.8l1.4-2h6.6l1.4 2h1.8A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/>
+      <circle cx="12" cy="13" r="4"/>
+    </svg>
+    <strong id="shoot-words">Take a photo of a receipt</strong>
+    <span id="shoot-hint">Several at once is fine: lay them side by side, flat, none on top of another.</span>
+  </label>
+  <input type="file" id="cam" accept="image/*" capture="environment">
+  <label class="pick" for="pick" id="pick-words">Choose photos already taken</label>
+  <input type="file" id="pick" accept="image/*,application/pdf" multiple>
+
+  <div class="note" id="home-hint" hidden>
+    <b>Keep this on your home screen</b>
+    Tap the Share button <span aria-hidden="true">(the square with an arrow)</span>, then
+    <em>Add to Home Screen</em>. Then it is one tap from the home screen, every time.
+    <br><button type="button" class="quiet-btn" id="home-hint-off">Not now</button>
+  </div>
+  <div class="note stopped" id="stopped" hidden>
+    <b>This link has been switched off.</b>
+    Ask {{ who }} for a new one. Photographs not yet sent are kept on this phone.
+  </div>
+
+  <h2 id="list-head" hidden>Your receipts</h2>
+  <ul id="list"></ul>
+  <p class="quiet" id="list-foot" hidden>Each one is read, filed and sent to {{ who }} by itself.
+    Nothing else to do.</p>
+</main>
+
+<div class="got" id="got" role="status" aria-live="assertive">
+  Got it ✓<span id="got-sub">Reading it now.</span>
+</div>
+<div class="drop" aria-hidden="true">Drop them here</div>
+
+<script>
+(function () {
+  "use strict";
+  var PHOTO_URL = {{ url_for('receipt_camera_photo', token=token)|tojson }};
+  var RECENT_URL = {{ url_for('receipt_camera_recent', token=token)|tojson }};
+  // Room for several receipts in one photograph: each is cut out of this,
+  // so it is kept bigger than one receipt would need.
+  var MAX_SIDE = 3200;
+  var DB = "gudanes-receipts", STORE = "queue";
+  var list = document.getElementById("list");
+  var sending = false, stopped = false, retryTimer = null;
+  var local = {};      // queue id -> {thumb, state, words}
+  var server = [];     // what the house says about this phone's photographs
+  var replacing = null, retakeShownFor = null, retakeDone = {};
+  try { retakeDone = JSON.parse(sessionStorage.getItem("receipts-retaken") || "{}"); } catch (e) {}
+
+  // --- on a computer: drop them anywhere, and say so ---
+  var computer = window.matchMedia && window.matchMedia("(pointer: fine)").matches &&
+    !("ontouchstart" in window);
+  if (computer) {
+    document.getElementById("shoot-words").textContent = "Drop receipts here, or click to choose";
+    document.getElementById("shoot-hint").textContent =
+      "Photographs or PDFs, as many as you like. Several receipts in one photograph is fine.";
+    document.getElementById("shoot").setAttribute("for", "pick");
+    document.getElementById("retake-go").setAttribute("for", "pick");
+    document.getElementById("pick-words").hidden = true;
+  }
+  var depth = 0;
+  window.addEventListener("dragenter", function (e) { e.preventDefault(); depth += 1; document.body.classList.add("dragging"); });
+  window.addEventListener("dragleave", function () { depth = Math.max(0, depth - 1); if (!depth) document.body.classList.remove("dragging"); });
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) {
+    e.preventDefault(); depth = 0; document.body.classList.remove("dragging");
+    if (e.dataTransfer && e.dataTransfer.files) take(e.dataTransfer.files);
+  });
+
+  // --- the queue, kept on the phone until the house has each photograph ---
+  function db() {
+    return new Promise(function (ok, no) {
+      if (!window.indexedDB) { no(new Error("no storage")); return; }
+      var req = indexedDB.open(DB, 1);
+      req.onupgradeneeded = function () {
+        req.result.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
+      };
+      req.onsuccess = function () { ok(req.result); };
+      req.onerror = function () { no(req.error); };
+    });
+  }
+  function tx(mode, fn) {
+    return db().then(function (d) {
+      return new Promise(function (ok, no) {
+        var t = d.transaction(STORE, mode), out = fn(t.objectStore(STORE));
+        t.oncomplete = function () { ok(out && out.result !== undefined ? out.result : out); };
+        t.onerror = function () { no(t.error); };
+      });
+    });
+  }
+  var memory = [], memoryId = 0;   // only if the phone will not keep anything
+  function enqueue(blob, name, replaces) {
+    var item = { blob: blob, name: name, replaces: replaces || null, added: Date.now() };
+    return tx("readwrite", function (s) { return s.add(item); })
+      .catch(function () { memoryId += 1; item.id = "m" + memoryId; memory.push(item); return item.id; });
+  }
+  function oldest() {
+    if (memory.length) return Promise.resolve(memory[0]);
+    return tx("readonly", function (s) { return s.getAll(); })
+      .then(function (all) { return (all && all[0]) || null; })
+      .catch(function () { return null; });
+  }
+  function forget(id) {
+    if (typeof id === "string") { memory = memory.filter(function (m) { return m.id !== id; }); return Promise.resolve(); }
+    return tx("readwrite", function (s) { return s.delete(id); }).catch(function () {});
+  }
+  function waiting() {
+    return tx("readonly", function (s) { return s.getAll(); })
+      .then(function (all) { return (all || []).concat(memory); })
+      .catch(function () { return memory.slice(); });
+  }
+
+  // --- making it smaller here, so it goes on one bar of signal ---
+  function shrink(file) {
+    if (file.type === "application/pdf") return Promise.resolve(file);
+    return new Promise(function (ok) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, MAX_SIDE / Math.max(w, h));
+        var c = document.createElement("canvas");
+        c.width = Math.round(w * k); c.height = Math.round(h * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { ok(b || file); }, "image/jpeg", 0.86);
+      };
+      // A photograph this browser cannot draw goes as it was taken; the
+      // house can open more kinds than a phone's browser can.
+      img.onerror = function () { URL.revokeObjectURL(url); ok(file); };
+      img.src = url;
+    });
+  }
+
+  // --- sending, one at a time, again and again until it has gone ---
+  function pump() {
+    if (sending || stopped) return;
+    sending = true;
+    oldest().then(function (item) {
+      if (!item) { sending = false; return; }
+      mark(item.id, "sending", "Sending…", item.blob);
+      var form = new FormData();
+      form.append("photo", item.blob, item.name || "receipt.jpg");
+      if (item.replaces) form.append("replaces", item.replaces);
+      fetch(PHOTO_URL, { method: "POST", body: form, credentials: "omit", cache: "no-store" })
+        .then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) {
+            return { status: r.status, body: body };
+          });
+        })
+        .then(function (res) {
+          sending = false;
+          if (res.status === 200) {
+            if (item.replaces) { retakeDone[item.replaces] = 1; saveRetaken(); }
+            forget(item.id).then(function () { drop(item.id); poll(true); pump(); });
+          } else if (res.status === 404) {
+            stopped = true;
+            document.getElementById("stopped").hidden = false;
+            mark(item.id, "check", "Kept on this phone: the link is switched off.");
+          } else if (res.status === 400) {
+            forget(item.id).then(function () {
+              mark(item.id, "failed", (res.body && res.body.error) || "That one could not be sent.");
+              pump();
+            });
+          } else {
+            later(item.id, (res.body && res.body.error) || "Waiting to send…");
+          }
+        })
+        .catch(function () { sending = false; later(item.id, "No signal. It goes by itself when there is."); });
+    });
+  }
+  function later(id, words) {
+    sending = false;
+    mark(id, "sending", words);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(pump, 15000);
+  }
+  window.addEventListener("online", function () { clearTimeout(retryTimer); pump(); });
+
+  function take(files) {
+    var chain = Promise.resolve(), n = 0, replaces = replacing;
+    replacing = null;
+    Array.prototype.forEach.call(files, function (file) {
+      var pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+      if (!pdf && !/^image\//.test(file.type || "image/")) return;
+      n += 1;
+      var thisReplaces = n === 1 ? replaces : null;
+      chain = chain.then(function () { return shrink(file); })
+        .then(function (blob) {
+          var name = pdf ? (file.name || "receipt.pdf") : "receipt.jpg";
+          return enqueue(blob, name, thisReplaces).then(function (id) {
+            mark(id, "sending", "Waiting to send…", pdf ? null : blob);
+          });
+        });
+    });
+    if (!n) return;
+    if (replaces) hideRetake();
+    flash(n);
+    chain.then(pump);
+  }
+  document.getElementById("cam").addEventListener("change", function (e) { take(e.target.files); e.target.value = ""; });
+  document.getElementById("pick").addEventListener("change", function (e) { take(e.target.files); e.target.value = ""; });
+
+  function flash(n) {
+    var got = document.getElementById("got");
+    document.getElementById("got-sub").textContent = n > 1 ? n + " sent. Reading them now." : "Reading it now.";
+    got.classList.add("on");
+    setTimeout(function () { got.classList.remove("on"); }, 1400);
+    if (!computer) document.getElementById("shoot-words").textContent = "Take another";
+  }
+
+  // --- the one it could not read: said at the top, at once, with the way out ---
+  function saveRetaken() { try { sessionStorage.setItem("receipts-retaken", JSON.stringify(retakeDone)); } catch (e) {} }
+  function showRetake(item) {
+    retakeShownFor = item.id;
+    document.getElementById("retake").hidden = false;
+    if (navigator.vibrate) { try { navigator.vibrate([120, 80, 120]); } catch (e) {} }
+  }
+  function hideRetake() { document.getElementById("retake").hidden = true; retakeShownFor = null; }
+  document.getElementById("retake-go").addEventListener("click", function () {
+    replacing = retakeShownFor;
+  });
+
+  // --- the list: this phone's photographs still going, then the house's word on each ---
+  function mark(id, state, words, blob) {
+    var it = local[id] || (local[id] = {});
+    it.state = state; it.words = words;
+    if (blob && !it.thumb) { try { it.thumb = URL.createObjectURL(blob); } catch (e) {} }
+    draw();
+  }
+  function drop(id) {
+    if (local[id] && local[id].thumb) { try { URL.revokeObjectURL(local[id].thumb); } catch (e) {} }
+    delete local[id]; draw();
+  }
+  function row(state, words, thumb) {
+    var li = document.createElement("li");
+    li.className = state;
+    if (thumb) { var im = document.createElement("img"); im.src = thumb; im.alt = ""; li.appendChild(im); }
+    else { var d = document.createElement("span"); d.className = "dot"; li.appendChild(d); }
+    var t = document.createElement("span"); t.textContent = words; li.appendChild(t);
+    return li;
+  }
+  function draw() {
+    list.textContent = "";
+    Object.keys(local).forEach(function (id) {
+      list.appendChild(row(local[id].state, local[id].words, local[id].thumb));
+    });
+    server.forEach(function (s) { list.appendChild(row(s.state, s.words)); });
+    var any = list.children.length > 0;
+    document.getElementById("list-head").hidden = !any;
+    document.getElementById("list-foot").hidden = !server.length;
+    var bad = server.filter(function (s) { return s.state === "retake" && !retakeDone[s.id]; })[0];
+    if (bad && retakeShownFor !== bad.id) showRetake(bad);
+    else if (!bad && retakeShownFor) hideRetake();
+  }
+  var pollTimer = null;
+  function poll(soon) {
+    clearTimeout(pollTimer);
+    if (document.hidden) return;
+    fetch(RECENT_URL, { credentials: "omit", cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 404) { stopped = true; document.getElementById("stopped").hidden = false; return null; }
+        return r.ok ? r.json() : null;
+      })
+      .then(function (body) {
+        if (body && body.items) { server = body.items; draw(); }
+        // Quickly while anything is being read, so "could not read it" comes
+        // while the receipt is still in her hand.
+        var busy = soon || Object.keys(local).length ||
+          server.some(function (s) { return s.state === "reading"; });
+        pollTimer = setTimeout(poll, busy ? 2500 : 30000);
+      })
+      .catch(function () { pollTimer = setTimeout(poll, 30000); });
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { poll(); pump(); } });
+
+  // --- on the home screen? If not, say how, once, on an iPhone ---
+  var standalone = window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  var apple = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var hintOff = false;
+  try { hintOff = localStorage.getItem("receipts-home-hint") === "off"; } catch (e) {}
+  if (apple && !standalone && !hintOff) document.getElementById("home-hint").hidden = false;
+  document.getElementById("home-hint-off").addEventListener("click", function () {
+    document.getElementById("home-hint").hidden = true;
+    try { localStorage.setItem("receipts-home-hint", "off"); } catch (e) {}
+  });
+
+  // Anything left from last time goes now.
+  waiting().then(function (all) {
+    all.forEach(function (item) {
+      mark(item.id, "sending", "Waiting to send…", /\.pdf$/i.test(item.name || "") ? null : item.blob);
+    });
+    pump();
+  });
+  poll();
+})();
+</script>
+</body>
+</html>

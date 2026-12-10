@@ -20,6 +20,12 @@ anthropic==0.122.0
 Pillow==12.3.0
 # iPhone photographs (HEIC), converted to JPEG on the way in by photo_master.
 pillow-heif==1.8.0
+# Receipts dropped as PDFs (9 Dec 2026): counting a scanned stack's pages,
+# cutting it into one PDF per receipt, and drawing a page as a picture.
+pypdfium2==5.15.2
+# An invoice that arrives as the email itself, not attached (9 Dec 2026): the
+# email drawn as a PDF, so it goes to Pennylane like any other invoice.
+reportlab==4.5.1
 # Booking.com's reservations statement downloads as an Excel 97 .xls file
 # (read_booking_com_statement); the standard library cannot read one.
 xlrd==2.0.2

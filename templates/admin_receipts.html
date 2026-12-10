@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}Receipts{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>Receipts</h1>
+  <div class="filter-bar">
+    <a href="{{ url_for('admin_receipts_missing') }}" class="btn-ghost">Bank lines without a receipt</a>
+    <a href="{{ url_for('admin_receipts_inbox') }}" class="btn-ghost">Invoices from the inboxes</a>
+    <a href="{{ url_for('invoices_to_pay') }}" class="btn-ghost">Invoices to pay</a>
+    <a href="#links" class="btn-ghost">Camera links</a>
+  </div>
+</div>
+<p class="page-intro">Photographed on a phone, read for the shop, the date and the total, filed on OneDrive,
+  and sent to Pennylane matched to its bank line. A receipt goes to Pennylane by itself only when one bank line has
+  exactly its total, near its date. One that does not is looked for again every hour for a few days, and then
+  emailed to accounts and listed here for you.</p>
+
+{% with cells = overview %}{% include "_overview_band.html" %}{% endwith %}
+
+<div class="detail-card">
+  <h2 class="section-heading">What is connected</h2>
+  {% for part in setup %}
+  <div class="mail-health__row">
+    <span class="mini-status status-{{ 'confirmed' if part.ok else 'pending' }}">{{ part.name }}</span>
+    <span>{{ part.said }}</span>
+  </div>
+  {% endfor %}
+  {% if pennylane_on %}
+  <form method="post" action="{{ url_for('admin_receipts_bank_sync') }}" class="filter-bar">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn-mini">Read the bank lines now</button>
+    <span class="upload-hint">They are read every hour by themselves.</span>
+  </form>
+  {% endif %}
+  {% if graph_on and settings.receipts_mail_on == '1' %}
+  <form method="post" action="{{ url_for('admin_receipts_mail_now') }}" class="filter-bar">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn-mini">Read the inboxes now</button>
+    <a href="{{ url_for('admin_receipts_inbox') }}" class="small-link">Every email it has looked at</a>
+  </form>
+  {% endif %}
+</div>
+
+<h2 class="section-heading">The receipts</h2>
+{% include "_list_toolbar.html" %}
+{% if not rows %}
+<div class="empty-state">
+  {% if lv.filtered %}No receipt matches that. <a href="{{ url_for('admin_receipts') }}">Show all {{ lv.total }}</a>
+  {% elif lv.total %}Nothing here needs you.
+  {% else %}No receipts yet. Make a camera link below and take the first one.{% endif %}
+</div>
+{% else %}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr><th scope="col">Shop</th><th scope="col">Date</th><th scope="col" class="num">Total</th>
+        <th scope="col">Where it is</th><th scope="col">Photographed</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <th scope="row"><a href="{{ url_for('admin_receipt', snap_id=r.id) }}">{{ r.vendor or 'Not read yet' }}</a>
+          {% if r.description %}<div class="upload-hint">{{ r.description }}</div>{% endif %}</th>
+        <td>{{ r.spent_on|date_short if r.spent_on else '—' }}</td>
+        <td class="num">{% if r.total %}{% if (r.currency or 'EUR') == 'EUR' %}{{ r.total|money }}{% else %}{{ '%.2f'|format(r.total) }} {{ r.currency }}{% endif %}{% else %}—{% endif %}</td>
+        <td><span class="mini-status status-{{ 'overdue' if r.needs else ('confirmed' if r.stage in ('in_pennylane', 'sent_no_line') else 'pending') }}">{{ r.stage_words }}</span>
+          {% if r.bank_label and r.stage in ('in_pennylane', 'sending') %}<div class="upload-hint">{{ r.bank_label }}</div>{% endif %}
+          {% if r.problem %}<div class="upload-hint">{{ r.problem }}</div>{% endif %}</td>
+        <td>{{ local_datetime_str(r.received_at) }}
+          {% if r.link_label %}<div class="upload-hint">{{ r.link_label }}</div>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% with lv = lv %}{% include "_list_pager.html" %}{% endwith %}
+{% endif %}
+
+<details class="detail-card">
+  <summary class="small-link">Photographs and PDFs already on this computer</summary>
+  <form method="post" action="{{ url_for('admin_receipts_upload') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="field-label" for="receipt-photos">Photographs or PDFs of receipts</label>
+    <input id="receipt-photos" type="file" name="photos" accept="image/*,application/pdf" multiple>
+    <p class="upload-hint">Several receipts in one photograph, or a scanned stack in one PDF, are split into one
+      receipt each. Up to fifteen megabytes at once. For hundreds, open a camera link on this computer and
+      drop them on it: it sends them one at a time and never runs out of room.</p>
+    <button type="submit" class="btn-mini">Send them in</button>
+  </form>
+</details>
+
+<div class="detail-card" id="links">
+  <h2 class="section-heading">Camera links</h2>
+  <p class="upload-hint">A camera link opens one page with one button, and the button opens the camera. Several
+    receipts laid side by side in one photograph are split apart, and one it cannot read is said to be so on the
+    phone at once, so it can be taken again. On a computer the same link takes photographs and PDFs dropped on
+    it. No sign-in: the link is the key, so give each phone its own and switch it off if it goes astray.</p>
+  {% if links %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th scope="col">For</th><th scope="col">Made</th><th scope="col">Last used</th>
+        <th scope="col" class="num">Photographs</th><th scope="col"></th></tr></thead>
+      <tbody>
+        {% for l in links %}
+        <tr>
+          <th scope="row">{{ l.label }}</th>
+          <td>{{ local_datetime_str(l.created_at) }}{% if l.made_by %}<div class="upload-hint">by {{ l.made_by }}</div>{% endif %}</td>
+          <td>{{ local_datetime_str(l.last_used_at) if l.last_used_at else 'Not yet' }}</td>
+          <td class="num">{{ l.photos }}</td>
+          <td>{% if l.revoked_at %}<span class="mini-status status-pending">Switched off</span>
+            {% else %}
+            <form method="post" action="{{ url_for('admin_receipt_link_off', link_id=l.id) }}"
+                  onsubmit="return confirm('Switch off the link for {{ l.label|e }}? The icon on that phone will stop working.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn-mini btn-mini-danger">Switch off</button>
+            </form>
+            {% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  <form method="post" action="{{ url_for('admin_receipt_link_new') }}" class="filter-bar">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="field-label" for="receipt-link-label">Whose phone</label>
+    <input id="receipt-link-label" type="text" name="label" maxlength="80" required placeholder="e.g. Mum's iPhone">
+    <button type="submit" class="btn-primary">Make a camera link</button>
+  </form>
+</div>
+
+<details class="detail-card" id="settings">
+  <summary class="small-link">Where they go, and how matching works</summary>
+  <form method="post" action="{{ url_for('admin_receipts_settings') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="field-label" for="rs-email">Email the ones that do not go to Pennylane to</label>
+    <input id="rs-email" type="email" name="receipts_email_to" value="{{ settings.receipts_email_to }}" placeholder="{{ email_default }}">
+    <label class="field-label" for="rs-od-user">Whose OneDrive</label>
+    <input id="rs-od-user" type="email" name="receipts_onedrive_user" value="{{ settings.receipts_onedrive_user }}" placeholder="the same address">
+    <label class="field-label" for="rs-od-folder">OneDrive folder</label>
+    <input id="rs-od-folder" type="text" name="receipts_onedrive_folder" value="{{ settings.receipts_onedrive_folder }}">
+    <p class="upload-hint">Filed as {{ settings.receipts_onedrive_folder }}/2026/11 November/2026-11-12 Carrefour 43.20 EUR.pdf.</p>
+    <label class="field-label" for="rs-since">Read bank lines from</label>
+    <input id="rs-since" type="date" name="receipts_bank_since" value="{{ settings.receipts_bank_since }}">
+    <p class="upload-hint">Empty means {{ since_default|date_short }}.</p>
+    <label class="field-label" for="rs-before">Days a bank line may come before the receipt's date</label>
+    <input id="rs-before" type="number" name="receipts_days_before" min="0" max="60" value="{{ settings.receipts_days_before }}">
+    <label class="field-label" for="rs-after">Days it may come after</label>
+    <input id="rs-after" type="number" name="receipts_days_after" min="0" max="90" value="{{ settings.receipts_days_after }}">
+    <label class="field-label" for="rs-wait">Days after its date to wait for a bank line before emailing</label>
+    <input id="rs-wait" type="number" name="receipts_wait_days" min="1" max="60" value="{{ settings.receipts_wait_days }}">
+    <p class="upload-hint">A card payment takes a few days to reach the bank and Pennylane, longer over a weekend.
+      Until then it is looked for every hour; a receipt that goes to Pennylane is never emailed, only filed on OneDrive.</p>
+    <label class="checkbox-row" for="rs-auto">
+      <input id="rs-auto" type="checkbox" name="receipts_auto_pennylane" value="1" {{ 'checked' if settings.receipts_auto_pennylane == '1' }}>
+      Send a receipt to Pennylane by itself when exactly one bank line matches it
+    </label>
+    <p class="upload-hint">Off, a match is offered on the receipt's page and waits for you to say so.</p>
+    <label class="checkbox-row" for="rs-bills">
+      <input id="rs-bills" type="checkbox" name="receipts_bills_early" value="1" {{ 'checked' if settings.receipts_bills_early == '1' }}>
+      Send an invoice still to pay to Pennylane as soon as it is read
+    </label>
+    <p class="upload-hint">It goes in as a supplier invoice with its due date, is listed under Invoices to pay, and is matched
+      to its payment when that reaches the bank. Off, it waits here for the payment like a receipt.</p>
+
+    <h3 class="section-heading">Invoices that arrive by email</h3>
+    <label class="checkbox-row" for="rs-mail-on">
+      <input id="rs-mail-on" type="checkbox" name="receipts_mail_on" value="1" {{ 'checked' if settings.receipts_mail_on == '1' }}{{ ' disabled' if not graph_on }}>
+      Read the inboxes for invoices every hour
+    </label>
+    <p class="upload-hint">{% if not graph_on %}Microsoft 365 is not connected, so no inbox can be read.
+      {% else %}An attached invoice is taken as it is; an email that is itself the invoice is made into a PDF. The app's own
+      letters are left alone. Once an email's invoice is in Pennylane, the email is tagged “On Pennylane” in green in Outlook.{% endif %}</p>
+    <label class="field-label" for="rs-mail-boxes">Which inboxes</label>
+    <input id="rs-mail-boxes" type="text" name="receipts_mail_boxes" value="{{ settings.receipts_mail_boxes }}" placeholder="{{ email_default }}">
+    <p class="upload-hint">Empty means {{ email_default }}. Several are separated by commas.</p>
+    <label class="field-label" for="rs-mail-since">Read emails from</label>
+    <input id="rs-mail-since" type="date" name="receipts_mail_since" value="{{ settings.receipts_mail_since }}">
+    <p class="upload-hint">Empty means the same day as the bank lines, so invoices and their payments cover the same months.</p>
+    <label class="field-label" for="rs-mail-folder">Move each email, once it is in Pennylane, to the folder</label>
+    <input id="rs-mail-folder" type="text" name="receipts_mail_folder" value="{{ settings.receipts_mail_folder }}" placeholder="Leave it where it is">
+    <p class="upload-hint">For example Invoices: it is filed as Invoices/2026 in the same mailbox, and the folders are made
+      when they are not there. Empty leaves every email in the inbox, tagged.</p>
+    <button type="submit" class="btn-primary">Save</button>
+  </form>
+</details>
+
+{% endblock %}

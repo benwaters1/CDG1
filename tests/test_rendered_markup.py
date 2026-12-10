@@ -120,11 +120,17 @@ FIELD = re.compile(r"<(input|select|textarea)\b([^>]*)>", re.S | re.I)
 # PDF, by an occasion's slug. No id, and no markup back; test_dinner_menu_render
 # is what proves each of them answers.
 #
-# Sixteen now: export_report_csv, mirrored_photo, occasion_banner_photo,
+# And three more (9 Dec 2026, receipts from a phone): receipt_camera, its
+# manifest and its recent list, each opened by a camera link's token. The house
+# keeps only the token's hash, so no page can be built from the database, and
+# none should be; test_receipts_from_a_phone is what proves each answers.
+#
+# Nineteen now: export_report_csv, mirrored_photo, occasion_banner_photo,
 # occasion_menu, occasion_menu_night, occasion_menu_picture, occasion_menu_pdf,
-# photo_at_size, recover_owner_password, room_ics_feed, room_photo, set_language,
-# site_photo, sized_photo, social_photo_public and uploaded_file.
-NO_RULE = 16
+# photo_at_size, receipt_camera, receipt_camera_manifest, receipt_camera_recent,
+# recover_owner_password, room_ics_feed, room_photo, set_language, site_photo,
+# sized_photo, social_photo_public and uploaded_file.
+NO_RULE = 19
 
 # What the sweep fetched and could not read.
 #
@@ -320,6 +326,7 @@ ID_TABLES = {
     "photo_id": ("restoration_photos", "id"),
     "action_id": ("meeting_actions", "id"),
     "plan_id": ("site_plans", "id"),
+    "snap_id": ("receipt_snaps", "id"),
 }
 
 # THE GUEST-FACING SITE, which ID_TABLES cannot reach on its own. Ten routes

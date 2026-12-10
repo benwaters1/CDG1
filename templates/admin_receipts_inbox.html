@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Invoices from the inboxes{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>Invoices from the inboxes</h1>
+  <div class="filter-bar">
+    {% if on and graph_on %}
+    <form method="post" action="{{ url_for('admin_receipts_mail_now') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn-mini">Read the inboxes now</button>
+    </form>
+    {% endif %}
+    <a href="{{ url_for('admin_receipts') }}" class="btn-ghost">Receipts</a>
+  </div>
+</div>
+<p class="page-intro">Every email the invoice reader has looked at, and what it made of it, so what it left alone can be
+  checked rather than taken on trust. An invoice it took in joins the receipts on its way to Pennylane; once it is there
+  the email is tagged “{{ tag }}” in green in Outlook.
+  {% if not graph_on %}Microsoft 365 is not connected, so no inbox is read.
+  {% elif not on %}Reading is switched off: tick it in the Receipts page's settings to start.{% endif %}</p>
+
+{% include "_list_toolbar.html" %}
+{% if not rows %}
+<div class="empty-state">
+  {% if lv.filtered %}No email matches that. <a href="{{ url_for('admin_receipts_inbox') }}">Show all {{ lv.total }}</a>
+  {% elif on and graph_on %}No email has been looked at yet. The inboxes are read every hour.
+  {% else %}Nothing has been read.{% endif %}
+</div>
+{% else %}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead><tr>
+      <th scope="col">Received</th>
+      <th scope="col">From</th>
+      <th scope="col">Subject</th>
+      <th scope="col">What it was</th>
+      <th scope="col">In Outlook</th>
+    </tr></thead>
+    <tbody>
+      {% for e in rows %}
+      <tr>
+        <th scope="row">{{ local_datetime_str(e.received_at) if e.received_at else '—' }}</th>
+        <td>{{ e.sender or '—' }}{% if e.mailbox %}<br><span class="upload-hint">to {{ e.mailbox }}</span>{% endif %}</td>
+        <td>{% if e.outcome == 'guest' %}<span class="upload-hint">Not kept: a guest&rsquo;s email is left alone</span>{% else %}{{ e.subject or '(no subject)' }}{% endif %}</td>
+        <td>
+          <span class="mini-status status-{{ 'confirmed' if e.outcome == 'read' else ('overdue' if e.outcome == 'failed' else 'pending') }}">{{ e.outcome_words }}</span>
+          {% if e.why %}<br><span class="upload-hint">{{ e.why }}</span>{% endif %}
+          {% if e.error %}<br><span class="upload-hint">Microsoft said: {{ e.error }}</span>{% endif %}
+          {% for snap in e.snaps %}
+          <br><a href="{{ url_for('admin_receipt', snap_id=snap.id) }}">{{ snap.vendor or ('Receipt #' ~ snap.id) }}{% if snap.total is not none %}, {{ snap.total|money }}{% endif %}</a>{% if snap.set_aside_at %} <span class="upload-hint">(set aside)</span>{% endif %}
+          {% endfor %}
+        </td>
+        <td>{% if e.filed_at %}Tagged and filed {{ local_datetime_str(e.filed_at) }}
+          {% elif e.tagged_at %}Tagged {{ local_datetime_str(e.tagged_at) }}
+          {% elif e.outcome == 'read' %}Waits for Pennylane
+          {% else %}Left as it was{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% with lv = lv %}{% include "_list_pager.html" %}{% endwith %}
+{% endif %}
+
+{% endblock %}
