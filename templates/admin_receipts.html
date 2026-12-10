@@ -68,7 +68,9 @@
           {% if r.bank_label and r.stage in ('in_pennylane', 'sending') %}<div class="upload-hint">{{ r.bank_label }}</div>{% endif %}
           {% if r.problem %}<div class="upload-hint">{{ r.problem }}</div>{% endif %}</td>
         <td>{{ local_datetime_str(r.received_at) }}
-          {% if r.link_label %}<div class="upload-hint">{{ r.link_label }}</div>{% endif %}</td>
+          {% if r.link_label %}<div class="upload-hint">{{ r.link_label }}</div>
+          {% elif r.source == 'mail' %}<div class="upload-hint">{{ r.mail_box }}</div>
+          {% elif r.source in source_words %}<div class="upload-hint">{{ source_words[r.source] }}</div>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
