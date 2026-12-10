@@ -30,12 +30,14 @@ import html as htmllib
 import io
 import json
 import os
+import random
 import re
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
@@ -65,9 +67,24 @@ MONO = ("consola.ttf", "DejaVuSansMono.ttf", "Courier New.ttf")
 SANS = ("arial.ttf", "DejaVuSans.ttf", "Arial.ttf")
 
 
+def _grain(size, sigma, name):
+    """Camera grain drawn from a seed, so every run measures the same
+    photographs. (Drawn afresh each run, a heavily blurred photograph reads
+    18-35 against a line of 36 -- the measure levels out near 33 however
+    blurred it is -- and one run in a few dozen would go red for nothing.
+    Twenty fresh draws of every photograph here were all judged right on
+    10 Dec 2026; the seed is the name, not a chosen lucky one.)"""
+    r = random.Random(zlib.crc32(name.encode()))
+    n = size[0] * size[1]
+    a, b, c, d = (Image.frombytes("L", size, r.randbytes(n)) for _ in range(4))
+    mean = Image.blend(Image.blend(a, b, 0.5), Image.blend(c, d, 0.5), 0.5)
+    k = sigma / 36.9   # the spread of a mean of four even bytes
+    return mean.point([max(0, min(255, round(128 + (v - 127.5) * k))) for v in range(256)])
+
+
 def _table():
     bg = Image.new("RGB", (W, H), (118, 92, 66))
-    grain = Image.effect_noise((W // 8, H // 8), 18).resize((W, H), Image.BILINEAR)
+    grain = _grain((W // 8, H // 8), 18, "table").resize((W, H), Image.BILINEAR)
     return ImageChops.add(bg, Image.merge("RGB", [grain] * 3), scale=1.0, offset=-128)
 
 
@@ -122,8 +139,8 @@ def _shaken(img, length):
     return out
 
 
-def _camera(img):
-    n = Image.effect_noise((W, H), 7)
+def _camera(img, name):
+    n = _grain((W, H), 7, name)
     return ImageChops.add(img, Image.merge("RGB", [n] * 3), scale=1.0, offset=-128)
 
 
@@ -145,7 +162,7 @@ def drawn():
     out = {}
     for name, (img, verdict) in made.items():
         buf = io.BytesIO()
-        _camera(img).save(buf, "JPEG", quality=88)
+        _camera(img, name).save(buf, "JPEG", quality=88)
         out[name] = (buf.getvalue(), verdict)
     return out
 

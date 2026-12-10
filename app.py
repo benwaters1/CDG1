@@ -11621,7 +11621,8 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipt_retry", "admin_receipt_set_aside", "admin_receipts_upload",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
-                 "admin_receipts_mail_now", "admin_receipts_inbox")
+                 "admin_receipts_mail_now", "admin_receipts_inbox",
+                 "admin_receipts_microsoft_check")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",

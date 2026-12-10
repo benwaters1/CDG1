@@ -187,7 +187,12 @@
   // every sharp one scored 120-155 for crispness and 62-71 for evenness, and
   // every one still readable scored 36 or more. Below these, nothing tried
   // could be read. Erring towards sending is deliberate -- see the top.
-  var LIMITS = { blurred: 36, shaken: 25, shakenUnder: 90, dark: 28 };
+  // Shake is said only when crispness is down too: every shaken photograph
+  // the evenness caught scored 68 or under, while a faded print, whose ink
+  // barely stands off the paper, scored 82 and over -- and its evenness is
+  // mostly the camera's grain (2 to 33 across twenty draws), so evenness
+  // alone called faded receipts shaken.
+  var LIMITS = { blurred: 36, shaken: 25, shakenUnder: 75, dark: 28 };
 
   function measure(img) {
     var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
