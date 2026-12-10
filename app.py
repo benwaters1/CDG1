@@ -107153,14 +107153,24 @@ def ingest_receipt():
 
     Nobody at the château opens the app for this: a receipt goes under the
     scanner, the button is pressed, and the file its software writes is
-    posted here by tools/watch_receipts.py. What arrives is a pending expense
-    with the image attached -- the same place a submitted one lands -- so the
-    owner reviews it from wherever they are and sends it on to Pennylane.
+    posted here by tools/watch_receipts.py.
 
-    The reading is a PROPOSAL and is marked as one. read_invoice's docstring
-    gives the reason and it is the owner's money here: a figure read off an
-    image and never looked at must not reach the accounts wearing the clothes
-    of one somebody typed.
+    It goes the way a photograph from a camera link goes (10 Dec 2026):
+    receive_receipt_photo keeps it, and the receipts worker reads it, checks
+    the figures, splits a page holding several, matches each to its bank
+    line, sends it to Pennylane, files it on OneDrive, and emails accounts
+    only about one that did not go. It used to land on the Expenses page as
+    a pending expense, read once and sent by hand: the one way in that did
+    none of that, and the way the owner's mother was going to use.
+
+    Nothing here waits on the reading. A receipt that cannot be read still
+    arrives, and the worker says so to accounts -- refusing it would lose
+    the only copy of something somebody paid for.
+
+    A file the Expenses way already took is still known by its bytes
+    (expenses.scan_sha256), so a watcher sending it again is told the row it
+    made rather than making it a receipt as well: a receipt entered twice is
+    a supplier paid twice.
     """
     if not MEDIA_INGEST_KEY:
         abort(404)
@@ -107172,61 +107182,21 @@ def ingest_receipt():
     raw = upload.read()
     if not raw:
         return {"error": "empty file"}, 400
-    if len(raw) > 12 * 1024 * 1024:
-        return {"error": "over 12MB"}, 413
-    digest = hashlib.sha256(raw).hexdigest()
-
+    if len(raw) > RECEIPT_MAX_BYTES:
+        return {"error": f"over {RECEIPT_MAX_BYTES // (1024 * 1024)}MB"}, 413
     conn = get_db()
-    seen = conn.execute(
-        "SELECT id FROM expenses WHERE scan_sha256 = ?", (digest,)).fetchone()
-    if seen:
-        conn.close()
-        # Not an error. A watcher that could not move its file will send it
-        # again, and the right answer is the row it already made.
-        return {"expense_id": seen["id"], "already_had_it": True}
-
-    if not allowed_file(upload.filename):
-        conn.close()
-        return {"error": "file type not allowed"}, 415
-    stored_name = f"expense_{secrets.token_hex(6)}_{secure_filename(upload.filename)}"
-    with open(os.path.join(UPLOAD_DIR, stored_name), "wb") as fh:
-        fh.write(raw)
-
-    read = read_receipt(raw, upload.mimetype or "image/jpeg")
-    spent_on = parse_date((read or {}).get("spent_on") or "")
-    amount = (read or {}).get("amount")
-    try:
-        amount = round(float(amount), 2) if amount is not None else 0.0
-    except (TypeError, ValueError):
-        amount = 0.0
-    # ZERO, NOT NULL. expenses.amount is NOT NULL DEFAULT 0, which is this
-    # schema's own way of saying "not known yet". A receipt nobody could read
-    # still has to arrive -- refusing it would lose the only copy of
-    # something somebody paid for -- and send-to-pennylane refuses to pass a
-    # zero on, so it cannot reach the accounts looking settled.
-    tax = (read or {}).get("tax_amount")
-    try:
-        tax = round(float(tax), 2) if tax is not None else None
-    except (TypeError, ValueError):
-        tax = None
-
-    now = datetime.now(timezone.utc).isoformat()
-    cur = conn.execute(
-        """INSERT INTO expenses
-           (kind, vendor_name, description, amount, tax_amount, invoice_number,
-            filename, status, spent_on, doc_type, submitted_at,
-            scan_read, scanned_at, scan_sha256)
-           VALUES ('supplier_invoice', ?, ?, ?, ?, ?, ?, 'pending', ?, 'invoice',
-                   ?, ?, ?, ?)""",
-        ((read or {}).get("vendor_name") or None,
-         (read or {}).get("description") or "Scanned at the château",
-         amount, tax, (read or {}).get("invoice_number") or None,
-         stored_name, spent_on.isoformat() if spent_on else None,
-         now, json.dumps(read) if read else None, now, digest))
-    conn.commit()
-    new_id = cur.lastrowid
+    before = conn.execute("SELECT id FROM expenses WHERE scan_sha256 = ?",
+                          (hashlib.sha256(raw).hexdigest(),)).fetchone()
     conn.close()
-    return {"expense_id": new_id, "read": bool(read)}
+    if before:
+        # Not an error. A watcher that could not move its file sends it
+        # again, and the right answer is the row it already made.
+        return {"expense_id": before["id"], "already_had_it": True}
+    try:
+        snap_id, had = receive_receipt_photo(raw, source="scanner")
+    except ValueError as e:
+        return {"error": str(e)}, 415
+    return {"receipt_id": snap_id, "already_had_it": had}
 
 
 @app.route("/ingest/media", methods=["POST"])
@@ -109222,6 +109192,11 @@ RECEIPT_CROP_PAD = 0.03
 # A photograph the reader could not read is emailed only after this long, so
 # the phone's "take it again" has had its chance: the retake replaces it.
 RECEIPT_UNREADABLE_EMAIL_HOURS = 24
+# Except from these, which have no screen to say "take it again" on: a scan
+# accounts must hear about is emailed at once, while the paper is still
+# beside the scanner, rather than a day later for a retake nobody was asked
+# for (10 Dec 2026).
+RECEIPT_EMAIL_AT_ONCE_SOURCES = ("scanner",)
 # An A4 invoice is paid on its terms, often by transfer weeks later, not at a
 # till: its bank line is looked for this many days after its date, and it is
 # emailed as unmatched only after this many.
@@ -111125,9 +111100,9 @@ RECEIPT_EMAIL_WHY = {
              "its page."),
     "doubt": ("check its figures",
               "It was read twice and its figures still do not add up: {doubt}. Check them "
-              "against the photograph on its page; once saved, it carries on by itself."),
+              "against {off} on its page; once saved, it carries on by itself."),
     "unreadable": ("could not be read",
-                   "The shop, the date or the total could not be read off the photograph. Type "
+                   "The shop, the date or the total could not be read off {off}. Type "
                    "them on its page and it carries on by itself."),
     "pennylane_refused": ("Pennylane refused it",
                           "Pennylane refused it {tries} times, the last time saying: {error}. Try "
@@ -111147,6 +111122,16 @@ def receipt_context(conn):
             "bills_early": receipt_setting(conn, "receipts_bills_early") != "0"}
 
 
+def receipt_retake_pending(snap):
+    """Whether this receipt's day for a retake is still running: a day from
+    its arrival, and none at all for one from the scanner
+    (RECEIPT_EMAIL_AT_ONCE_SOURCES)."""
+    if snap["source"] in RECEIPT_EMAIL_AT_ONCE_SOURCES:
+        return False
+    received = datetime.fromisoformat(snap["received_at"])
+    return datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS)
+
+
 def receipt_email_reason(snap, ctx):
     """Why accounts should hear about this receipt, as a RECEIPT_EMAIL_WHY key,
     or None. None for every receipt that went to Pennylane or is on its way."""
@@ -111159,13 +111144,11 @@ def receipt_email_reason(snap, ctx):
         if (ctx["reader_on"] and not snap["read_at"] and not snap["read_error"]
                 and not snap["checked_at"]):
             return None
-        received = datetime.fromisoformat(snap["received_at"])
-        if datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS):
+        if receipt_retake_pending(snap):
             return None
         return "unreadable"
     if receipt_doubtful(snap):
-        received = datetime.fromisoformat(snap["received_at"])
-        if datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS):
+        if receipt_retake_pending(snap):
             return None
         return "doubt"
     if not ctx["pennylane_on"]:
@@ -111198,8 +111181,16 @@ def receipt_email(conn, snap, reason):
         b for b in (snap["spent_on"], snap["vendor"], total) if b and b != "—")
     if tail:
         subject += f" — {tail}"
+    # How it came, in the words of the way it came: "photographed on the
+    # phone" was said of every one, scans and emails included.
+    came, off = {
+        "scanner": ("Scanned at the house", "the scan"),
+        "mail": (f"Came by email to {snap['mail_box'] or 'an inbox'}", "the invoice"),
+        "upload": ("Dropped on the receipts page", "the file"),
+    }.get(snap["source"], (f"Photographed on {link['label'] if link else 'the phone'}",
+                           "the photograph"))
     day = parse_date(snap["spent_on"] or "")
-    lines = [said.format(days=(house_today() - day).days if day else "",
+    lines = [said.format(off=off, days=(house_today() - day).days if day else "",
                          choices=snap["bank_choices"] or "Several",
                          tries=snap["pl_attempts"] or 0,
                          error=snap["pl_error"] or "nothing useful",
@@ -111211,8 +111202,7 @@ def receipt_email(conn, snap, reason):
         lines.append(f"What:   {snap['description']}")
     if snap["onedrive_path"]:
         lines.append(f"OneDrive:  {snap['onedrive_path']}")
-    lines += ["", f"Photographed on {link['label'] if link else 'the phone'} "
-                  f"{local_datetime_str(snap['received_at'])}, and read off the photograph, "
+    lines += ["", f"{came} {local_datetime_str(snap['received_at'])}, and read off {off}, "
                   "not typed. Its page:",
               house_url_for("admin_receipt", snap_id=snap["id"], _external=True)]
     return subject[:200], "\n".join(lines)
@@ -112373,6 +112363,24 @@ def receipt_mail_setup(conn):
     return {"name": "Inboxes", "ok": not refused, "said": said}
 
 
+def receipt_scanner_setup(conn):
+    """The scanner at the house, for the first panel: whether it can send,
+    and when it last did. From afar, the last scan's date is the one way to
+    tell that the receipts going under it are reaching the app."""
+    last = conn.execute("SELECT MAX(received_at) FROM receipt_snaps "
+                        "WHERE source = 'scanner'").fetchone()[0]
+    if not MEDIA_INGEST_KEY:
+        said = ("Not connected: GUDANES_INGEST_KEY is not set, so the scanner's watcher "
+                "is refused. DEPLOY.md, “The scanner at the house”, says what to set.")
+    elif last:
+        said = (f"Each scan goes the way a photograph does. The last came "
+                f"{local_datetime_str(last)}.")
+    else:
+        said = ("Ready: each scan will go the way a photograph does. Nothing has come from "
+                "it yet; tools/watch_receipts.py has to be running on the PC beside it.")
+    return {"name": "Scanner", "ok": bool(MEDIA_INGEST_KEY), "said": said}
+
+
 def receipt_setup(conn):
     """What is connected, for the page's first panel: each part, whether it
     works, and if not, the one thing that would make it."""
@@ -112408,13 +112416,52 @@ def receipt_setup(conn):
 
 # --- taking a photograph in --------------------------------------------------
 
+# The ways a receipt comes in, as the owner's pages say them.
+RECEIPT_SOURCE_WORDS = {"phone": "A camera link", "upload": "Dropped on the page",
+                        "mail": "An email", "scanner": "The scanner at the house"}
+RECEIPT_SOURCE_ORDER = ["phone", "scanner", "mail", "upload"]
+
+# A scanner's stack saved as one TIFF, past which it is refused in words.
+RECEIPT_TIFF_MAX_PAGES = 200
+
+
+def receipt_tiff_pages_as_pdf(data):
+    """A TIFF of more than one page -- a scanner's stack saved as one file --
+    as a PDF of the same pages, so it is read and split a receipt to a page
+    the way a scanned PDF is. Kept as a photograph, only its first page
+    would ever be read, and the rest of the stack would be lost without a
+    word. None for anything else, a one-page TIFF included. Raises
+    ValueError when there are more pages than anybody scans at once."""
+    if data[:4] not in (b"II*\x00", b"MM\x00*"):
+        return None
+    from PIL import Image, ImageOps, ImageSequence
+    try:
+        img = Image.open(io.BytesIO(data))
+        count = getattr(img, "n_frames", 1)
+    except Exception:
+        return None
+    if count < 2:
+        return None
+    if count > RECEIPT_TIFF_MAX_PAGES:
+        raise ValueError(f"That file holds {count} pages. Send it in parts of "
+                         f"{RECEIPT_TIFF_MAX_PAGES} or fewer.")
+    pages = []
+    for frame in ImageSequence.Iterator(img):
+        page = (ImageOps.exif_transpose(frame) or frame).convert("RGB")
+        page.thumbnail((RECEIPT_KEEP_MAX_SIDE, RECEIPT_KEEP_MAX_SIDE))
+        pages.append(page)
+    out = io.BytesIO()
+    pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=200)
+    return out.getvalue()
+
+
 def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_box=None,
                           mail_id=None):
     """Keep one photograph of a receipt. (receipt id, already had it).
 
-    `source` is where it came from -- 'phone', 'upload' or 'mail' -- and an
-    email's document carries the inbox and the message, so the email can be
-    tagged once it is in Pennylane.
+    `source` is where it came from -- 'phone', 'upload', 'mail' or 'scanner'
+    (RECEIPT_SOURCE_WORDS) -- and an email's document carries the inbox and
+    the message, so the email can be tagged once it is in Pennylane.
 
     Raises ValueError, in words for the phone, when it is not a photograph.
     The same bytes twice -- a phone retrying after the answer was lost on a
@@ -112437,10 +112484,15 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
     conn.close()
     if seen:
         return seen["id"], True
+    stack = None if raw[:5] == b"%PDF-" else receipt_tiff_pages_as_pdf(raw)
     if raw[:5] == b"%PDF-":
         # An invoice that arrived as a PDF, dropped on the page from a
         # computer: kept as it is, and filed as it is.
         body, stored = raw, f"receipt_{secrets.token_hex(8)}.pdf"
+    elif stack:
+        # Several pages in one TIFF: kept as a PDF of them, keyed on the
+        # bytes that came, so the same file sent again is still this one.
+        body, stored = stack, f"receipt_{secrets.token_hex(8)}.pdf"
     else:
         body, stored = receipt_image_normalise(raw), f"receipt_{secrets.token_hex(8)}.jpg"
     path = os.path.join(UPLOAD_DIR, stored)
@@ -112649,6 +112701,8 @@ def receipts_list_view(rows, args):
             facet("stage", "Where it is", lambda r: r["stage"],
                   order=RECEIPT_STAGE_ORDER, labels=RECEIPT_STAGE_WORDS),
             facet("month", "Month", lambda r: (r["spent_on"] or "")[:7] or None, limit=14),
+            facet("from", "Came from", lambda r: r["source"] or None,
+                  order=RECEIPT_SOURCE_ORDER, labels=RECEIPT_SOURCE_WORDS),
         ),
         sorts=(
             sort_option("received", "Newest photograph", lambda r: r["received_at"] or "",
@@ -112688,12 +112742,13 @@ def admin_receipts():
                       hint=None if missing is not None else "Read the bank lines to count them"),
     ]
     settings = {k: receipt_setting(conn, k) for k in RECEIPT_SETTING_DEFAULTS}
-    setup = receipt_setup(conn) + [receipt_mail_setup(conn)]
+    setup = receipt_setup(conn) + [receipt_mail_setup(conn), receipt_scanner_setup(conn)]
     email_default = house_address_for(conn, "accounts")
     conn.close()
     return render_template(
         "admin_receipts.html", lv=lv, rows=lv["rows"], links=links, overview=overview,
         setup=setup, settings=settings, graph_on=graph_enabled(),
+        source_words=RECEIPT_SOURCE_WORDS,
         email_default=email_default, pennylane_on=pennylane_configured(),
         since_default=date(house_today().year - 1, 1, 1).isoformat())
 
