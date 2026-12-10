@@ -4,12 +4,14 @@
 {% set sticky_bar = 'atelier' %}
 {% set crumbs = [('Retreats', None)] %}
 {% block title_fr %}Les séjours : la vie de château{% endblock %}
-{% block description_fr %}Retraites de château dans les Pyrénées : la gastronomie française, du potager et des fermes de l’Ariège, chaque repas et chaque verre compris.{% endblock %}
+{% block description_fr %}Séjours de château dans les Pyrénées : la gastronomie française, du potager et des fermes de l’Ariège, chaque repas et chaque verre compris, et bien plus.{% endblock %}
 {#- Site review 25 Nov: it read "... Retreats at Château de Gudanes — Château de Gudanes"; the base adds the name. -#}
 {% block title %}La Vie de Château: Retreats{% endblock %}
 {#- Site review 25 Nov: descriptions over 160 characters are cut short by Google; this one is under. -#}
-{#- 9 Dec 2026 (owner's brief, the retreats' food): the food first, as the buyer compares retreats on it. -#}
-{% block description %}Château retreats in the French Pyrénées: gourmet French cooking from the kitchen garden and farms of the Ariège, every meal and glass included.{% endblock %}
+{#- 9 Dec 2026 (owner's brief, the retreats' food): the food first, as the buyer compares retreats on it. The brief's
+    line, ending open as every description of a retreat does (owner, 24 Nov: test_retreats_end_open), and kept to
+    its 145 characters by "the garden" for "the kitchen garden". French: séjours, never retraites (site review, 9). -#}
+{% block description %}Château retreats in the French Pyrénées: gourmet French cooking from the garden and farms of the Ariège, every meal and glass included, and more.{% endblock %}
 {% block og_desc %}Three to seven nights of French country-house life at Château de Gudanes: the kitchen and the château’s chefs, the markets and brocantes of the Ariège, castles and caves, the restoration, long candlelit evenings and so much more.{% endblock %}
 {% block og_image %}{{ url_for('static', filename='img/retreats/guests-toasting.jpg', _external=True) }}{% endblock %}
 {% block bodyclass %} has-hero hero--short{% endblock %}
