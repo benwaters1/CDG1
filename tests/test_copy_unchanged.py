@@ -276,7 +276,11 @@ m = _harness.m
 # it listed /book and the five room pages alone: on /book each room card's highlights first among its features
 # ("Two gilded beds", "An old tapestry"); on each room's page "Size" among its facts, the block of the bed, the room
 # and the bathroom under them, and the free-text tags at the foot gone. Was: "8aee2ec"
-COPY_BASE = "41b81e6"
+# 10 Dec 2026: moved to de9b4a7, the receipts and invoices work. Against 41b81e6 it listed /privacy alone, at one
+# sentence added to what Anthropic reads: "Claude also reads the invoices our suppliers send to our accounts inbox",
+# and that a guest's email to it is left alone. The notice is a set of claims about the code (test_privacy), and
+# the code now reads that inbox. Was: "41b81e6"
+COPY_BASE = "de9b4a7"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {

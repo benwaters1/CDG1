@@ -5,7 +5,10 @@
 
 <div class="page-head">
   <h1>Expenses &amp; Invoices</h1>
-  <a href="{{ url_for('export_expenses_csv') }}" class="btn-mini">Export CSV</a>
+  <div class="filter-bar">
+    <a href="{{ url_for('invoices_to_pay') }}" class="btn-ghost">Invoices to pay</a>
+    <a href="{{ url_for('export_expenses_csv') }}" class="btn-mini">Export CSV</a>
+  </div>
 </div>
 
 {# What is actually owed, and to whom. Neither figure could be produced before:

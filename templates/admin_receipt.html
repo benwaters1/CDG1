@@ -1,0 +1,262 @@
+{% extends "base.html" %}
+{% block title %}Receipt{% if snap.vendor %}: {{ snap.vendor }}{% endif %}{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>{{ snap.vendor or 'A receipt not read yet' }}</h1>
+  <div class="filter-bar">
+    {% if next_id %}<a href="{{ url_for('admin_receipt', snap_id=next_id) }}" class="btn-ghost">Next that needs you</a>{% endif %}
+    <a href="{{ url_for('admin_receipts') }}" class="btn-ghost">All receipts</a>
+  </div>
+</div>
+<p class="page-intro">
+  <span class="mini-status status-{{ 'overdue' if snap.stage in ('needs_you', 'choose', 'no_line') else ('confirmed' if snap.stage in ('in_pennylane', 'sent_no_line') else 'pending') }}">{{ snap.stage_words }}</span>
+  {% if snap.source == 'mail' %}Came by email to {{ snap.mail_box }} {{ local_datetime_str(snap.received_at) }}.
+  {% else %}Photographed {{ local_datetime_str(snap.received_at) }}{% if snap.link_label %} on {{ snap.link_label }}{% endif %}{% if snap.uploaded_by_name %} by {{ snap.uploaded_by_name }}{% endif %}.{% endif %}
+</p>
+
+<div class="receipt-split">
+  <div>
+    <a href="{{ url_for('admin_receipt_photo', snap_id=snap.id) }}" target="_blank" rel="noopener" class="receipt-photo">
+      {% if is_pdf and pdf_preview %}<img src="{{ url_for('admin_receipt_photo', snap_id=snap.id, preview=1) }}" alt="The first page of this receipt's PDF">
+      {% elif is_pdf %}<span class="btn-ghost">Open the PDF it arrived as</span>
+      {% else %}<img src="{{ url_for('admin_receipt_photo', snap_id=snap.id) }}" alt="The photograph of this receipt">{% endif %}
+    </a>
+    {% if snap.parent_id %}
+    <p class="upload-hint">Cut out of <a href="{{ url_for('admin_receipt', snap_id=snap.parent_id) }}">a photograph of several receipts</a>.
+      If the cut-out has missed part of it, the whole photograph is there.</p>
+    {% endif %}
+  </div>
+
+  <div>
+    {% if parts %}
+    <div class="detail-card">
+      <h2 class="section-heading">{{ parts|length }} receipts were in this photograph</h2>
+      <p class="upload-hint">Each was cut out and read on its own, and is a receipt of its own.</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            {% for p in parts %}
+            <tr><th scope="row"><a href="{{ url_for('admin_receipt', snap_id=p.id) }}">{{ p.vendor or 'Not read' }}</a></th>
+              <td>{{ p.spent_on|date_short if p.spent_on else '—' }}</td>
+              <td class="num">{% if p.total %}{{ '%.2f'|format(p.total) }} {{ p.currency or 'EUR' }}{% else %}—{% endif %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+    {% if snap.stage == 'choose' or (choices and not bank and snap.stage not in ('in_pennylane', 'sent_no_line', 'set_aside')) %}
+    <div class="detail-card">
+      <h2 class="section-heading">Which bank line is it?</h2>
+      <p class="upload-hint">Lines with exactly this total, from a little before its date to a little after, that
+        nothing in Pennylane accounts for yet. Pick the one this receipt paid.</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Bank line</th><th scope="col">Date</th><th scope="col" class="num">Amount</th><th scope="col"></th></tr></thead>
+          <tbody>
+            {% for c in choices %}
+            <tr>
+              <th scope="row">{{ c.label }}
+                <div class="upload-hint">{% if c.named %}names the shop · {% endif %}{% if not c.needs %}Pennylane does not ask for a receipt · {% endif %}{{ c.days|abs }} day{{ '' if c.days|abs == 1 else 's' }} {{ 'after' if c.days >= 0 else 'before' }}</div></th>
+              <td>{{ c.date|date_short }}</td>
+              <td class="num">{{ c.amount|money }}</td>
+              <td>
+                <form method="post" action="{{ url_for('admin_receipt_bank', snap_id=snap.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="txn_id" value="{{ c.id }}">
+                  <button type="submit" class="btn-mini">This one</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if not parts %}
+    {% if snap.read_doubt and not snap.checked_at %}
+    <div class="detail-card" style="border-color:var(--danger);">
+      <h2 class="section-heading">Check this one</h2>
+      <p>It was read twice and still did not add up: {{ snap.read_doubt }}.</p>
+      {% if snap.read_note %}<p>The reader also noted, from the paper itself: {{ snap.read_note }}</p>{% endif %}
+      <p class="upload-hint">Nothing is filed, sent or emailed under figures that may be wrong. Check them against the
+        photograph and save below; once saved, it goes on like any other.</p>
+    </div>
+    {% endif %}
+    {% if snap.due_date or snap.iban or snap.payment_state in ('to_pay', 'direct_debit') %}
+    <div class="detail-card">
+      <h2 class="section-heading">The bill</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            {% if snap.invoice_number %}<tr><th scope="row">Invoice</th><td>{{ snap.invoice_number }}</td></tr>{% endif %}
+            <tr><th scope="row">Paid</th><td>{{ pay_words.get(snap.payment_state) or 'Not said on it' }}{% if owed %}
+              {% if owed.paid_at %}, and marked paid {{ local_datetime_str(owed.paid_at) }}{% if owed.paid_reference %} ({{ owed.paid_reference }}){% endif %}
+              {% else %}. <a href="{{ url_for('invoices_to_pay') }}">On Invoices to pay</a>{% endif %}{% endif %}</td></tr>
+            {% if snap.due_date %}<tr><th scope="row">Due</th><td>{{ snap.due_date|date_short }}</td></tr>{% endif %}
+            {% if snap.amount_due is not none and snap.total is not none and (snap.amount_due - snap.total)|abs >= 0.01 %}
+            <tr><th scope="row">To pay</th><td>{{ snap.amount_due|money }}, after what is already paid</td></tr>{% endif %}
+            {% if snap.iban %}<tr><th scope="row">IBAN</th><td{% if snap.iban_was %} style="color:var(--danger);"{% endif %}>{{ iban_spaced(snap.iban) }}
+              {% if snap.iban_was %}<br><strong>Not the IBAN this supplier gave last time ({{ iban_spaced(snap.iban_was) }}). Ring them
+                on a number you already have before paying into it.</strong>{% endif %}</td></tr>{% endif %}
+            {% if snap.payment_ref %}<tr><th scope="row">Reference</th><td>{{ snap.payment_ref }}</td></tr>{% endif %}
+            {% if snap.vendor_vat %}<tr><th scope="row">Their VAT number</th><td>{{ snap.vendor_vat }}</td></tr>{% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+    <div class="detail-card">
+      <h2 class="section-heading">Where it has gone</h2>
+      <div class="mail-health__row">
+        <span class="mini-status status-{{ 'confirmed' if snap.read_at or snap.checked_at else 'pending' }}">Read</span>
+        <span>{% if snap.checked_at %}Checked by {{ snap.checked_by_name or 'you' }} {{ local_datetime_str(snap.checked_at) }}.
+          {% elif snap.read_at %}Read off the photograph {{ local_datetime_str(snap.read_at) }}.
+          {% elif snap.read_error %}Not read: {{ snap.read_error }}. Type what it says below.
+          {% else %}Waiting to be read.{% endif %}</span>
+      </div>
+      <div class="mail-health__row">
+        <span class="mini-status status-{{ 'confirmed' if snap.pl_matched_at or (snap.pl_sent_at and snap.pl_no_bank) else ('overdue' if snap.pl_error else 'pending') }}">Pennylane</span>
+        <span>{% if snap.pl_matched_at %}Sent {{ local_datetime_str(snap.pl_sent_at) }} and matched to
+            “{{ bank.label if bank else snap.bank_txn_id }}”{% if bank %} of {{ bank.txn_date|date_short }}{% endif %}{% if snap.bank_how == 'chosen' %}, the line {{ snap.bank_chosen_by_name or 'you' }} chose{% endif %}.
+          {% elif snap.pl_sent_at and snap.pl_no_bank %}Sent {{ local_datetime_str(snap.pl_sent_at) }} with no bank line, as you said.
+          {% elif snap.pl_sent_at %}Sent {{ local_datetime_str(snap.pl_sent_at) }}; matching it to its bank line has not worked yet.
+          {% elif bank %}Matched to “{{ bank.label }}” of {{ bank.txn_date|date_short }}, and on its way.
+          {% elif not pennylane_on %}Not connected.
+          {% elif snap.paid_cash %}Paid in cash, so there is no bank line. Send it below when you are ready.
+          {% elif snap.stage == 'waiting' %}Waiting for a bank line with exactly this total.
+          {% elif snap.stage == 'no_line' %}No bank line has matched in all this time. Paid in cash or on another card,
+            or a figure is misread: check the total and the date, or send it without a bank line.
+          {% else %}Not sent.{% endif %}
+          {% if snap.pl_account and snap.pl_sent_at %}<br>Filed under {{ snap.pl_account }}, where the accountant files this supplier's invoices.{% endif %}
+          {% if snap.pl_error %}<br><strong>{{ snap.pl_error }}</strong>{% endif %}</span>
+      </div>
+      <div class="mail-health__row">
+        <span class="mini-status status-{{ 'confirmed' if snap.onedrive_at else ('overdue' if snap.onedrive_error else 'pending') }}">OneDrive</span>
+        <span>{% if snap.onedrive_at %}{{ snap.onedrive_path }}{% elif snap.onedrive_error %}{{ snap.onedrive_error }}{% else %}Not filed yet.{% endif %}</span>
+      </div>
+      <div class="mail-health__row">
+        <span class="mini-status status-{{ 'confirmed' if (snap.emailed_at and not snap.email_error) or snap.pl_sent_at or snap.bank_txn_id else 'pending' }}">Email</span>
+        <span>{% if snap.emailed_at %}{{ 'Sent' if not snap.email_error else 'Held in the outbox (' ~ snap.email_error ~ ')' }} {{ local_datetime_str(snap.emailed_at) }}.
+          {% elif snap.pl_sent_at or snap.bank_txn_id %}Not emailed: it went to Pennylane.
+          {% else %}Not emailed yet. Only if it does not go to Pennylane.{% endif %}
+          {% if snap.pdf_filename %}<a href="{{ url_for('admin_receipt_photo', snap_id=snap.id, pdf=1) }}">The PDF</a>{% endif %}</span>
+      </div>
+      {% if snap.pl_error or snap.onedrive_error %}
+      <form method="post" action="{{ url_for('admin_receipt_retry', snap_id=snap.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn-mini">Try again now</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="detail-card">
+      <h2 class="section-heading">What it says</h2>
+      {% if snap.pl_sent_at %}
+      <p class="upload-hint">In Pennylane now, so it is changed there rather than here.</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            <tr><th scope="row">Shop</th><td>{{ snap.vendor }}</td></tr>
+            <tr><th scope="row">Date</th><td>{{ snap.spent_on|date_short }}</td></tr>
+            <tr><th scope="row">Total</th><td>{{ '%.2f'|format(snap.total) }} {{ snap.currency or 'EUR' }}</td></tr>
+            <tr><th scope="row">VAT</th><td>{{ '%.2f'|format(snap.tax) if snap.tax else 'None shown' }}</td></tr>
+            {% if snap.invoice_number %}<tr><th scope="row">Invoice number</th><td>{{ snap.invoice_number }}</td></tr>{% endif %}
+            {% if snap.due_date %}<tr><th scope="row">Due</th><td>{{ snap.due_date|date_short }}</td></tr>{% endif %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <form method="post" action="{{ url_for('admin_receipt_save', snap_id=snap.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="field-label" for="rc-vendor">Shop</label>
+        <input id="rc-vendor" type="text" name="vendor" value="{{ snap.vendor or '' }}" maxlength="80" required>
+        <label class="field-label" for="rc-date">Date on the receipt</label>
+        <input id="rc-date" type="date" name="spent_on" value="{{ snap.spent_on or '' }}" required>
+        <label class="field-label" for="rc-total">Total paid, VAT included</label>
+        <input id="rc-total" type="text" inputmode="decimal" name="total" value="{{ '%.2f'|format(snap.total) if snap.total else '' }}" required>
+        <label class="field-label" for="rc-tax">VAT shown on it</label>
+        <input id="rc-tax" type="text" inputmode="decimal" name="tax" value="{{ '%.2f'|format(snap.tax) if snap.tax else '' }}" placeholder="Leave empty if none is shown">
+        <label class="field-label" for="rc-currency">Currency</label>
+        <input id="rc-currency" type="text" name="currency" value="{{ snap.currency or 'EUR' }}" maxlength="3">
+        <label class="field-label" for="rc-desc">What was bought</label>
+        <input id="rc-desc" type="text" name="description" value="{{ snap.description or '' }}" maxlength="200">
+        <label class="checkbox-row" for="rc-cash">
+          <input id="rc-cash" type="checkbox" name="paid_cash" value="1" {{ 'checked' if snap.paid_cash }}>
+          Paid in cash
+        </label>
+        <details{% if snap.doc_kind == 'invoice' or snap.due_date or snap.iban %} open{% endif %}>
+          <summary class="small-link">If it is an invoice</summary>
+          <label class="field-label" for="rc-number">Invoice number</label>
+          <input id="rc-number" type="text" name="invoice_number" value="{{ snap.invoice_number or '' }}" maxlength="60">
+          <label class="field-label" for="rc-pay">How it is paid</label>
+          <select id="rc-pay" name="payment_state">
+            <option value="" {{ 'selected' if not snap.payment_state }}>Not said on it</option>
+            {% for key, words in pay_words.items() %}
+            <option value="{{ key }}" {{ 'selected' if snap.payment_state == key }}>{{ words }}</option>
+            {% endfor %}
+          </select>
+          <label class="field-label" for="rc-due">Due by</label>
+          <input id="rc-due" type="date" name="due_date" value="{{ snap.due_date or '' }}">
+          <label class="field-label" for="rc-iban">IBAN to pay into</label>
+          <input id="rc-iban" type="text" name="iban" value="{{ iban_spaced(snap.iban) if snap.iban else '' }}" maxlength="42" autocomplete="off">
+          <label class="field-label" for="rc-ref">Reference to give the payment</label>
+          <input id="rc-ref" type="text" name="payment_ref" value="{{ snap.payment_ref or '' }}" maxlength="80">
+          <p class="upload-hint">Still to pay, it goes on Invoices to pay with its due date, and is marked paid by itself when
+            its payment is matched in Pennylane.</p>
+        </details>
+        <button type="submit" class="btn-primary">Save what it says</button>
+      </form>
+      {% if reading %}
+      <details>
+        <summary class="small-link">What was read off the photograph</summary>
+        <p class="upload-hint">{{ reading.vendor_name or '—' }} · {{ reading.spent_on or '—' }} · {{ reading.amount if reading.amount is not none else '—' }}
+          {{ reading.currency or '' }}{% if reading.tax_amount %} · VAT {{ reading.tax_amount }}{% endif %}{% if reading.invoice_number %} · No. {{ reading.invoice_number }}{% endif %}</p>
+      </details>
+      {% endif %}
+      {% endif %}
+    </div>
+
+    <div class="detail-card">
+      <h2 class="section-heading">Other things to do with it</h2>
+      <div class="filter-bar">
+        {% if not snap.pl_sent_at and file_name and pennylane_on and not snap.set_aside_at %}
+        <form method="post" action="{{ url_for('admin_receipt_no_bank', snap_id=snap.id) }}"
+              onsubmit="return confirm('Send it to Pennylane with no bank line?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn-mini">Send to Pennylane without a bank line</button>
+        </form>
+        {% endif %}
+        {% if not snap.pl_sent_at and not snap.checked_at %}
+        <form method="post" action="{{ url_for('admin_receipt_read_again', snap_id=snap.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn-mini">Read it again</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('admin_receipt_set_aside', snap_id=snap.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {% if snap.set_aside_at %}
+          <button type="submit" class="btn-mini">Put it back</button>
+          {% else %}
+          <label class="field-label" for="rc-why">Why set it aside</label>
+          <input id="rc-why" type="text" name="why" maxlength="200" placeholder="e.g. a duplicate, not the house's">
+          <button type="submit" class="btn-mini btn-mini-danger">Set aside</button>
+          {% endif %}
+        </form>
+      </div>
+      {% if snap.set_aside_at %}<p class="upload-hint">Set aside {{ local_datetime_str(snap.set_aside_at) }}{% if snap.set_aside_why %}: {{ snap.set_aside_why }}{% endif %}.</p>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<style>
+  .receipt-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; align-items: start; }
+  .receipt-photo img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line, #ddd); }
+  @media (max-width: 760px) { .receipt-split { grid-template-columns: minmax(0, 1fr); } }
+</style>
+
+{% endblock %}

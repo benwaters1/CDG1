@@ -144,6 +144,8 @@ m.PENNYLANE_API_TOKEN = None
 m.RESEND_API_KEY = None
 m.SMTP_HOST = m.SMTP_USERNAME = m.SMTP_PASSWORD = None
 m.MS_GRAPH_CLIENT_SECRET = m.MS_GRAPH_TENANT_ID = m.MS_GRAPH_CLIENT_ID = None
+# The receipts' own app registration for OneDrive, if one is set (9 Dec 2026).
+m.MS_FILES_CLIENT_ID = m.MS_FILES_CLIENT_SECRET = ""
 
 
 def _refuse(what, remedy):
@@ -260,6 +262,11 @@ m.read_receipt = _refuse(
     "Anthropic, to read a receipt",
     "stand in for read_receipt in the test; a scanner feeds these in bulk "
     "and each one is a paid request")
+# Its sibling for a photograph of several receipts at once (9 Dec 2026), the
+# same paid request with a box round each.
+m.read_receipts_in_photo = _refuse(
+    "Anthropic, to find the receipts in a photograph",
+    "stand in for read_receipts_in_photo in the test; each one is a paid request")
 
 # Browser push, for the same reason and at the same stage as the two above.
 # A staff member who turns notifications on has handed us an endpoint at a
@@ -283,6 +290,18 @@ m.anthropic.Anthropic = _refuse(
 m.fetch_one_image = _refuse(
     "the Squarespace CDN",
     "stand in for fetch_one_image in the test; a real run downloads 93 images")
+# Receipts from a phone (9 Dec 2026). Their OneDrive filing goes through one
+# function so it can be stood in by name: a run that reached it would file a
+# test photograph in the house's real OneDrive, beside the real receipts.
+REAL_ONEDRIVE_REQUEST = m.onedrive_request
+m.onedrive_request = _refuse(
+    "Microsoft, to file a receipt on OneDrive",
+    "stand in for onedrive_request in the test")
+# Their bank-line read runs on a thread of its own from the button; a suite
+# runs it in the request, with Pennylane stood in. And no pause between
+# Pennylane requests: nothing in here is Pennylane.
+m.RECEIPT_SYNC_IN_BACKGROUND = False
+m.PENNYLANE_MIN_GAP = 0
 # A campaign queued by a route is sent by a thread started from that route,
 # which in a test would be sending in the background while the suite reads the
 # result. A suite sends the queue itself, with send_queued_campaigns() below.
@@ -370,6 +389,28 @@ assert m.fetch_one_image.__name__ == "_blocked", (
 assert m.read_receipt.__name__ == "_blocked", (
     "the receipt reader is not blocked under test — a scanner feeds these in "
     "bulk and the suite reads a copy of the real expenses table")
+m.read_receipts_in_pdf = _refuse(
+    "Anthropic, to find the receipts in a PDF",
+    "stand in for read_receipts_in_pdf in the test; each one is a paid request")
+assert m.read_receipts_in_pdf.__name__ == "_blocked", (
+    "the receipt PDF reader is not blocked under test")
+assert m.read_receipts_in_photo.__name__ == "_blocked", (
+    "the receipt photograph reader is not blocked under test")
+# Invoices from the inboxes (9 Dec 2026): the sorter that asks whether an
+# email holds an invoice is a paid request for every email in a mailbox, and
+# the reading of the mail itself goes through Microsoft, whose credentials are
+# cleared above -- asserted here as well, because a run that reached a real
+# inbox would tag and move the house's real mail.
+m.triage_invoice_mail = _refuse(
+    "Anthropic, to sort an email for invoices",
+    "stand in for triage_invoice_mail in the test; every email in a mailbox is a paid request")
+assert m.triage_invoice_mail.__name__ == "_blocked", (
+    "the invoice mail sorter is not blocked under test")
+assert not m.graph_enabled() and m.get_graph_token() is None, (
+    "Microsoft is reachable under test — the invoice reader would tag and move real mail")
+assert m.onedrive_request.__name__ == "_blocked" and not m.onedrive_configured(), (
+    "the OneDrive filing is not blocked under test, or its credentials are "
+    "still set — a run would file test photographs among the real receipts")
 assert m.assess_media_with_claude.__name__ == "_blocked", (
     "the camera roll's vision call is not blocked under test — assessing one "
     "card is four hundred paid requests, and the suite reads a copy of the "

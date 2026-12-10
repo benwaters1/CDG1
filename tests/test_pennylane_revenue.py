@@ -127,8 +127,10 @@ def run():
                             for l in body["lines"]) - float(body["amount"])) < 0.02,
                     detail=f"{body['lines']} vs {body['amount']} — Pennylane "
                            "rejects an invoice whose lines do not add up")
+            # "exempt": Pennylane has no FR_000, and refused the line until
+            # 9 Dec 2026, when pennylane_vat_code stopped writing it.
             s.check("with the tourist tax on its own line at zero",
-                    any(l["vat_rate"] == "FR_000" for l in body["lines"]),
+                    any(l["vat_rate"] == "exempt" for l in body["lines"]),
                     detail=f"{[(l['label'], l['vat_rate']) for l in body['lines']]} — "
                            "taxe de sejour is collected for the commune, not income")
         s.check("and it is written down as sent", len(_exports(stay["id"])) == 1,

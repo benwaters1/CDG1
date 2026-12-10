@@ -1,0 +1,1010 @@
+# -*- coding: utf-8 -*-
+"""Receipts from a phone: one button, then everything else by itself.
+
+A camera link opens a page whose whole screen opens the camera. Each
+photograph is read, split when it holds several receipts, matched to its bank
+line in Pennylane, filed on OneDrive, and emailed to accounts only when it did
+NOT go to Pennylane. WHAT IS WORTH TESTING, and why:
+
+  THE LINK IS THE KEY. No sign-in, so the token must open only its own page,
+  never be kept as itself, and stop working the moment it is switched off.
+
+  THE BANK DECIDES, NOT THE READING. A receipt goes to Pennylane by itself
+  only when exactly one bank line agrees with it to the cent. Two that could
+  be it wait for the owner; a wrong guess puts a photograph against somebody
+  else's payment and is found at the year end, if at all.
+
+  THE EMAIL IS ONLY FOR WHAT DID NOT GO (owner, 9 Dec 2026). One that went to
+  Pennylane is filed on OneDrive and that is all. One with no bank line is
+  given days first -- card payments take days to reach the bank -- and is
+  emailed once, not every hour.
+
+  ONE PHOTOGRAPH, SEVERAL RECEIPTS. Each is cut out and becomes a receipt of
+  its own; a card slip beside its receipt is the same purchase, not a second.
+
+  "TAKE IT AGAIN" AT ONCE. An unreadable photograph says so on the phone, and
+  the retake replaces it rather than leaving both for the owner.
+
+NOTHING HERE REACHES ANTHROPIC, PENNYLANE OR MICROSOFT, AND NOTHING IS
+MAILED. The harness blocks all of them by name at import; each check stands
+in its own and puts the blocked one back.
+"""
+import io
+import json
+import re
+import secrets
+from urllib.parse import unquote
+
+from PIL import Image, ImageDraw
+
+from _harness import Suite, clients, db, flashes, visible_text
+import _harness
+
+m = _harness.m
+TAG = "zzreceiptphone"
+SEED = [0]
+
+
+def photo(size=(1400, 1000)):
+    """A real JPEG, different every time: the house keys a photograph on its
+    bytes, so two checks must never send the same one by accident."""
+    SEED[0] += 1
+    img = Image.new("RGB", size, (236, 232, 222))
+    d = ImageDraw.Draw(img)
+    d.rectangle((80, 80, 560, 900), fill=(255, 255, 255), outline=(30, 30, 30))
+    d.rectangle((760, 120, 1300, 880), fill=(255, 255, 255), outline=(30, 30, 30))
+    d.text((100, 100), f"{TAG} {SEED[0]} {secrets.token_hex(4)}", fill=(0, 0, 0))
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+def pdf():
+    """Something that starts like a PDF and that no PDF library can open:
+    what a damaged scan looks like."""
+    return (b"%PDF-1.4\n% " + secrets.token_hex(6).encode() + b"\n1 0 obj<<>>endobj\n"
+            b"trailer<<>>\n%%EOF\n")
+
+
+def real_pdf(pages, size=(1240, 1754)):
+    """A real PDF of so many A4 pages, different every time."""
+    imgs = []
+    for p in range(pages):
+        img = Image.new("RGB", size, (255, 255, 255))
+        d = ImageDraw.Draw(img)
+        d.rectangle((60, 60, 560, 900), outline=(0, 0, 0))
+        d.rectangle((680, 60, 1180, 900), outline=(0, 0, 0))
+        d.text((80, 80), f"{TAG} page {p + 1} {secrets.token_hex(4)}", fill=(0, 0, 0))
+        imgs.append(img)
+    out = io.BytesIO()
+    imgs[0].save(out, "PDF", save_all=True, append_images=imgs[1:], resolution=150)
+    return out.getvalue()
+
+
+class FakePennylane:
+    """Pennylane's answers, kept so a check can read what was asked."""
+
+    def __init__(self):
+        self.calls, self.txns, self.matched = [], [], {}
+        self.fail_import = False
+        self.n = 0
+
+    def __call__(self, method, path, *, json_body=None, file=None, params=None, timeout=45):
+        self.calls.append((method, path, json_body, params))
+        self.n += 1
+        if method == "GET" and path == "/transactions":
+            cursor = int((params or {}).get("cursor") or 0)
+            page = self.txns[cursor:cursor + 2]
+            more = cursor + 2 < len(self.txns)
+            return True, {"items": page, "has_more": more,
+                          "next_cursor": str(cursor + 2) if more else None}
+        hit = re.fullmatch(r"/transactions/([^/]+)/matched_invoices", path)
+        if hit:
+            return True, {"items": self.matched.get(hit.group(1), [])}
+        if path == "/suppliers":
+            return (True, {"items": []}) if method == "GET" else (True, {"id": 501})
+        if path == "/file_attachments":
+            return True, {"id": 9000 + self.n}
+        if path == "/supplier_invoices" and method == "GET":
+            return True, {"items": []}
+        if path == "/supplier_invoices/import":
+            if self.fail_import:
+                return False, "Pennylane refused it (422): the lines do not add up"
+            return True, {"id": 7000 + self.n}
+        if re.fullmatch(r"/supplier_invoices/\d+/matched_transactions", path):
+            return True, {}
+        return False, f"Pennylane refused it (404): {path}"
+
+    def asked(self, method, pattern):
+        return [c for c in self.calls if c[0] == method and re.fullmatch(pattern, c[1])]
+
+
+class FakeOneDrive:
+    def __init__(self):
+        self.put, self.deleted, self.refuse = [], [], None
+
+    def __call__(self, method, url, *, token=None, data=None, form=None, content_type=None):
+        if "login.microsoftonline.com" in url:
+            return True, {"access_token": "zz-token", "expires_in": 3600}
+        if self.refuse:
+            return False, self.refuse
+        if method == "PUT":
+            path = unquote(url.split("/drive/root:/", 1)[1].split(":/content", 1)[0])
+            self.put.append(path)
+            # OneDrive's ids are unique across the drive, not counted per
+            # caller: two stand-ins numbering from 1 would make a re-filed
+            # receipt look like it never moved.
+            return True, {"id": f"item-{secrets.token_hex(6)}", "name": path.rsplit("/", 1)[-1]}
+        if method == "DELETE":
+            self.deleted.append(url)
+            return True, {}
+        return False, "not expected"
+
+
+class Everything:
+    """The reader, Pennylane, OneDrive and the mail stood in, and switched on,
+    for one block. Put back afterwards whatever happens."""
+
+    def __init__(self, reading=None, closer=None, pennylane=True, onedrive=True, in_pdf=None):
+        self.reading = reading          # what read_receipts_in_photo answers
+        self.closer = closer            # what read_receipt answers (a cut-out, a PDF)
+        self.in_pdf = in_pdf            # what read_receipts_in_pdf answers, given the PDF
+        self.why = None
+        self.pl = FakePennylane()
+        self.od = FakeOneDrive()
+        self.mail = []
+        self.read_calls = []
+        self.rechecks = []
+        self._pennylane, self._onedrive = pennylane, onedrive
+
+    def __enter__(self):
+        self._saved = {k: getattr(m, k) for k in (
+            "read_receipts_in_photo", "read_receipts_in_pdf", "read_receipt",
+            "_pennylane_request", "onedrive_request",
+            "send_email", "ANTHROPIC_API_KEY", "PENNYLANE_API_TOKEN", "MS_GRAPH_TENANT_ID",
+            "MS_FILES_CLIENT_ID", "MS_FILES_CLIENT_SECRET")}
+        outer = self
+
+        def in_photo(image_bytes):
+            outer.read_calls.append(("photo", len(image_bytes)))
+            if outer.reading is None:
+                m._LAST_RECEIPT_READ.why = outer.why or "unreadable"
+                return None
+            return json.loads(json.dumps(outer.reading))
+
+        def in_pdf(pdf_bytes):
+            outer.read_calls.append(("pdf", m.receipt_pdf_page_count(pdf_bytes)))
+            got = outer.in_pdf(pdf_bytes) if callable(outer.in_pdf) else outer.in_pdf
+            if not got:
+                m._LAST_RECEIPT_READ.why = outer.why or "unreadable"
+                return None
+            return json.loads(json.dumps(got))
+
+        def single(image_bytes, media_type="image/jpeg", recheck=None):
+            # `recheck` is the second, harder reading of one that did not add
+            # up (read_receipt_checked): kept, so a check can see it was asked.
+            outer.read_calls.append(("again" if recheck else "one", media_type))
+            if recheck:
+                outer.rechecks.append(recheck)
+            got = outer.closer(image_bytes, media_type) if callable(outer.closer) else outer.closer
+            if got is None:
+                m._LAST_RECEIPT_READ.why = outer.why or "unreadable"
+            return json.loads(json.dumps(got)) if got else None
+
+        def mail(to, subject, body, **kw):
+            outer.mail.append({"to": to, "subject": subject, "body": body, **kw})
+            return True
+
+        m.read_receipts_in_photo = in_photo
+        m.read_receipts_in_pdf = in_pdf
+        m.read_receipt = single
+        m._pennylane_request = self.pl
+        m.onedrive_request = self.od
+        m.send_email = mail
+        m.ANTHROPIC_API_KEY = "zz-not-a-key"
+        if self._pennylane:
+            m.PENNYLANE_API_TOKEN = "zz-not-a-token"
+        if self._onedrive:
+            m.MS_GRAPH_TENANT_ID, m.MS_FILES_CLIENT_ID, m.MS_FILES_CLIENT_SECRET = "t", "c", "s"
+        m._onedrive_token_cache.update(token=None, expires_at=0.0)
+        m._receipt_supplier_ids.clear()
+        return self
+
+    def __exit__(self, *exc):
+        for k, v in self._saved.items():
+            setattr(m, k, v)
+        m._onedrive_token_cache.update(token=None, expires_at=0.0)
+        return False
+
+
+def work():
+    """The worker's pass, as its thread runs it: inside a stand-in request."""
+    with m.app.test_request_context("/"):
+        return m.work_through_receipts()
+
+
+def snap(snap_id):
+    conn = db()
+    row = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    conn.close()
+    return row
+
+
+def setting(key, value):
+    conn = db()
+    conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+    conn.commit()
+    conn.close()
+
+
+def bank_line(tid, day, amount, label, needs=1):
+    conn = db()
+    conn.execute(
+        """INSERT OR REPLACE INTO pennylane_transactions
+               (id, txn_date, label, amount, currency, attachment_required, synced_at)
+           VALUES (?, ?, ?, ?, 'EUR', ?, ?)""",
+        (tid, day, label, amount, needs, m.datetime.now(m.timezone.utc).isoformat()))
+    conn.commit()
+    conn.close()
+
+
+def synced_now():
+    setting("receipts_bank_synced_at", m.datetime.now(m.timezone.utc).isoformat())
+
+
+def one(vendor, day, total, tax=None, kind="till_receipt", box=None, **more):
+    return {"kind": kind, "box": box or {"left": 0.05, "top": 0.08, "right": 0.4, "bottom": 0.9},
+            "vendor_name": vendor + " SAS", "vendor_short": vendor, "spent_on": day,
+            "amount": total, "tax_amount": tax, "currency": "EUR", **more}
+
+
+def cleanup():
+    conn = db()
+    conn.execute("DELETE FROM receipt_snaps WHERE link_id IN (SELECT id FROM receipt_links "
+                 "WHERE label LIKE ?) OR uploaded_by_user_id IS NOT NULL", (TAG + "%",))
+    conn.execute("DELETE FROM receipt_links WHERE label LIKE ?", (TAG + "%",))
+    conn.execute("DELETE FROM pennylane_transactions WHERE id LIKE '9900%' "
+                 "OR id IN ('9101', '9102', '9103')")
+    conn.execute("DELETE FROM app_settings WHERE key LIKE 'receipts_%'")
+    conn.commit()
+    conn.close()
+
+
+def make_link(oc, label):
+    r = oc.post("/admin/receipts/links", data={"label": label})
+    hit = re.search(r"/r/([A-Za-z0-9_\-]{20,})", r.get_data(as_text=True))
+    return r, (hit.group(1) if hit else None)
+
+
+def send(client, token, body, name="receipt.jpg", **form):
+    data = {"photo": (io.BytesIO(body), name), **form}
+    return client.post(f"/r/{token}/photo", data=data, content_type="multipart/form-data")
+
+
+def run():
+    s = Suite("Receipts from a phone")
+    oc, ec, owner, _emp = clients()
+    anon = m.app.test_client()
+    cleanup()
+    today = m.house_today()
+    day = lambda n: (today - m.timedelta(days=n)).isoformat()   # noqa: E731
+
+    # ------------------------------------------------------------------
+    s.section("The link is the key")
+    r, token = make_link(oc, TAG + " Mum's iPhone")
+    s.check("the owner makes a camera link and is shown it", r.status_code == 200 and token,
+            detail=str(r.status_code))
+    conn = db()
+    kept = conn.execute("SELECT * FROM receipt_links WHERE label = ?",
+                        (TAG + " Mum's iPhone",)).fetchone()
+    conn.close()
+    s.check("only its hash is kept, never the link itself",
+            kept and token not in json.dumps(dict(kept)) and kept["token_hash"] == m._receipt_token_hash(token))
+    s.check("and the page showing it is never cached or passed on",
+            r.headers.get("Cache-Control") == "no-store"
+            and r.headers.get("Referrer-Policy") == "no-referrer")
+    r = ec.post("/admin/receipts/links", data={"label": TAG + " sneaky"})
+    s.check("a member of staff cannot make one", r.status_code == 403, detail=str(r.status_code))
+    before = db().execute("SELECT COUNT(*) FROM receipt_links").fetchone()[0]
+    r = oc.post("/admin/receipts/links", data={"label": "  "}, follow_redirects=True)
+    s.check("a link must say whose phone it is for",
+            any("whose phone" in f for f in flashes(r))
+            and db().execute("SELECT COUNT(*) FROM receipt_links").fetchone()[0] == before,
+            detail=str(flashes(r)))
+
+    r = anon.get(f"/r/{token}")
+    page = r.get_data(as_text=True)
+    s.check("the link opens one page with one button, with nobody signed in",
+            r.status_code == 200 and 'id="cam"' in page and 'capture="environment"' in page
+            and "Take a photo of a receipt" in page, detail=str(r.status_code))
+    s.check("which is never indexed and never names its own address onward",
+            "noindex" in (r.headers.get("X-Robots-Tag") or "")
+            and r.headers.get("Referrer-Policy") == "no-referrer")
+    s.check("and takes several at once, and things dropped on it from a computer",
+            'multiple' in page and "application/pdf" in page and '"drop"' in page)
+    r = anon.get(f"/r/{token}/app.webmanifest")
+    man = json.loads(r.get_data(as_text=True)) if r.status_code == 200 else {}
+    s.check("its home-screen icon opens this link and only this link, under its own name",
+            man.get("start_url") == f"/r/{token}" and man.get("scope") == f"/r/{token}"
+            and man.get("short_name") == "Receipts" and man.get("display") == "standalone",
+            detail=str(man)[:200])
+    r = anon.get("/r/not-a-real-link-at-all")
+    s.check("a wrong link says so and nothing else", r.status_code == 404
+            and "does not work" in r.get_data(as_text=True))
+    r = anon.get("/r/not-a-real-link-at-all/app.webmanifest")
+    s.check("and has no icon either", r.status_code == 404)
+
+    # ------------------------------------------------------------------
+    s.section("Taking a photograph in")
+    shot = photo()
+    with Everything(reading=None) as ev:
+        ev.why = "Overloaded"     # not the photograph's fault: no "take it again"
+        r = send(anon, token, shot)
+        first = (r.get_json() or {}).get("id")
+        s.check("a photograph arrives and is kept", r.status_code == 200 and first,
+                detail=r.get_data(as_text=True)[:200])
+        r = send(anon, token, shot)
+        s.check("the same photograph sent twice is one receipt, not two",
+                (r.get_json() or {}).get("id") == first and r.get_json().get("already_had_it"))
+        r = send(anon, token, b"this is not a photograph")
+        s.check("something that is not a photograph is refused in words",
+                r.status_code == 400 and "photograph" in (r.get_json() or {}).get("error", ""))
+        work()
+    row = snap(first)
+    s.check("a reading that failed for Anthropic's reasons is tried again later, not given up",
+            row and not row["read_at"] and row["read_attempts"] == 1 and row["next_try_at"]
+            and row["read_error"] is None, detail=str(dict(row) if row else None)[:300])
+    conn = db()
+    conn.execute("DELETE FROM receipt_snaps WHERE id = ?", (first,))
+    conn.commit()
+    conn.close()
+
+    saved = m.RECEIPT_LINK_HOURLY
+    m.RECEIPT_LINK_HOURLY = 0
+    try:
+        r = send(anon, token, photo())
+        s.check("a link sending more in an hour than anybody could is slowed",
+                r.status_code == 429, detail=str(r.status_code))
+    finally:
+        m.RECEIPT_LINK_HOURLY = saved
+
+    # ------------------------------------------------------------------
+    s.section("Matched to its bank line, and only then to Pennylane")
+    bank_line("99000101", day(1), -43.20, "CB CARREFOUR MKT 0612")
+    bank_line("99000102", day(2), -12.00, "CB BOULANGERIE")
+    synced_now()
+    with Everything(reading={"receipts": [one("Carrefour Market", day(3), 43.20, 7.20)],
+                             "unreadable": False}) as ev:
+        r = send(anon, token, photo())
+        sid = r.get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("it is read: the everyday name, the date, the total and the VAT",
+                row["vendor"] == "Carrefour Market" and row["spent_on"] == day(3)
+                and row["total"] == 43.20 and row["tax"] == 7.20,
+                detail=str(dict(row))[:300])
+        s.check("the one bank line with that total, near that date, is its line",
+                row["bank_txn_id"] == "99000101" and row["bank_how"] == "auto")
+        s.check("and it is in Pennylane, matched to that line",
+                row["pl_invoice_id"] and row["pl_matched_at"], detail=str(row["pl_error"]))
+        imp = ev.pl.asked("POST", r"/supplier_invoices/import")
+        body = imp[0][2] if imp else {}
+        line = (body.get("invoice_lines") or [{}])[0]
+        s.check("sent as a supplier invoice carrying its photograph and its own reference",
+                body.get("file_attachment_id") and body.get("external_reference") == f"gudanes-receipt-{sid}"
+                and body.get("currency_amount") == "43.20" and body.get("currency_tax") == "7.20")
+        s.check("its line is the total with the VAT beside it, at the rate it works out to",
+                line.get("currency_amount") == "43.20" and line.get("currency_tax") == "7.20"
+                and line.get("vat_rate") == "FR_200", detail=str(line))
+        matched = ev.pl.asked("POST", r"/supplier_invoices/\d+/matched_transactions")
+        s.check("and matched to the transaction by its number",
+                matched and matched[0][2] == {"transaction_id": 99000101},
+                detail=str(matched[:1]))
+        s.check("the bank line is asked about once more first, in case it was justified by hand",
+                ev.pl.asked("GET", r"/transactions/99000101/matched_invoices"))
+        s.check("filed on OneDrive by year and month, named by date, shop and total",
+                ev.od.put and ev.od.put[-1] == (f"Receipts/{day(3)[:4]}/{day(3)[5:7]} "
+                                                f"{m.RECEIPT_MONTHS[int(day(3)[5:7]) - 1]}/"
+                                                f"{day(3)} Carrefour Market 43.20 EUR.pdf"),
+                detail=str(ev.od.put))
+        s.check("and NOT emailed: it went to Pennylane, so accounts has nothing to do",
+                not ev.mail and not row["emailed_at"], detail=str([x["subject"] for x in ev.mail]))
+        recent = anon.get(f"/r/{token}/recent").get_json()["items"]
+        mine = next((i for i in recent if i["id"] == sid), {})
+        s.check("the phone says it is done, in the words read off it, and no bank line",
+                mine.get("state") == "done" and "Carrefour Market" in mine.get("words", "")
+                and "CB CARREFOUR" not in json.dumps(recent), detail=str(mine))
+        work()
+        s.check("and nothing is sent twice on the next pass",
+                len(ev.pl.asked("POST", r"/supplier_invoices/import")) == 1 and not ev.mail)
+
+    # ------------------------------------------------------------------
+    s.section("No bank line: given days, then one email")
+    with Everything(reading={"receipts": [one("Leroy Merlin", day(1), 88.10, 14.68)],
+                             "unreadable": False}) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("one with no bank line yet waits, filed on OneDrive, and is not emailed",
+                not row["bank_txn_id"] and row["onedrive_at"] and not row["emailed_at"]
+                and not ev.mail, detail=str([x["subject"] for x in ev.mail]))
+        s.check("and the owner's list says it is waiting, not that it needs them",
+                m.receipt_stage(row) == "waiting")
+        conn = db()
+        conn.execute("UPDATE receipt_snaps SET spent_on = ? WHERE id = ?", (day(6), sid))
+        conn.commit()
+        conn.close()
+        synced_now()
+        work()
+        row = snap(sid)
+        s.check("once its days are up with still no line, accounts is emailed",
+                len(ev.mail) == 1 and row["emailed_at"], detail=str(len(ev.mail)))
+        if ev.mail:
+            mail = ev.mail[0]
+            s.check("named so it can be found: date, shop, total, and why",
+                    mail["subject"].startswith(f"Receipt: {day(6)} · Leroy Merlin · ")
+                    and "no bank line yet" in mail["subject"], detail=mail["subject"])
+            s.check("with its PDF attached, to the accounts inbox",
+                    mail["attachments"][0]["mime"] == "application/pdf"
+                    and mail["to"] == m.house_address_for(db(), "accounts")
+                    and mail.get("area") == "accounts")
+        synced_now()
+        work()
+        s.check("and only once, however many times the bank lines are read again",
+                len(ev.mail) == 1)
+
+    # An invoice is paid on its terms: weeks later is not missing.
+    with Everything(reading={"receipts": [one("Plomberie Gaston", day(12), 640.00, 106.67,
+                                              kind="invoice")], "unreadable": False}) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        bank_line("99000103", day(-30) if False else day(0), -640.00, "VIR PLOMBERIE GASTON")
+        work()
+        row = snap(sid)
+        s.check("an A4 invoice is found by its transfer weeks after its date",
+                row["doc_kind"] == "invoice" and row["bank_txn_id"] == "99000103",
+                detail=f"{row['doc_kind']} {row['bank_txn_id']}")
+
+    # ------------------------------------------------------------------
+    s.section("Two lines that could be it: the owner picks")
+    bank_line("99000104", day(1), -25.00, "CB SUPER U")
+    bank_line("99000105", day(2), -25.00, "CB TABAC")
+    synced_now()
+    with Everything(reading={"receipts": [one("Bricomarché", day(3), 25.00)],
+                             "unreadable": False}) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("neither names the shop, so neither is taken and nothing is sent",
+                not row["bank_txn_id"] and not ev.pl.asked("POST", r"/supplier_invoices/import"))
+        s.check("and it asks the owner to pick", m.receipt_stage(row) == "choose")
+        r = oc.get(f"/admin/receipts/{sid}")
+        s.check("the receipt's page offers both lines", r.status_code == 200
+                and "CB SUPER U" in r.get_data(as_text=True) and "CB TABAC" in r.get_data(as_text=True))
+        r = oc.post(f"/admin/receipts/{sid}/bank", data={"txn_id": "99000101"})
+        s.check("a line the page did not offer is refused",
+                not snap(sid)["bank_txn_id"], detail=str(flashes(r)))
+        r = oc.post(f"/admin/receipts/{sid}/bank", data={"txn_id": "99000105"})
+        work()
+        row = snap(sid)
+        s.check("the line the owner picks is matched in Pennylane",
+                row["bank_txn_id"] == "99000105" and row["bank_how"] == "chosen"
+                and row["pl_matched_at"], detail=str(row["pl_error"]))
+    bank_line("99000106", day(1), -31.40, "CB INTERMARCHE 33")
+    bank_line("99000107", day(1), -31.40, "CB PHARMACIE")
+    synced_now()
+    with Everything(reading={"receipts": [one("Intermarché", day(2), 31.40)],
+                             "unreadable": False}) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        s.check("but of two, the one whose label names the shop is taken by itself",
+                snap(sid)["bank_txn_id"] == "99000106")
+
+    # ------------------------------------------------------------------
+    s.section("Justified by hand in Pennylane meanwhile")
+    bank_line("99000108", day(1), -19.99, "CB DECATHLON")
+    synced_now()
+    with Everything(reading={"receipts": [one("Decathlon", day(2), 19.99)],
+                             "unreadable": False}) as ev:
+        ev.pl.matched["99000108"] = [{"id": 1}]
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("a line somebody matched by hand since it was read is let go, not sent over",
+                not row["bank_txn_id"] and not ev.pl.asked("POST", r"/supplier_invoices/import"),
+                detail=str(row["pl_error"]))
+
+    # ------------------------------------------------------------------
+    s.section("Pennylane refusing")
+    bank_line("99000109", day(1), -77.70, "CB CASTORAMA")
+    synced_now()
+    saved_tries = m.RECEIPT_PENNYLANE_TRIES
+    with Everything(reading={"receipts": [one("Castorama", day(2), 77.70)],
+                             "unreadable": False}) as ev:
+        ev.pl.fail_import = True
+        sid = send(anon, token, photo()).get_json()["id"]
+        for _ in range(saved_tries):
+            work()
+            conn = db()
+            conn.execute("UPDATE receipt_snaps SET next_try_at = NULL WHERE id = ?", (sid,))
+            conn.commit()
+            conn.close()
+        work()
+        row = snap(sid)
+        s.check("a refusal is kept in Pennylane's own words and tried again, then handed over",
+                "do not add up" in (row["pl_error"] or "") and m.receipt_stage(row) == "needs_you",
+                detail=f"{row['pl_attempts']} {row['pl_error']}")
+        s.check("and that one IS emailed, because it did not go",
+                any("Pennylane refused it" in x["subject"] for x in ev.mail),
+                detail=str([x["subject"] for x in ev.mail]))
+
+    # ------------------------------------------------------------------
+    s.section("Could not read it: said at once, and the retake replaces it")
+    with Everything(reading=None) as ev:
+        bad = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(bad)
+        s.check("the reader's 'cannot read it' is not paid for twice",
+                row["read_error"] == m.RECEIPT_UNREADABLE
+                and len([c for c in ev.read_calls if c[0] == "photo"]) == 1)
+        recent = anon.get(f"/r/{token}/recent").get_json()["items"]
+        mine = next((i for i in recent if i["id"] == bad), {})
+        s.check("the phone is told to take it again", mine.get("state") == "retake"
+                and "take it again" in mine.get("words", "").lower(), detail=str(mine))
+        s.check("and nobody is emailed about it yet: the retake has its chance",
+                not ev.mail and not snap(bad)["onedrive_at"])
+    with Everything(reading={"receipts": [one("Gamm Vert", day(1), 15.30)],
+                             "unreadable": False}) as ev:
+        other_r, other = make_link(oc, TAG + " another phone")
+        r = send(anon, other, photo(), replaces=str(bad))
+        s.check("another link cannot set somebody else's photograph aside",
+                (r.get_json() or {}).get("replaced") is None and not snap(bad)["set_aside_at"])
+        r = send(anon, token, photo(), replaces=str(bad))
+        s.check("the retake sets the unreadable one aside",
+                (r.get_json() or {}).get("replaced") == bad
+                and (snap(bad)["set_aside_why"] or "").startswith("taken again"),
+                detail=str(r.get_json()))
+        good = r.get_json()["id"]
+        work()
+        r = send(anon, token, photo(), replaces=str(good))
+        s.check("and a photograph that WAS read cannot be replaced that way",
+                (r.get_json() or {}).get("replaced") is None and not snap(good)["set_aside_at"])
+        recent = anon.get(f"/r/{token}/recent").get_json()["items"]
+        s.check("the phone then calls the old one taken again",
+                any(i["id"] == bad and "Taken again" in i["words"] for i in recent))
+    with Everything(reading=None) as ev:
+        late = send(anon, token, photo()).get_json()["id"]
+        work()
+        conn = db()
+        conn.execute("UPDATE receipt_snaps SET received_at = ? WHERE id = ?",
+                     ((m.datetime.now(m.timezone.utc) - m.timedelta(hours=25)).isoformat(), late))
+        conn.commit()
+        conn.close()
+        work()
+        s.check("one never taken again is emailed after a day, PDF attached",
+                any("could not be read" in x["subject"] for x in ev.mail) and snap(late)["pdf_filename"],
+                detail=str([x["subject"] for x in ev.mail]))
+
+    # ------------------------------------------------------------------
+    s.section("Several receipts in one photograph")
+    left = {"left": 0.05, "top": 0.08, "right": 0.4, "bottom": 0.9}
+    right = {"left": 0.54, "top": 0.12, "right": 0.93, "bottom": 0.88}
+    reading = {"receipts": [one("Biocoop", day(2), 21.60, 1.13, box=left),
+                            one("Imprimerie Fabre", day(4), 180.00, 30.00, kind="invoice", box=right)],
+               "unreadable": False}
+
+    def closer(image_bytes, media_type):
+        img = Image.open(io.BytesIO(image_bytes))
+        # The cut-out on the left is the shop receipt, the right the invoice;
+        # telling them apart by shape is enough for a stand-in.
+        if img.size[0] < img.size[1] * 0.75:
+            return one("Biocoop Foix", day(2), 21.60, 1.13)
+        return dict(one("Imprimerie Fabre", day(4), 180.00, 30.00), kind="invoice")
+
+    with Everything(reading=reading, closer=closer) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        parent = snap(sid)
+        conn = db()
+        parts = conn.execute("SELECT * FROM receipt_snaps WHERE parent_id = ? ORDER BY id",
+                             (sid,)).fetchall()
+        conn.close()
+        s.check("a photograph of two documents becomes two receipts",
+                parent["split_count"] == 2 and len(parts) == 2, detail=str(len(parts)))
+        if len(parts) == 2:
+            full = Image.open(io.BytesIO(open(m.os.path.join(m.UPLOAD_DIR, parent["filename"]), "rb").read()))
+            cut = Image.open(io.BytesIO(open(m.os.path.join(m.UPLOAD_DIR, parts[0]["filename"]), "rb").read()))
+            s.check("each cut out of the photograph, a little wider than the reader's box",
+                    cut.size[0] < full.size[0] * 0.5 and cut.size[0] > full.size[0] * 0.35,
+                    detail=f"{cut.size} of {full.size}")
+            s.check("and read again on its own, closer up",
+                    parts[0]["vendor"] == "Biocoop Foix"
+                    and len([c for c in ev.read_calls if c[0] == "one"]) == 2)
+            s.check("the A4 one is known for an invoice", parts[1]["doc_kind"] == "invoice"
+                    and parts[0]["doc_kind"] == "receipt")
+            s.check("each filed on OneDrive as itself",
+                    any("Biocoop Foix 21.60" in p for p in ev.od.put)
+                    and any("Imprimerie Fabre 180.00" in p for p in ev.od.put))
+        s.check("the photograph they came from is not a receipt to deal with",
+                m.receipt_stage(parent) == "split" and not parent["onedrive_at"])
+        listing = visible_text(oc.get("/admin/receipts?who=all").get_data(as_text=True))
+        s.check("the owner's list shows the two, not the photograph",
+                "Biocoop Foix" in listing and "Imprimerie Fabre" in listing)
+        recent = anon.get(f"/r/{token}/recent").get_json()["items"]
+        s.check("and the phone says how many it found",
+                any("2 receipts in one photo" in i["words"] for i in recent))
+        r = oc.get(f"/admin/receipts/{sid}")
+        s.check("the photograph's own page lists what was cut out of it",
+                r.status_code == 200 and "2 receipts were in this photograph" in r.get_data(as_text=True))
+        if parts:
+            r = oc.get(f"/admin/receipts/{parts[0]['id']}")
+            s.check("and each cut-out's page leads back to the whole photograph",
+                    f"/admin/receipts/{sid}" in r.get_data(as_text=True))
+        r = oc.post(f"/admin/receipts/{sid}/read-again", follow_redirects=True)
+        s.check("a split photograph is not read again into more copies",
+                snap(sid)["read_at"] and snap(sid)["split_count"] == 2
+                and any("split into its receipts" in f for f in flashes(r)), detail=str(flashes(r)))
+
+    slip = {"receipts": [one("Café du Midi", day(1), 12.50),
+                         {"kind": "card_slip", "box": {"left": 0.5, "top": 0.1, "right": 0.7, "bottom": 0.5},
+                          "amount": 12.50, "spent_on": day(1), "paid_with": "card"}],
+            "unreadable": False}
+    with Everything(reading=slip) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        conn = db()
+        n = conn.execute("SELECT COUNT(*) FROM receipt_snaps WHERE parent_id = ?", (sid,)).fetchone()[0]
+        conn.close()
+        s.check("a card slip beside its receipt is the same purchase, not a second receipt",
+                n == 0 and snap(sid)["vendor"] == "Café du Midi" and not snap(sid)["split_count"])
+
+    # ------------------------------------------------------------------
+    s.section("A PDF dropped from a computer")
+    with Everything(reading=None, closer=one("EDF", day(5), 212.40, 35.40, kind="invoice")) as ev:
+        # One no library can open is still read: whole, by the reader.
+        r = send(anon, token, pdf(), name="facture-edf.pdf")
+        sid = (r.get_json() or {}).get("id")
+        work()
+        row = snap(sid) if sid else None
+        s.check("a PDF is kept as the PDF it is", row and row["filename"].endswith(".pdf")
+                and row["pdf_filename"] == row["filename"], detail=r.get_data(as_text=True)[:200])
+        s.check("and read as a document, whole, not looked for receipts in",
+                ("one", "application/pdf") in ev.read_calls
+                and not [c for c in ev.read_calls if c[0] == "photo"]
+                and row["vendor"] == "EDF" and row["doc_kind"] == "invoice")
+        r = oc.get(f"/admin/receipts/{sid}/photo")
+        s.check("the owner opens it as a PDF", r.status_code == 200
+                and r.headers.get("Content-Type", "").startswith("application/pdf"))
+
+    # A scanned stack: a receipt on page 1, a two-page invoice on pages 2-3.
+    def by_pages(image_bytes, media_type):
+        if media_type != "application/pdf":
+            return one("Cut-out", day(2), 9.99)
+        n = m.receipt_pdf_page_count(image_bytes)
+        return (dict(one("Orange", day(8), 59.99, 10.00), kind="invoice") if n == 2
+                else one("TotalEnergies", day(2), 71.30, 11.88))
+
+    stack = {"receipts": [dict(one("Total", day(2), 71.30, 11.88), pages=[1]),
+                          dict(one("Orange", day(8), 59.99, 10.00, kind="invoice"), pages=[2, 3])],
+             "unreadable": False}
+    for d in stack["receipts"]:
+        d.pop("box")
+    with Everything(in_pdf=stack, closer=by_pages) as ev:
+        sid = send(anon, token, real_pdf(3), name="scan.pdf").get_json()["id"]
+        work()
+        conn = db()
+        parts = conn.execute("SELECT * FROM receipt_snaps WHERE parent_id = ? ORDER BY id",
+                             (sid,)).fetchall()
+        conn.close()
+        s.check("a PDF of several documents is looked through as a whole, once",
+                [c for c in ev.read_calls if c[0] == "pdf"] == [("pdf", 3)], detail=str(ev.read_calls))
+        s.check("and becomes one receipt per document", snap(sid)["split_count"] == 2
+                and len(parts) == 2, detail=str(len(parts)))
+        if len(parts) == 2:
+            counts = [m.receipt_pdf_page_count(open(m.os.path.join(m.UPLOAD_DIR, p["filename"]), "rb").read())
+                      for p in parts]
+            s.check("each a PDF of its own pages: the receipt one page, the invoice both of its",
+                    all(p["filename"].endswith(".pdf") for p in parts) and counts == [1, 2],
+                    detail=str(counts))
+            s.check("each read again on its own",
+                    parts[0]["vendor"] == "TotalEnergies" and parts[1]["vendor"] == "Orange"
+                    and parts[1]["doc_kind"] == "invoice")
+            s.check("and filed as that PDF, not a picture of it",
+                    parts[0]["pdf_filename"] == parts[0]["filename"]
+                    and any("TotalEnergies 71.30" in p for p in ev.od.put))
+            r = oc.get(f"/admin/receipts/{parts[1]['id']}/photo?preview=1")
+            s.check("the owner sees a PDF's first page as a picture", r.status_code == 200
+                    and r.headers.get("Content-Type", "").startswith("image/jpeg"))
+            r = oc.get(f"/admin/receipts/{parts[1]['id']}")
+            s.check("on its page", "preview=1" in r.get_data(as_text=True))
+        recent = anon.get(f"/r/{token}/recent").get_json()["items"]
+        s.check("and the phone says how many the PDF held",
+                any("2 receipts in one PDF" in i["words"] for i in recent))
+
+    # Three receipts scanned on one page: the page is cut up like a photograph.
+    page = {"receipts": [dict(one("Lidl", day(1), 18.40), pages=[1],
+                              box={"left": 0.05, "top": 0.03, "right": 0.45, "bottom": 0.5}),
+                         dict(one("Netto", day(1), 6.20), pages=[1],
+                              box={"left": 0.55, "top": 0.03, "right": 0.95, "bottom": 0.5})],
+            "unreadable": False}
+    with Everything(in_pdf=page, closer=lambda b, mt: one("Lidl Foix", day(1), 18.40)) as ev:
+        sid = send(anon, token, real_pdf(1), name="flatbed.pdf").get_json()["id"]
+        work()
+        conn = db()
+        parts = conn.execute("SELECT * FROM receipt_snaps WHERE parent_id = ? ORDER BY id",
+                             (sid,)).fetchall()
+        conn.close()
+        s.check("receipts sharing a scanned page are each cut out of it as a picture",
+                len(parts) == 2 and all(p["filename"].endswith(".jpg") for p in parts)
+                and json.loads(parts[0]["crop_box"]).get("page") == 1,
+                detail=str([p["filename"] for p in parts]))
+        if parts:
+            cut = Image.open(m.os.path.join(m.UPLOAD_DIR, parts[0]["filename"]))
+            s.check("at a size it can be read at", cut.size[0] > 600, detail=str(cut.size))
+
+    # A long scan is read in parts, each part split in its turn.
+    saved_pages = m.RECEIPT_PDF_PAGES_PER_READ
+    m.RECEIPT_PDF_PAGES_PER_READ = 2
+
+    def one_a_page(pdf_bytes):
+        n = m.receipt_pdf_page_count(pdf_bytes)
+        return {"receipts": [dict(one(f"Shop {p}", day(1), 10.0 + p), pages=[p]) for p in range(1, n + 1)],
+                "unreadable": False}
+
+    try:
+        with Everything(in_pdf=one_a_page, closer=lambda b, mt: None) as ev:
+            sid = send(anon, token, real_pdf(5), name="long.pdf").get_json()["id"]
+            work()
+            conn = db()
+            chunks = conn.execute("SELECT * FROM receipt_snaps WHERE parent_id = ? ORDER BY id",
+                                  (sid,)).fetchall()
+            leaves = conn.execute(
+                "SELECT * FROM receipt_snaps WHERE parent_id IN "
+                "(SELECT id FROM receipt_snaps WHERE parent_id = ?) "
+                "OR (parent_id = ? AND split_count IS NULL) ORDER BY id", (sid, sid)).fetchall()
+            conn.close()
+            s.check("a PDF longer than the reader takes is cut into parts first, unread",
+                    snap(sid)["doc_kind"] == "long_pdf" and len(chunks) == 3
+                    and [json.loads(c["crop_box"])["pages"] for c in chunks] == [[1, 2], [3, 4], [5, 5]],
+                    detail=str([c["crop_box"] for c in chunks]))
+            s.check("and every page of it ends a receipt, read where the closer look failed",
+                    len(leaves) == 5 and sorted(x["vendor"] for x in leaves)
+                    == ["Shop 1", "Shop 1", "Shop 1", "Shop 2", "Shop 2"],
+                    detail=str([(x["vendor"], x["parent_id"]) for x in leaves]))
+            s.check("each part read once, never the whole of it",
+                    sorted(c[1] for c in ev.read_calls if c[0] == "pdf") == [1, 2, 2],
+                    detail=str(ev.read_calls))
+            recent = anon.get(f"/r/{token}/recent").get_json()["items"]
+            s.check("the phone says it was read in parts",
+                    any("A long PDF: read in 3 parts" in i["words"] for i in recent)
+                    and any(i["words"].startswith("Pages 1–2: 2 receipts") for i in recent))
+    finally:
+        m.RECEIPT_PDF_PAGES_PER_READ = saved_pages
+
+    saved_lib = m.pdf_library
+    m.pdf_library = lambda: None
+    try:
+        with Everything(in_pdf=stack, closer=one("Free", day(3), 29.99)) as ev:
+            sid = send(anon, token, real_pdf(2), name="no-library.pdf").get_json()["id"]
+            work()
+            s.check("without the PDF library a PDF is still read, whole, as one",
+                    snap(sid)["vendor"] == "Free" and not snap(sid)["split_count"]
+                    and not [c for c in ev.read_calls if c[0] == "pdf"])
+    finally:
+        m.pdf_library = saved_lib
+
+    # ------------------------------------------------------------------
+    s.section("A backlog of six hundred")
+    with Everything(reading={"receipts": [one("Gamm Vert", day(1), 15.30)], "unreadable": False}) as ev:
+        resting = send(anon, token, photo()).get_json()["id"]
+        work()
+        conn = db()
+        row = dict(conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (resting,)).fetchone())
+        s.check("one waiting for its bank line has nothing to do meanwhile",
+                m.receipt_next_step(conn, conn.execute(
+                    "SELECT * FROM receipt_snaps WHERE id = ?", (resting,)).fetchone()) is None)
+        old = (m.datetime.now(m.timezone.utc) - m.timedelta(days=30)).isoformat()
+        cols = [c for c in row if c != "id"]
+        for n in range(450):
+            vals = dict(row, sha256=f"{row['sha256']}:rest{n}", received_at=old)
+            conn.execute(f"INSERT INTO receipt_snaps ({', '.join(cols)}) VALUES "
+                         f"({', '.join('?' * len(cols))})", [vals[c] for c in cols])
+        conn.commit()
+        conn.close()
+        fresh = send(anon, token, photo()).get_json()["id"]
+        conn = db()
+        due = m.receipts_due(conn, limit=1000)
+        conn.execute("DELETE FROM receipt_snaps WHERE sha256 LIKE ?", (row["sha256"] + ":rest%",))
+        conn.commit()
+        conn.close()
+        s.check("a new photograph behind 450 older ones still waiting is read all the same",
+                fresh in due, detail=f"{len(due)} due")
+
+    # ------------------------------------------------------------------
+    s.section("Reading the bank lines")
+    with Everything() as ev:
+        ev.pl.txns = [
+            {"id": 9101, "date": day(3), "label": "CB ZZ ONE", "amount": "-10.00", "currency": "EUR",
+             "attachment_required": True, "updated_at": "2026-01-01T00:00:00Z"},
+            {"id": 9102, "date": day(3), "label": "CB ZZ TWO", "amount": "-20.00", "currency": "EUR",
+             "attachment_required": True, "updated_at": "2026-01-01T00:00:00Z"},
+            {"id": 9103, "date": day(3), "label": "VIR ZZ IN", "amount": "300.00", "currency": "EUR",
+             "attachment_required": False, "customer": {"id": 4}},
+        ]
+        ev.pl.matched["9102"] = [{"id": 55}]
+        conn = db()
+        ok, counts = m.sync_pennylane_bank_lines(conn, since=today - m.timedelta(days=10))
+        rows = {r["id"]: r for r in conn.execute(
+            "SELECT * FROM pennylane_transactions WHERE id IN ('9101','9102','9103')")}
+        conn.close()
+        s.check("every page of lines is read, following Pennylane's cursor",
+                ok and set(rows) == {"9101", "9102", "9103"}
+                and len(ev.pl.asked("GET", r"/transactions")) == 2, detail=str(counts))
+        s.check("and each line wanting a receipt is asked whether it has one",
+                rows.get("9102") and rows["9102"]["matched_count"] == 1
+                and rows["9101"]["matched_count"] == 0)
+        s.check("money coming in is never a receipt's line", rows.get("9103")
+                and rows["9103"]["customer_id"] == "4")
+        r = oc.post("/admin/receipts/bank-sync", follow_redirects=True)
+        s.check("the owner's button reads them too", r.status_code == 200
+                and any("bank lines are read" in f for f in flashes(r)), detail=str(flashes(r)))
+        conn = db()
+        try:
+            m.run_receipt_bank_sync_job(conn)
+            ran = True
+        except Exception as e:
+            ran = repr(e)
+        conn.close()
+        s.check("the hourly job runs", ran is True, detail=str(ran))
+    conn = db()
+    try:
+        m.run_receipt_bank_sync_job(conn)
+        not_set_up = False
+    except m.JobNotSetUp:
+        not_set_up = True
+    conn.close()
+    s.check("and without Pennylane it says it is not set up, rather than failing",
+            not_set_up)
+
+    # ------------------------------------------------------------------
+    s.section("The owner's pages")
+    r = oc.get("/admin/receipts")
+    text = visible_text(r.get_data(as_text=True))
+    s.check("the receipts page opens, with what is connected and the camera links",
+            r.status_code == 200 and "What is connected" in text and TAG in text)
+    r = ec.get("/admin/receipts")
+    s.check("and is the owner's, not the staff's", r.status_code == 403, detail=str(r.status_code))
+    r = oc.get("/admin/receipts?who=you")
+    s.check("it filters to the ones that need the owner", r.status_code == 200)
+    r = oc.get("/admin/receipts/missing")
+    s.check("the bank lines still wanting a receipt are listed", r.status_code == 200
+            and "CB ZZ ONE" in r.get_data(as_text=True))
+    conn = db()
+    some = conn.execute("SELECT id FROM receipt_snaps WHERE vendor = 'Leroy Merlin'").fetchone()
+    conn.close()
+    sid = some["id"]
+    r = oc.get(f"/admin/receipts/{sid}/photo")
+    s.check("its photograph opens", r.status_code == 200
+            and r.headers.get("Content-Type", "").startswith("image/jpeg"))
+    r = oc.get(f"/admin/receipts/{sid}/photo?pdf=1")
+    s.check("and its PDF", r.status_code == 200
+            and r.headers.get("Content-Type", "").startswith("application/pdf"))
+    with Everything() as ev:
+        r = oc.post(f"/admin/receipts/{sid}/save", data={
+            "vendor": "Leroy Merlin Foix", "spent_on": day(6), "total": "88,10", "tax": "14.68",
+            "currency": "EUR", "description": "Paint"})
+        row = snap(sid)
+        s.check("the owner corrects what it says, a comma for a decimal point included",
+                row["vendor"] == "Leroy Merlin Foix" and row["total"] == 88.10 and row["checked_at"])
+        s.check("and a corrected name is filed again on OneDrive under it",
+                row["onedrive_at"] is None)
+        r = oc.post(f"/admin/receipts/{sid}/save", data={"vendor": "", "spent_on": "", "total": "x"},
+                    follow_redirects=True)
+        s.check("a correction with nothing in it saves nothing",
+                snap(sid)["vendor"] == "Leroy Merlin Foix"
+                and any("Nothing was saved" in f for f in flashes(r)))
+        work()
+        s.check("the old copy goes to the OneDrive bin, the new one is filed",
+                ev.od.deleted and any("Leroy Merlin Foix" in p for p in ev.od.put))
+        r = oc.post(f"/admin/receipts/{sid}/read-again", follow_redirects=True)
+        s.check("a receipt the owner has checked is not read again over them",
+                any("write over you" in f for f in flashes(r)))
+        r = oc.post(f"/admin/receipts/{sid}/no-bank-line")
+        work()
+        row = snap(sid)
+        s.check("sent to Pennylane without a bank line when the owner says so",
+                row["pl_no_bank"] and row["pl_sent_at"] and not row["pl_matched_at"]
+                and not ev.pl.asked("POST", r"/supplier_invoices/\d+/matched_transactions"))
+        r = oc.post(f"/admin/receipts/{sid}/save", data={"vendor": "X", "spent_on": day(1), "total": "1"},
+                    follow_redirects=True)
+        s.check("and once in Pennylane, it is changed there, not here",
+                snap(sid)["vendor"] == "Leroy Merlin Foix"
+                and any("already in Pennylane" in f for f in flashes(r)))
+    conn = db()
+    unread = conn.execute("SELECT id FROM receipt_snaps WHERE read_error = ? AND set_aside_at IS NULL",
+                          (m.RECEIPT_UNREADABLE,)).fetchone()
+    conn.close()
+    if unread:
+        r = oc.post(f"/admin/receipts/{unread['id']}/read-again")
+        s.check("an unread one can be read again", snap(unread["id"])["read_error"] is None
+                and snap(unread["id"])["read_attempts"] == 0)
+        r = oc.post(f"/admin/receipts/{unread['id']}/retry")
+        s.check("and its filing tried again now", r.status_code == 302)
+        r = oc.post(f"/admin/receipts/{unread['id']}/set-aside", data={"why": "a duplicate"})
+        s.check("set aside, with a reason", snap(unread["id"])["set_aside_why"] == "a duplicate")
+        r = oc.post(f"/admin/receipts/{unread['id']}/set-aside")
+        s.check("and put back", snap(unread["id"])["set_aside_at"] is None)
+    r = oc.post("/admin/receipts/upload", data={
+        "photos": [(io.BytesIO(photo()), "a.jpg"), (io.BytesIO(b"nope"), "b.jpg")]},
+        content_type="multipart/form-data", follow_redirects=True)
+    said = " ".join(flashes(r))
+    s.check("photographs on a computer are taken in, and the one that was not is named",
+            "Received 1 of 2" in said and "b.jpg" in said, detail=said)
+    r = oc.post("/admin/receipts/upload", data={"photos": [(io.BytesIO(photo()), "c.jpg")]},
+                content_type="multipart/form-data", follow_redirects=True)
+    s.check("and one dropped on its own is taken in, saying so",
+            'class="flash flash-success"' in r.get_data(as_text=True)
+            and "Received" in " ".join(flashes(r)), detail=" ".join(flashes(r)))
+    r = oc.post("/admin/receipts/settings", data={
+        "receipts_email_to": "", "receipts_onedrive_user": "", "receipts_onedrive_folder": "Reçus/Gudanes",
+        "receipts_bank_since": "", "receipts_days_before": "3", "receipts_days_after": "10",
+        "receipts_wait_days": "7", "receipts_auto_pennylane": "1"})
+    conn = db()
+    s.check("the settings save", m.receipt_setting(conn, "receipts_onedrive_folder") == "Reçus/Gudanes"
+            and m.receipt_setting(conn, "receipts_wait_days") == "7")
+    conn.close()
+    r = oc.post("/admin/receipts/settings", data={"receipts_email_to": "not an address"},
+                follow_redirects=True)
+    s.check("and refuse an email address that is not one",
+            any("not an email address" in f for f in flashes(r)))
+
+    # ------------------------------------------------------------------
+    s.section("The owner home")
+    conn = db()
+    with m.app.test_request_context("/"):
+        warned = [w for w in m.owner_home_warnings(conn, today) if "receipt" in w["title"]]
+    conn.close()
+    s.check("receipts that need the owner are on the owner home", warned
+            and warned[0]["href"].endswith("who=you"), detail=str(warned))
+
+    # ------------------------------------------------------------------
+    s.section("Switched off")
+    conn = db()
+    link_id = conn.execute("SELECT id FROM receipt_links WHERE label = ?",
+                           (TAG + " Mum's iPhone",)).fetchone()["id"]
+    conn.close()
+    r = oc.post(f"/admin/receipts/links/{link_id}/off")
+    s.check("the owner switches a link off", r.status_code == 302)
+    r = anon.get(f"/r/{token}")
+    s.check("and its page says so", r.status_code == 404
+            and "switched off" in r.get_data(as_text=True))
+    s.check("and it takes no more photographs", send(anon, token, photo()).status_code == 404)
+    s.check("and tells the phone nothing more", anon.get(f"/r/{token}/recent").status_code == 404)
+
+    # ------------------------------------------------------------------
+    s.section("The arithmetic")
+    lines = lambda total, tax: m.receipt_invoice_lines({"total": total, "tax": tax, "description": None, "vendor": "X"})  # noqa: E731
+    s.check("5.5% is FR_55, as Pennylane spells it", lines(10.55, 0.55)[0][0]["vat_rate"] == "FR_55")
+    s.check("2.1% is FR_21", lines(10.21, 0.21)[0][0]["vat_rate"] == "FR_21")
+    s.check("10% is FR_100", lines(11.00, 1.00)[0][0]["vat_rate"] == "FR_100")
+    s.check("a till mixing rates goes as mixed, at the VAT it states",
+            lines(30.00, 3.00)[0][0]["vat_rate"] == "mixed" and lines(30.00, 3.00)[1] == 3.00)
+    s.check("no VAT shown is none, never a rate assumed",
+            lines(9.00, None)[0][0]["vat_rate"] == "exempt" and lines(9.00, None)[1] == 0.0)
+    img = Image.new("RGB", (1000, 500), (255, 255, 255))
+    whole = Image.open(io.BytesIO(m.receipt_crop(img, None)))
+    pixels = Image.open(io.BytesIO(m.receipt_crop(img, {"left": 100, "top": 50, "right": 300, "bottom": 250},
+                                                  small_size=(500, 250))))
+    s.check("a missing box keeps the whole photograph rather than guessing", whole.size == (1000, 500))
+    s.check("a box given in the reader's pixels is read as pixels",
+            abs(pixels.size[0] - (0.4 + 0.06) * 1000) <= 2, detail=str(pixels.size))
+    s.check("a shop's name is found in a bank's label",
+            m.receipt_name_matches("Carrefour Market", "CB CARREFOUR MKT 12/11")
+            and not m.receipt_name_matches("Carrefour Market", "CB LECLERC"))
+
+    cleanup()
+    return s
+
+
+if __name__ == "__main__":
+    print(run().report())

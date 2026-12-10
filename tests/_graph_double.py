@@ -10,6 +10,9 @@ asked, and can be told to refuse, so the failure branches run too.
 
 It replaces graph_get and graph_send (the only two functions that talk to
 Graph) and the two token functions, and puts every one of them back on exit.
+The invoice reader writes through graph_mailbox_write, which checks the
+address and hands it to _graph_write: that is replaced too, so the check still
+runs and what passes it comes here.
 """
 import re
 import threading
@@ -272,6 +275,7 @@ class FakeGraph:
     def __enter__(self):
         self._swap(m, "graph_get", self.get)
         self._swap(m, "graph_send", self.send)
+        self._swap(m, "_graph_write", self.send)
         self._swap(m, "get_graph_token", lambda: "fake-mail-token")
         self._swap(m, "get_calendar_graph_token", lambda: "fake-calendar-token")
         self._swap(m, "graph_enabled", lambda: bool(self.mailboxes))

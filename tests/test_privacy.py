@@ -530,6 +530,27 @@ def _microsoft_and_anthropic(s, conn):
     s.check("emails are read and held in memory, never written to the database",
             "conn.execute" not in reads and "INSERT" not in reads.upper().replace("INSERT_", ""))
     s.check("for a few minutes", m.EMAIL_HISTORY_TTL <= 600 and m.EMAIL_BODY_TTL <= 600)
+    # The invoice reader (9 Dec 2026) reads the accounts inbox. The notice says
+    # an email from a guest's address is left alone there: not read, not sent
+    # to Anthropic, its subject not kept. That is true only while the reader
+    # asks first and stops.
+    s.check("the notice says the invoice reader leaves a guest's email alone",
+            "invoices our suppliers send" in page and "is left alone" in page)
+    msg = {"id": "zzpriv-mail", "subject": "ZZPRIV about my bill",
+           "from": {"emailAddress": {"address": TAG + "claims@example.invalid"}}}
+    s.check("and it does: the guest is known before anything is fetched",
+            m.receipt_mail_from_guest(conn, msg) is not None)
+    saved = (m.graph_get, m.triage_invoice_mail)
+    touched = []
+    m.graph_get = lambda *a, **k: touched.append("graph") or None
+    m.triage_invoice_mail = lambda *a, **k: touched.append("claude") or None
+    try:
+        with m.app.test_request_context("/"):
+            outcome = m.receipt_mail_one("zz-token", "accounts.zzpriv@example.invalid", msg)
+    finally:
+        m.graph_get, m.triage_invoice_mail = saved
+    s.check("nothing of it is fetched from Microsoft, and nothing sent to Anthropic",
+            outcome[0] == "guest" and touched == [], detail=f"{outcome} {touched}")
     conn.execute("DELETE FROM bookings WHERE id = ?", (bid,))
     conn.execute("DELETE FROM guests WHERE id = ?", (gid,))
     conn.commit()
