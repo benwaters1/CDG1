@@ -154,6 +154,8 @@ SUITES = [
     "test_receipts_from_a_phone",
     "test_receipt_reading_checks",
     "test_invoices_from_inboxes",
+    "test_receipts_microsoft_check",
+    "test_receipt_photo_check",
     "test_invoices_to_pay",
     "test_supplier_accounts_learned",
     "test_reference_prefixes",

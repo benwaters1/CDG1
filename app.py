@@ -9600,6 +9600,12 @@ def init_db():
         ("receipt_snaps_source", "ALTER TABLE receipt_snaps ADD COLUMN source TEXT"),
         ("receipt_snaps_mail_box", "ALTER TABLE receipt_snaps ADD COLUMN mail_box TEXT"),
         ("receipt_snaps_mail_id", "ALTER TABLE receipt_snaps ADD COLUMN mail_id TEXT"),
+        # What the phone measured before sending (10 Dec 2026): how sharp, how
+        # even, how light, what it made of that, and whether she was warned
+        # and sent it anyway. JSON. Kept so the phone's lines can be moved by
+        # what real photographs do.
+        ("receipt_snaps_phone_check",
+         "ALTER TABLE receipt_snaps ADD COLUMN phone_check TEXT"),
         ("receipt_snaps_by_mail",
          "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_mail ON receipt_snaps(mail_box, mail_id)"),
         # A bill read from the receipts is an expense, so every page that
@@ -11615,7 +11621,8 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipt_retry", "admin_receipt_set_aside", "admin_receipts_upload",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
-                 "admin_receipts_mail_now", "admin_receipts_inbox")
+                 "admin_receipts_mail_now", "admin_receipts_inbox",
+                 "admin_receipts_microsoft_check")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
@@ -112434,6 +112441,123 @@ def receipt_mail_setup(conn):
     return {"name": "Inboxes", "ok": not refused, "said": said}
 
 
+# What the receipts need Microsoft to have granted, and what each is for.
+# DEPLOY.md, "Invoices from the inboxes" and "Receipts to OneDrive".
+RECEIPT_MAIL_NEEDS = (
+    ("Mail.ReadWrite", "read whole emails and their attachments, and tag and move them"),
+    ("MailboxSettings.ReadWrite", "make the green “On Pennylane” category in each inbox"),
+)
+RECEIPT_FILES_NEED = ("Files.ReadWrite.All", "file each receipt in OneDrive")
+RECEIPT_GRANT_STEPS = (
+    "portal.azure.com → App registrations → {app} → API permissions → Add a permission → "
+    "Microsoft Graph → Application permissions → {role} → Add permissions, then Grant "
+    "admin consent.")
+RECEIPT_MAIL_POLICY_STEP = (
+    'In Exchange Online PowerShell: Add-DistributionGroupMember -Identity '
+    '"GudanesInboxScanMailboxes" -Member {box}')
+
+
+def graph_token_roles(token):
+    """The application permissions Microsoft put in this token (its "roles"
+    claim), sorted -- or None when the token cannot be read.
+
+    Read only to SAY which are granted. Microsoft checks the token itself on
+    every call, so nothing here is trusted for access; and Microsoft does not
+    promise its tokens stay readable, so an unreadable one is "cannot tell",
+    never "not granted"."""
+    try:
+        claims = json.loads(_b64url_bytes((token or "").split(".")[1]).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(claims, dict):
+        return None
+    return sorted(r for r in (claims.get("roles") or []) if isinstance(r, str))
+
+
+def _receipt_role_rows(roles, needs, app):
+    if roles is None:
+        return [{"what": role, "ok": False,
+                 "said": f"Could not tell: Microsoft's token could not be read. It is needed "
+                         f"to {why}; if it is not granted, "
+                         + RECEIPT_GRANT_STEPS.format(app=app, role=role)}
+                for role, why in needs]
+    return [{"what": role, "ok": True, "said": f"Granted: to {why}."} if role in roles else
+            {"what": role, "ok": False,
+             "said": f"Not granted yet. It is needed to {why}. "
+                     + RECEIPT_GRANT_STEPS.format(app=app, role=role)}
+            for role, why in needs]
+
+
+def receipt_microsoft_check():
+    """Asked of Microsoft now, for the receipts page: whether reading the
+    inboxes for invoices and filing to OneDrive would work. Which permissions
+    each app registration holds, whether each inbox opens, whether the
+    OneDrive does. A list of {what, ok, said}; each that is not ok says the
+    one step that makes it so.
+
+    NEW tokens first. One in hand was issued up to an hour ago with the
+    permissions of then, so a permission granted a minute ago would still
+    read as missing -- and the moment the owner checks is the moment after
+    they granted it. Only reads: an inbox or a drive is opened, nothing in
+    it is touched."""
+    found = []
+    conn = get_db()
+    boxes = receipt_mail_boxes(conn)
+    od_user = receipts_onedrive_user(conn)
+    conn.close()
+
+    if graph_enabled():
+        _graph_token_cache.update(token=None, expires_at=0.0)
+        token = get_graph_token()
+        if not token:
+            found.append({"what": "The mail app", "ok": False,
+                          "said": "Microsoft would not give it a token, so nothing else about "
+                                  "the inboxes could be asked. Its client secret may have "
+                                  "expired: Management → Readiness says when it does."})
+        else:
+            found += _receipt_role_rows(graph_token_roles(token), RECEIPT_MAIL_NEEDS,
+                                        "the mail app")
+            for box in boxes:
+                if graph_get(f"/users/{box}/mailFolders/inbox", token,
+                             params={"$select": "id"}) is not None:
+                    found.append({"what": box, "ok": True,
+                                  "said": "Microsoft lets the app open it."})
+                else:
+                    found.append({"what": box, "ok": False,
+                                  "said": f"Microsoft would not open it "
+                                          f"({graph_last_error() or 'no answer'}). If it is not "
+                                          f"in the group the app is held to: "
+                                          + RECEIPT_MAIL_POLICY_STEP.format(box=box)})
+    else:
+        found.append({"what": "The mail app", "ok": False,
+                      "said": "Microsoft 365 is not connected (MS_GRAPH_TENANT_ID, "
+                              "MS_GRAPH_CLIENT_ID and MS_GRAPH_CLIENT_SECRET), so no inbox "
+                              "can be read. DEPLOY.md, “Inbox flags”, sets it up."})
+
+    if not onedrive_configured():
+        found.append({"what": "OneDrive", "ok": False,
+                      "said": "Not connected. DEPLOY.md, “Receipts to OneDrive”, gives two ways."})
+        return found
+    own_app = bool(MS_FILES_CLIENT_ID)
+    app_name = "the files app" if own_app else "the mail app"
+    _onedrive_token_cache.update(token=None, expires_at=0.0)
+    token = onedrive_token()
+    if not token:
+        found.append({"what": "OneDrive", "ok": False,
+                      "said": f"Microsoft would not give {app_name} a token "
+                              f"({_onedrive_token_cache.get('error') or 'no answer'})."})
+        return found
+    found += _receipt_role_rows(graph_token_roles(token), (RECEIPT_FILES_NEED,), app_name)
+    ok, why = onedrive_request(
+        "GET", f"{GRAPH_BASE_URL}/users/{od_user}/drive?$select=id", token=token)
+    found.append({"what": f"{od_user}'s OneDrive", "ok": ok,
+                  "said": "Microsoft lets the app open it." if ok else
+                          f"Microsoft would not open it ({why}). The address must be a "
+                          f"Microsoft 365 user with a OneDrive: it is set under the "
+                          f"settings below."})
+    return found
+
+
 def receipt_scanner_setup(conn):
     """The scanner at the house, for the first panel: whether it can send,
     and when it last did. From afar, the last scan's date is the one way to
@@ -112658,6 +112782,105 @@ def receipt_camera_manifest(token):
 receipt_camera_manifest.staff_only = True
 
 
+# How long the phone's list looks back, and the size of the picture beside
+# each line: shown at 48px in the list and about 150px on the could-not-read
+# card, so this is enough for a phone's double-density screen.
+RECEIPT_PHONE_DAYS = 3
+RECEIPT_THUMB_SIDE = 320
+
+
+def receipt_thumb_bytes(path, side=RECEIPT_THUMB_SIDE):
+    """A small JPEG of a kept receipt (a photograph, or a PDF's first page),
+    or None when it cannot be drawn. JPEGs are decoded at a fraction of their
+    size (draft), so sixty of them cost what one would at full size."""
+    from PIL import Image
+    try:
+        if path.lower().endswith(".pdf"):
+            if not pdf_library():
+                return None
+            with open(path, "rb") as fh:
+                img = receipt_pdf_page_image(fh.read(), 1, max_side=side * 2)
+        else:
+            img = Image.open(path)
+            img.draft("RGB", (side * 2, side * 2))
+            img.load()
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        img.thumbnail((side, side))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=80)
+        return out.getvalue()
+    except Exception as e:
+        log_line(f"[receipts] picture of {os.path.basename(path)} failed: {e}")
+        return None
+
+
+@app.route("/r/<token>/thumb/<int:snap_id>")
+def receipt_camera_thumb(token, snap_id):
+    """The small picture of one of this link's own photographs, for its list.
+
+    Only this link's, and only as far back as the list looks: the link is a
+    key to sending receipts and to seeing what became of the ones it sent,
+    never to anybody else's. A picture is the person's own photograph handed
+    back, so it shows nothing they did not already have."""
+    conn = get_db()
+    link = receipt_link_for(conn, token)
+    since = (datetime.now(timezone.utc) - timedelta(days=RECEIPT_PHONE_DAYS)).isoformat()
+    row = conn.execute(
+        "SELECT filename FROM receipt_snaps WHERE id = ? AND link_id = ? AND received_at > ?",
+        (snap_id, link["id"], since)).fetchone() if link else None
+    conn.close()
+    body = receipt_thumb_bytes(os.path.join(UPLOAD_DIR, row["filename"])) if row else None
+    if not body:
+        return receipt_link_page("", 404)
+    resp = receipt_link_page(body)
+    resp.mimetype = "image/jpeg"
+    # The same photograph never changes, so the phone keeps it -- privately.
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+receipt_camera_thumb.staff_only = True
+
+RECEIPT_PHONE_VERDICTS = ("blurred", "shaken", "dark")
+
+
+def receipt_phone_check(raw):
+    """What the phone said it measured, kept only as numbers and one of its
+    own words -- it comes from outside, so nothing else of it is kept. None
+    when there is nothing usable."""
+    try:
+        got = json.loads(raw or "null")
+    except ValueError:
+        return None
+    if not isinstance(got, dict):
+        return None
+    kept = {}
+    for key in ("sharp", "even", "light"):
+        v = got.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100000:
+            kept[key] = int(v)
+    if got.get("verdict") in RECEIPT_PHONE_VERDICTS:
+        kept["verdict"] = got["verdict"]
+        kept["sent_anyway"] = got.get("sent_anyway") is True
+    return kept or None
+
+
+def receipt_phone_check_words(row):
+    """For the owner's page: the phone's doubt about a photograph it was told
+    to send anyway, in a sentence. None when the phone had none."""
+    try:
+        check = json.loads(row["phone_check"] or "null") or {}
+    except (ValueError, IndexError, KeyError):
+        return None
+    verdict = check.get("verdict")
+    if not verdict:
+        return None
+    looked = {"blurred": "blurred", "shaken": "shaken", "dark": "too dark"}[verdict]
+    return (f"The phone thought it looked {looked}, and it was sent anyway."
+            if check.get("sent_anyway") else f"The phone thought it looked {looked}.")
+
+
 @app.route("/r/<token>/photo", methods=["POST"])
 @csrf.exempt
 def receipt_camera_photo(token):
@@ -112685,6 +112908,13 @@ def receipt_camera_photo(token):
                                              link_id=link["id"])
     except ValueError as e:
         return jsonify(error=str(e)), 400
+    check = receipt_phone_check(request.form.get("check"))
+    if check and not had:
+        conn = get_db()
+        conn.execute("UPDATE receipt_snaps SET phone_check = ? WHERE id = ?",
+                     (json.dumps(check), snap_id))
+        conn.commit()
+        conn.close()
     replaced = receipt_replace(link["id"], request.form.get("replaces"), snap_id)
     return jsonify(id=snap_id, already_had_it=had, replaced=replaced)
 
@@ -112725,15 +112955,22 @@ def receipt_camera_recent(token):
     if not link:
         conn.close()
         return jsonify(error="This link has been switched off."), 404
-    since = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    since = (datetime.now(timezone.utc) - timedelta(days=RECEIPT_PHONE_DAYS)).isoformat()
     rows = conn.execute(
         "SELECT * FROM receipt_snaps WHERE link_id = ? AND received_at > ? "
         "ORDER BY received_at DESC, id LIMIT 60", (link["id"], since)).fetchall()
     conn.close()
+    pdf_pictures = bool(pdf_library())
     out = []
     for r in rows:
         state, words = receipt_phone_words(r, link["made_by"])
-        out.append({"id": r["id"], "state": state, "words": words})
+        # Each with its own picture, so "could not read this one" shows
+        # WHICH -- a split piece shows the piece, not the whole photograph.
+        pictured = pdf_pictures or not r["filename"].lower().endswith(".pdf")
+        out.append({"id": r["id"], "state": state, "words": words,
+                    "taken": local_time_str(r["received_at"], unknown=""),
+                    "thumb": url_for("receipt_camera_thumb", token=token, snap_id=r["id"])
+                    if pictured else None})
     resp = jsonify(items=out)
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -112814,12 +113051,18 @@ def admin_receipts():
     ]
     settings = {k: receipt_setting(conn, k) for k in RECEIPT_SETTING_DEFAULTS}
     setup = receipt_setup(conn) + [receipt_mail_setup(conn), receipt_scanner_setup(conn)]
+    try:
+        ms_check = json.loads(receipt_setting(conn, "receipts_ms_check") or "[]")
+    except ValueError:
+        ms_check = []
+    ms_checked_at = receipt_setting(conn, "receipts_ms_checked_at")
     email_default = house_address_for(conn, "accounts")
     conn.close()
     return render_template(
         "admin_receipts.html", lv=lv, rows=lv["rows"], links=links, overview=overview,
         setup=setup, settings=settings, graph_on=graph_enabled(),
-        source_words=RECEIPT_SOURCE_WORDS,
+        source_words=RECEIPT_SOURCE_WORDS, ms_check=ms_check, ms_checked_at=ms_checked_at,
+        ms_on=graph_enabled() or onedrive_configured(),
         email_default=email_default, pennylane_on=pennylane_configured(),
         since_default=date(house_today().year - 1, 1, 1).isoformat())
 
@@ -112851,6 +113094,7 @@ def admin_receipt(snap_id):
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
                            next_id=next_id, reading=reading, parts=parts,
+                           phone_note=receipt_phone_check_words(row),
                            is_pdf=row["filename"].lower().endswith(".pdf"),
                            pdf_preview=bool(pdf_library()),
                            file_name=receipt_file_name(row) if receipt_ready(row) else None,
@@ -113246,6 +113490,34 @@ def admin_receipts_settings():
     wake_receipt_worker()
     flash("Saved.", "success")
     return redirect(url_for("admin_receipts") + "#settings")
+
+
+@app.route("/admin/receipts/microsoft-check", methods=["POST"])
+@owner_required
+def admin_receipts_microsoft_check():
+    """Ask Microsoft now whether the inbox reader and OneDrive have what they
+    need: the button under "What is connected". The answer is kept, with
+    when it was asked, so the page shows it until it is asked again. Only
+    reads."""
+    if not (graph_enabled() or onedrive_configured()):
+        flash("Microsoft 365 is not connected, so there is nothing to ask it.", "error")
+        return redirect(url_for("admin_receipts"))
+    found = receipt_microsoft_check()
+    conn = get_db()
+    for key, value in (("receipts_ms_check", json.dumps(found)),
+                       ("receipts_ms_checked_at", datetime.now(timezone.utc).isoformat())):
+        conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+    conn.commit()
+    conn.close()
+    missing = [f["what"] for f in found if not f["ok"]]
+    if missing:
+        flash(f"Still to do: {', '.join(missing)}. Each says how, under What is connected.",
+              "error")
+    else:
+        flash("Microsoft has granted everything the receipts need, and every inbox and the "
+              "OneDrive open.", "success")
+    return redirect(url_for("admin_receipts") + "#connected")
 
 
 @app.route("/admin/receipts/mail-now", methods=["POST"])

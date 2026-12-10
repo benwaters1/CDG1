@@ -14,6 +14,7 @@
   {% if snap.source == 'mail' %}Came by email to {{ snap.mail_box }} {{ local_datetime_str(snap.received_at) }}.
   {% elif snap.source == 'scanner' %}Scanned at the house {{ local_datetime_str(snap.received_at) }}.
   {% else %}Photographed {{ local_datetime_str(snap.received_at) }}{% if snap.link_label %} on {{ snap.link_label }}{% endif %}{% if snap.uploaded_by_name %} by {{ snap.uploaded_by_name }}{% endif %}.{% endif %}
+  {% if phone_note %}{{ phone_note }}{% endif %}
 </p>
 
 <div class="receipt-split">
