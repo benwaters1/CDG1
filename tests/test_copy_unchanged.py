@@ -284,7 +284,11 @@ m = _harness.m
 # very good"). Against de9b4a7 it listed /, /book and /book/7 alone, each at the tapestry: "beneath a tapestry" in
 # the card paragraph and the room's words, "Tapestry above the beds" on the card, "A tapestry hung above them" on
 # the room's page. Was: "de9b4a7"
-COPY_BASE = "fca5a2a"
+# 10 Dec 2026, evening: moved to 15eaedf (owner: "dont say tapestry anywhere its hardly a feature"). Against fca5a2a
+# it listed /, /book and /book/7 alone: the tapestry out of the Twin Room's card paragraph, its highlight and its
+# features, the highlight now "Two gilded double beds", and its card's plain bed line ("Two double beds") left out
+# under it. Was: "fca5a2a"
+COPY_BASE = "15eaedf"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
