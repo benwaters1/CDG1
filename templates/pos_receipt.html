@@ -32,7 +32,7 @@
     {# Said plainly rather than left blank: a note without them is not compliant,
        and the person printing it is the person who can fix it. #}
     <p class="receipt-missing">
-      SIRET et n° de TVA manquants — à renseigner dans Company info
+      {{ 'SIRET manquant' if bill.vat_note else 'SIRET et n° de TVA manquants' }} — à renseigner dans Company info
     </p>
     {% endif %}
   </div>
@@ -107,8 +107,13 @@
     {% if bill.deposit %}
     <div class="receipt-line"><span>Acompte déjà versé</span><span>−{{ bill.deposit|money }}</span></div>
     {% endif %}
-    <div class="receipt-line is-total"><span>Total TTC</span><span>{{ bill.total|money }}</span></div>
+    {# Not registered for VAT on the bill's service day: no TTC, no rates,
+       and the mention instead (bill.vat_note, pos_bill in app.py). #}
+    <div class="receipt-line is-total"><span>{{ 'Total' if bill.vat_note else 'Total TTC' }}</span><span>{{ bill.total|money }}</span></div>
 
+    {% if bill.vat_note %}
+    <p class="receipt-vat-head">{{ bill.vat_note }}</p>
+    {% else %}
     <p class="receipt-vat-head">Dont TVA</p>
     {% for rate, b in bill.vat_by_rate.items() %}
     <div class="receipt-line is-small">
@@ -116,6 +121,7 @@
       <span>{{ b.vat|money }}</span>
     </div>
     {% endfor %}
+    {% endif %}
   </div>
 
   {% if payments %}

@@ -68,12 +68,28 @@
       </div>
       {% endfor %}
     </div>
-    <div class="capacity-field" style="margin-top:12px;">
-      <label class="field-label" for="vat_registered_from">Registered for VAT from</label>
-      <input type="date" id="vat_registered_from" name="vat_registered_from"
-             value="{{ current.vat_registered_from }}">
-      <span class="field-hint">Before this day the house charges no VAT, and the VAT page says
-        there is nothing to declare rather than showing figures that look like a return.</span>
+    {# The switch, then the day. A day on its own used to count, and a
+       default of 1 January 2027 was saved by every save of this page; the
+       day is shown only once the switch is on, so a stale one is not offered
+       back to be ticked with. vat_registered_from() in app.py. #}
+    <div style="margin-top:12px;">
+      <p class="upload-hint" id="vat-status">
+        {% if vat_since is none %}<strong>Not registered for VAT.</strong> Bills carry no VAT and say
+        &ldquo;{{ vat_note }}&rdquo;, and the VAT page has nothing to declare.
+        {% else %}<strong>Registered for VAT{% if current.vat_registered_from %} from {{ current.vat_registered_from|date_short }}{% endif %}.</strong>
+        Bills for that day on carry VAT at the rates above; bills for days before it still say &ldquo;{{ vat_note }}&rdquo;.{% endif %}
+      </p>
+      <label class="checkbox-row" for="vat_registered">
+        <input id="vat_registered" type="checkbox" name="vat_registered" value="1" {{ 'checked' if current.vat_registered == '1' }}>
+        Registered for VAT
+      </label>
+      <div class="capacity-field">
+        <label class="field-label" for="vat_registered_from">From</label>
+        <input type="date" id="vat_registered_from" name="vat_registered_from"
+               value="{{ current.vat_registered_from if current.vat_registered == '1' else '' }}">
+        <span class="field-hint">The day it takes effect, as Pennylane or the tax office gives it. A stay
+          counts by its arrival and a dinner by its service day, as the VAT page counts them.</span>
+      </div>
     </div>
   </section>
 

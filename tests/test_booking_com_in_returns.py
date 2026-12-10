@@ -77,9 +77,10 @@ def _own_booking(conn, room_id, ref, arrive, leave, price=900.0):
     conn.commit()
 
 
-def _set_registered(conn, value):
-    conn.execute("""INSERT INTO app_settings (key, value) VALUES ('tax_vat_registered_from', ?)
-                    ON CONFLICT(key) DO UPDATE SET value = excluded.value""", (value,))
+def _set_registered(conn, value, switch="1"):
+    for key, v in (("tax_vat_registered_from", value), ("tax_vat_registered", switch)):
+        conn.execute("""INSERT INTO app_settings (key, value) VALUES (?, ?)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value""", (key, v))
     conn.commit()
 
 
@@ -91,17 +92,14 @@ def run():
     s = Suite("Booking.com's stays in the VAT working and the taxe de séjour return")
     oc, ec, _owner, _emp = clients()
     conn = db()
-    held = conn.execute(
-        "SELECT value FROM app_settings WHERE key = 'tax_vat_registered_from'").fetchone()
+    put_back = _harness.keep_rows(
+        conn, "app_settings", "key IN ('tax_vat_registered_from', 'tax_vat_registered')")
     _cleanup(conn)
     try:
         _run(s, oc, ec, conn)
     finally:
         _cleanup(conn)
-        if held is None:
-            conn.execute("DELETE FROM app_settings WHERE key = 'tax_vat_registered_from'")
-        else:
-            _set_registered(conn, held["value"])
+        put_back()
         conn.commit()
         conn.close()
     return s
@@ -113,13 +111,28 @@ def _run(s, oc, ec, conn):
     acc = m.tax_rate(conn, "vat_accommodation")
 
     # ---------------------------------------------------------------------
-    s.section("Registered for VAT from 1 January 2027")
-    conn.execute("DELETE FROM app_settings WHERE key = 'tax_vat_registered_from'")
+    s.section("Not registered for VAT until the owner says from when")
+    conn.execute("DELETE FROM app_settings WHERE key IN "
+                 "('tax_vat_registered_from', 'tax_vat_registered')")
     conn.commit()
-    s.check("the date is the owner's word, 1 January 2027, until they change it",
-            m.vat_registered_from(conn) == date(2027, 1, 1),
-            detail=str(m.vat_registered_from(conn)))
+    s.check("left alone, the house is not registered (owner, 9 and 10 Dec 2026)",
+            m.vat_registered_from(conn) is None, detail=str(m.vat_registered_from(conn)))
     _own_booking(conn, rid, "OCT", "2026-10-10", "2026-10-12")
+    never = m.vat_working(conn, date(2026, 10, 1), date(2026, 11, 1))
+    s.check("so no period has anything to declare",
+            never["not_registered"] and never["lines"] == [] and never["total_vat"] == 0,
+            detail=str([l["source"] for l in never["lines"]]))
+    page = visible_text(oc.get("/admin/vat?period=month&date=2026-10-15").get_data(as_text=True))
+    s.check("and the page says the house is not registered",
+            "Nothing in this period is VAT to declare" in page
+            and "not registered for VAT" in page, detail=page[:300])
+    _set_registered(conn, "2027-01-01", switch="")
+    s.check("a day saved without the switch counts for nothing (the old default, "
+            "saved by every save of the rates page)", m.vat_registered_from(conn) is None,
+            detail=str(m.vat_registered_from(conn)))
+
+    s.section("Registered for VAT from 1 January 2027")
+    _set_registered(conn, "2027-01-01")
     before = m.vat_working(conn, date(2026, 10, 1), date(2026, 11, 1))
     s.check("a month before it has nothing to declare, and says so",
             before["not_registered"] and before["lines"] == [] and before["total_vat"] == 0,
@@ -148,12 +161,14 @@ def _run(s, oc, ec, conn):
     s.check("the page says where the counting starts",
             "when the house is registered for VAT" in page, detail=page[:300])
 
-    s.section("The date is set on the rates page")
+    s.section("The switch and the day are set on the rates page")
     form = oc.get("/admin/tax").get_data(as_text=True)
-    s.check("the rates page has the date", 'name="vat_registered_from"' in form
+    s.check("the rates page has the switch, ticked, and the day",
+            'name="vat_registered"' in form and 'name="vat_registered_from"' in form
             and 'value="2027-01-01"' in form)
     current = {k: m.tax_setting(conn, k) for k in m.TAX_DEFAULTS}
-    r = oc.post("/admin/tax", data=dict(current, vat_registered_from="2026-06-01"))
+    r = oc.post("/admin/tax", data=dict(current, vat_registered="1",
+                                        vat_registered_from="2026-06-01"))
     s.check("and saving it moves the day", r.status_code in (302, 303)
             and m.vat_registered_from(conn) == date(2026, 6, 1),
             detail=str(m.vat_registered_from(conn)))

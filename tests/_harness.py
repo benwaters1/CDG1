@@ -1020,15 +1020,18 @@ def keep_rows(conn, table, where, params=()):
 def as_registered_for_vat(conn):
     """The house taken as registered for VAT, for a suite about the figures.
 
-    The house is registered from 1 January 2027 (vat_registered_from), and
-    before then the VAT working has nothing to declare -- so a suite that
-    sells something today and reads the working would find it empty, and be
-    testing the date rather than what it was written for. Returns what puts
-    the setting back; call it in a `finally`.
+    The house is not registered until the owner ticks it on the rates page
+    and says from when (vat_registered_from), and until then the VAT working
+    has nothing to declare and a bill carries no VAT -- so a suite that sells
+    something today and reads the working, or a bill's VAT, would find none,
+    and be testing the switch rather than what it was written for. Ticks it,
+    from 2020. Returns what puts both settings back; call it in a `finally`.
     """
-    put_back = keep_rows(conn, "app_settings", "key = 'tax_vat_registered_from'")
-    conn.execute("""INSERT INTO app_settings (key, value) VALUES ('tax_vat_registered_from', '2020-01-01')
-                    ON CONFLICT(key) DO UPDATE SET value = excluded.value""")
+    put_back = keep_rows(conn, "app_settings",
+                         "key IN ('tax_vat_registered_from', 'tax_vat_registered')")
+    for key, value in (("tax_vat_registered_from", "2020-01-01"), ("tax_vat_registered", "1")):
+        conn.execute("""INSERT INTO app_settings (key, value) VALUES (?, ?)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value""", (key, value))
     conn.commit()
     return put_back
 

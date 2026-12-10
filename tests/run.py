@@ -120,6 +120,7 @@ SUITES = [
     "test_pos_floor",
     "test_leave_accrual",
     "test_vat_working",
+    "test_vat_not_registered",
     "test_ical_sync",
     "test_waitlist",
     "test_room_waitlist_signup",

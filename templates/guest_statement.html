@@ -28,8 +28,9 @@
         {% if company and company['vat_number'] %}<br>TVA {{ company['vat_number'] }}{% endif %}
         {% if company|legal_mentions %}<br>{{ company|legal_mentions }}{% endif %}
         {# A note for staff; this page is the guest's bill, which business guests forward. #}
-{% if not (company and company['registration_number'] and company['vat_number']) and session and session.get('user_id') %}
-        <br><span class="statement-missing">SIRET and TVA number missing —
+{# A house not registered for VAT has no TVA number to print (s.vat_note). #}
+{% if not (company and company['registration_number'] and (company['vat_number'] or s.vat_note)) and session and session.get('user_id') %}
+        <br><span class="statement-missing">{{ 'SIRET' if s.vat_note else 'SIRET and TVA number' }} missing —
           set them under Management, Company info</span>
         {% endif %}
       </div>
@@ -87,6 +88,10 @@
     </tbody>
     </table>
   </div>
+  {% elif s.vat_note and v.stands %}
+  {# Not registered for VAT on the stay's day: no VAT, and the mention a
+     French bill then has to carry. #}
+  <p class="g-hint statement-vat-note" style="margin-top:var(--s4);">{{ s.vat_note }}</p>
   {% endif %}
 
   {% if s.city_tax and v.stands %}

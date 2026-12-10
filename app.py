@@ -27035,6 +27035,12 @@ def pos_bill(conn, order_id):
         "package_unit_price": round(package_charge / package_units, 2) if package_charge else 0.0,
         "vat_by_rate": dict(sorted(by_rate.items())),
         "vat_total": round(sum(b["vat"] for b in by_rate.values()), 2),
+        # What the guest's copy says in place of the rates above, while the
+        # house is not registered on the bill's service day. The split itself
+        # is kept: the till seals it into the day's closure either way, and
+        # it is what the bill carries from the day the house registers.
+        "vat_note": bill_vat_note(conn, order["service_date"]
+                                  or service_day_iso(order["closed_at"] or order["opened_at"])),
         "total": total, "paid": paid, "outstanding": round(total - paid, 2),
         "unsent": [l for l in live if l["state"] == "new"],
         "covers": order["covers"] or 1,
@@ -49566,9 +49572,11 @@ def pos_receipt_email_context(conn, bill):
         totals.append(f"  Service    \u20ac{bill['service']:,.2f}")
     if bill["deposit"]:
         totals.append(f"  Deposit already paid   -\u20ac{bill['deposit']:,.2f}")
-    for rate, band in (bill["vat_by_rate"] or {}).items():
+    for rate, band in ({} if bill["vat_note"] else bill["vat_by_rate"] or {}).items():
         totals.append(f"  VAT at {rate}%   \u20ac{band['vat']:,.2f}")
     totals.append(f"  TOTAL   \u20ac{bill['total']:,.2f}")
+    if bill["vat_note"]:
+        totals.append(f"  {bill['vat_note']}")
 
     outstanding = bill["outstanding"]
     if outstanding > 0.005:
@@ -62595,11 +62603,14 @@ def send_room_statement(conn, booking):
     if view and view["stands"]:
         for band in statement["vat"]:
             lines.append(f"  of which VAT at {band['rate']}%   €{band['vat']:,.2f}")
+        if statement["vat_note"]:
+            lines.append(f"  {statement['vat_note']}")
 
     # Drawn, the statement is the statement: the table the page draws, its VAT
     # beneath it, and a button to pay what is owed -- not the plain lines
     # above set as paragraphs, with the sums trailing off the end of each.
-    drawn = dict(view, vat=statement["vat"] if view["stands"] else []) if view else None
+    drawn = dict(view, vat=statement["vat"] if view["stands"] else [],
+                 vat_note=statement["vat_note"] if view["stands"] else "") if view else None
     owes = bool(view and view["owed"] > 0.005
                 and booking["status"] not in ("cancelled", "declined"))
     subject, body, letter = render_email_template(conn, "room_statement", {
@@ -62973,8 +62984,10 @@ def export_vat_csv():
               f"{counted(working['days_not_closed'], 'day')} in this period never closed off"
               + (f"; {counted(len(unreadable), 'closed day')} unreadable and not in "
                  f"the till figures ({', '.join(unreadable)})" if unreadable else "")
-              + (f"; not registered for VAT before {registered.isoformat()}, nothing "
-                 f"to declare" if working["not_registered"] else "")
+              + ((f"; not registered for VAT before {registered.isoformat()}, nothing "
+                  f"to declare" if registered else
+                  "; not registered for VAT (franchise en base), nothing to declare")
+                 if working["not_registered"] else "")
               + (f"; counted from {registered.isoformat()}, the day the house is "
                  f"registered for VAT" if working["counted_from_registration"] else "")
               + (f"; {counted(len(waiting), 'Booking.com stay')} not counted, no "
@@ -62997,19 +63010,31 @@ def admin_tax():
     figure is charged to every guest until somebody notices."""
     conn = get_db()
     if request.method == "POST":
+        if (request.form.get("vat_registered") == "1"
+                and not parse_date(request.form.get("vat_registered_from", ""))):
+            conn.close()
+            flash("Nothing was saved. Say the day the house is registered for VAT from: "
+                  "bills dated from it carry VAT, and bills before it do not.", "error")
+            return redirect(url_for("admin_tax"))
+        was = vat_registered_from(conn)
         for key in TAX_DEFAULTS:
             conn.execute(
                 """INSERT INTO app_settings (key, value) VALUES (?, ?)
                    ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
                 (f"tax_{key}", (request.form.get(key, "") or "").strip()))
+        now = vat_registered_from(conn)
         log_audit(conn, "tax_settings_changed", None,
-                  f"city tax {request.form.get('city_tax_per_adult_per_night')}/night")
+                  f"city tax {request.form.get('city_tax_per_adult_per_night')}/night"
+                  + ("" if now == was else
+                     "; VAT: not registered" if now is None else
+                     f"; VAT: registered from {now.isoformat()}"))
         conn.commit()
         conn.close()
         flash("Tax settings saved.", "success")
         return redirect(url_for("admin_tax"))
 
     current = {k: tax_setting(conn, k) for k in TAX_DEFAULTS}
+    vat_since = vat_registered_from(conn)
     # What has been collected this year, so the sum owed to the commune is
     # visible now rather than discovered at year end.
     today = house_today()
@@ -63031,9 +63056,15 @@ def admin_tax():
         overview_cell("Collected this year", euro(owed), hint="owed to the commune"),
         overview_cell("Stays counted", len(stays),
                       sub=(f"{uncharged} with no tax charged" if uncharged else None)),
+        overview_cell("VAT", "Not registered" if vat_since is None else "Registered",
+                      sub=(None if vat_since in (None, date.min)
+                           else f"from {format_date_human(vat_since.isoformat())}"),
+                      hint=("bills say TVA non applicable" if vat_since is None
+                            else "bills dated from then carry VAT")),
     ]
     return render_template("admin_tax.html", current=current, overview=overview,
-                           accounts=accounts, owed=owed)
+                           accounts=accounts, owed=owed, vat_since=vat_since,
+                           vat_note=VAT_EXEMPT_NOTE)
 
 
 @app.route("/admin/terms", methods=["GET", "POST"])
@@ -63842,11 +63873,12 @@ def guest_full_statement(guest_id):
     date_from, date_to = statement_period(request.args)
     statement = guest_account_statement(conn, guest_id, date_from, date_to)
     company = operating_company(conn)
+    vat_note = bill_vat_note(conn, house_today())
     conn.close()
     if not statement:
         abort(404)
     return render_template("guest_full_statement.html", st=statement, company=company,
-                           today=house_today_iso(),
+                           today=house_today_iso(), vat_note=vat_note,
                            query=request.query_string.decode("utf-8", "replace"))
 
 
@@ -143082,11 +143114,17 @@ TAX_DEFAULTS = {
     "vat_extras": "20",
     "vat_events": "20",
     "city_tax_account": "",          # where the collected tax is parked
-    # The day the house is registered for VAT from. Before it there is no VAT
-    # to declare, and the VAT working says so rather than offering figures
-    # that look like a return. 1 January 2027 on the owner's word (23 Nov
-    # 2026); a date on the rates page, so it changes without a deploy.
-    "vat_registered_from": "2027-01-01",
+    # Whether the house is registered for VAT, and from which day. Until the
+    # switch is on it is under the franchise en base: its bills carry no VAT
+    # and say why (VAT_EXEMPT_NOTE), and the VAT working has nothing to
+    # declare. Registration comes when turnover passes the threshold, not on a
+    # set day (owner, 9 Dec 2026: Pennylane "will automatically switch over";
+    # 10 Dec: "we will register soonish"), so the owner ticks the switch and
+    # types the day when it happens, on the rates page, without a deploy.
+    # The date used to default to 1 January 2027 on its own; see
+    # vat_registered_from() for why a date alone no longer counts.
+    "vat_registered": "",
+    "vat_registered_from": "",
 }
 
 # Where each kind of income lands. Revenue is class 7 in the plan comptable,
@@ -143519,7 +143557,10 @@ def vat_working(conn, start, end, today=None):
     """
     registered_from = vat_registered_from(conn)
     asked_from = start
-    if registered_from and start < registered_from:
+    if registered_from is None:
+        # Not registered at all: nothing in any period is VAT to declare.
+        start = end
+    elif start < registered_from:
         start = min(registered_from, end)
     s_iso, e_iso = start.isoformat(), end.isoformat()
     lines = []
@@ -143696,7 +143737,7 @@ def vat_working(conn, start, end, today=None):
         "start": start, "end": end, "lines": lines, "total_vat": total_vat,
         "registered_from": registered_from,
         # Every day of the period is before registration: nothing to declare.
-        "not_registered": bool(registered_from and end <= registered_from),
+        "not_registered": registered_from is None or end <= registered_from,
         # Some of it is: the figures start on registered_from.
         "counted_from_registration": bool(registered_from
                                           and asked_from < registered_from < end),
@@ -143715,13 +143756,50 @@ def tax_setting(conn, key):
     return ((row["value"] if row else "") or "") or TAX_DEFAULTS.get(key, "")
 
 
-def vat_registered_from(conn):
-    """The day the house is registered for VAT from, or None if no date is set.
+# What a bill says instead of its VAT while the house is under the franchise
+# en base. A French bill from a business not registered for VAT has to carry
+# this mention, and must not show VAT it does not charge: a guest's company
+# would reclaim it, and the house would owe it for having printed it.
+VAT_EXEMPT_NOTE = "TVA non applicable, art. 293 B du CGI"
 
-    None means the app does not know, and the VAT working counts every day as
-    it always has rather than guessing either way.
+
+def vat_registered_from(conn):
+    """The day the house is registered for VAT from, or None while it is not.
+
+    TWO settings, the switch and the day, because the day on its own was a
+    guess that could not be taken back. It defaulted to 1 January 2027, and
+    the rates page saves every field it shows, so any save since 23 November
+    2026 stored that date -- and on that morning every bill would have started
+    printing VAT the house was not registered to charge. A day saved without
+    the switch now means nothing. The rates page will not save the switch
+    without a day; one set some other way counts from always, which is what a
+    registered house with no date can only mean.
     """
-    return parse_date(tax_setting(conn, "vat_registered_from"))
+    if tax_setting(conn, "vat_registered") != "1":
+        return None
+    return parse_date(tax_setting(conn, "vat_registered_from")) or date.min
+
+
+def house_charges_vat(conn, day):
+    """Whether a bill for `day` (a date or an ISO date) carries VAT.
+
+    A bill goes by the day of what it is for, as the VAT working counts it: a
+    stay by its arrival, a dinner by its service day. So a stay before the
+    house registered never grows VAT on a reprint afterwards, and one after
+    it always shows it.
+    """
+    since = vat_registered_from(conn)
+    if since is None:
+        return False
+    if isinstance(day, str):
+        day = parse_date(day[:10])
+    return (day or house_today()) >= since
+
+
+def bill_vat_note(conn, day):
+    """The mention a bill for `day` carries in place of VAT, or "" if it
+    carries VAT."""
+    return "" if house_charges_vat(conn, day) else VAT_EXEMPT_NOTE
 
 
 def tax_rate(conn, key):
@@ -144562,7 +144640,10 @@ def guest_statement(conn, booking):
         """SELECT COALESCE(SUM(reduces_bill), 0) AS t FROM refunds
            WHERE category = 'room' AND booking_id = ?""", (booking["id"],)).fetchone()["t"] or 0.0
     taken_off = round(min(taken_off, max(accommodation, 0.0)), 2)
-    vat = vat_breakdown(
+    # None at all while the house is not registered on the stay's day: the
+    # bill says so instead (VAT_EXEMPT_NOTE).
+    vat_note = bill_vat_note(conn, booking["arrival_date"])
+    vat = [] if vat_note else vat_breakdown(
         [(round(accommodation - taken_off, 2), tax_rate(conn, "vat_accommodation"))]
         # Each line at its own rate, and a board's wine at the wine's.
         + [piece for e in extras
@@ -144577,7 +144658,7 @@ def guest_statement(conn, booking):
         "accommodation": accommodation, "extras": extras, "extras_total": extras_gross,
         "city_tax": city_tax,
         "city_tax_rate": tax_rate(conn, "city_tax_per_adult_per_night"),
-        "vat": vat, "total": total, "paid": paid,
+        "vat": vat, "vat_note": vat_note, "total": total, "paid": paid,
         "received": received, "refunded": round(given_back, 2),
         "balance": round(total - paid, 2),
     }
