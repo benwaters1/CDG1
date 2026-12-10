@@ -2,6 +2,8 @@
 {% block title %}{{ b['guest_name'] }} · {{ b['reference_code'] }}{% endblock %}
 {% block content %}
 {% from "_stay_bits.html" import arrival_line, flags %}
+{% from "_early_checkin.html" import panel as early_panel with context %}
+{%- set ec = early.request if early and early.request and early.request.shows else None %}
 
 {# ONE STAY. Who, where and when at the top; then what they asked for and when
    they want it, the money and the refunds, every letter and text, moving the
@@ -22,7 +24,7 @@
         very clear"). It was a bare "17:45" after the date, four rows down. -#}
     {% if b['status'] in ('pending', 'confirmed') and not b['checked_in_at'] and not b['no_show_at']
           and (b['arrival_date'] or '') >= today_iso %}
-    <p class="bk-arrives">{{ arrival_line(arrival_words(b['estimated_arrival_time'], usual_arrival)) }}</p>
+    <p class="bk-arrives">{{ arrival_line(arrival_words(b['estimated_arrival_time'], usual_arrival), early=ec) }}</p>
     {% endif %}
     <p class="bk-chips">
       <span class="mini-status status-{{ b['status'] }}">{{ b['status'] }}</span>
@@ -92,6 +94,7 @@
   <a href="#money">Money</a>
   <a href="#messages">Messages{% if messages %} ({{ messages|length }}){% endif %}</a>
   {% if b['status'] in ('pending', 'confirmed') %}<a href="#move">Move dates</a>{% endif %}
+  {% if ec %}<a href="#early-checkin">Early check-in</a>{% endif %}
   <a href="#housekeeping">Arrival &amp; departure</a>
   {% if can('record_history_page') %}<a href="{{ url_for('record_history_page', kind='booking', record_id=b['id']) }}">What changed</a>{% endif %}
 </nav>
@@ -123,6 +126,10 @@
   {% endfor %}
 </div>
 {% endif %}
+
+{#- EARLY CHECK-IN, asked or answered: near the top, where the question is
+    seen. A stay nobody has asked about has it under Arrival & departure. -#}
+{% if ec %}{{ early_panel(early, 'booking') }}{% endif %}
 
 <div class="stat-tiles">
   <div class="stat-tile"><span class="stat-tile-body"><span class="stat-tile-value">{{ bill.total|money }}</span><span class="stat-tile-label">Total</span></span></div>
@@ -156,7 +163,7 @@
         <br><span class="upload-hint">Typed at the desk, not on the Rooms list{% if one_off_uses %} · takes {{ one_off_uses|join(' and ') }} for these nights{% endif %}</span>{% endif %}</dd>
       {#- The day, then the guest's time said as theirs and the house's hour
           beside it; a bare "17:45" after the date read as either. -#}
-      <dt>Arrives</dt><dd>{{ b['arrival_date']|date_short }}<br>{{ arrival_line(arrival_words(b['estimated_arrival_time'], usual_arrival)) }}</dd>
+      <dt>Arrives</dt><dd>{{ b['arrival_date']|date_short }}<br>{{ arrival_line(arrival_words(b['estimated_arrival_time'], usual_arrival), early=ec) }}</dd>
       <dt>Leaves</dt><dd>{{ b['departure_date']|date_short }} <span class="upload-hint">· check-out by {{ check_out_time }}</span></dd>
       <dt>Guests</dt><dd>{{ b['party_size'] }}{% if b['guests_under_18'] %}, {{ b['guests_under_18'] }} under 18{% endif %} <span class="upload-hint">· room sleeps {{ b['max_occupancy'] }}</span></dd>
       {#- Celebrating and Cannot eat are under the name at the top, with how
@@ -669,6 +676,7 @@
 {# ---------------------------------------------------------------- housekeeping #}
 <section id="housekeeping">
 <h2 class="section-heading">Arrival &amp; departure</h2>
+{% if early and not ec %}{{ early_panel(early, 'booking') }}{% endif %}
 <div class="detail-card bk-housekeeping">
   {% if stay_tasks %}
   <ul class="bk-list bk-tasks">

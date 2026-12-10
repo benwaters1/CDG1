@@ -133,10 +133,13 @@ def run():
         s.check("a sitting can be added to it", got == 1, detail=f"got {got}")
         if got:
             page = pub.get("/workshops").get_data(as_text=True)
-            # Dates are written for guests now ("10 July 2027"), not as ISO
-            # strings, so the assertion goes through the same formatter the
-            # page uses rather than hardcoding either shape.
-            shown = m.format_date_short((today + timedelta(days=60)).isoformat())
+            # Dates are written for guests now, not as ISO strings, so the
+            # assertion goes through the same formatter the page uses rather
+            # than hardcoding either shape. Since c43680f the cards show the
+            # whole sitting ("21 – 24 December 2026"), so that formatter is
+            # date_range; the first day alone no longer appears on the page.
+            shown = m.format_date_range((today + timedelta(days=60)).isoformat(),
+                                        (today + timedelta(days=63)).isoformat())
             s.check("and the date is now offered to guests", shown in page,
                     detail=f"{shown!r} is not on the public page")
 

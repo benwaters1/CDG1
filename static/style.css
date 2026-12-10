@@ -4521,3 +4521,40 @@ html.kw-wall .kitchen-job__more{ display:none !important; }
   border-color:var(--danger); background:var(--status-danger-bg);
 }
 .pool-check__save{ margin-top:12px; min-height:48px; }
+
+/* EARLY CHECK-IN (28 November 2026). The facts about the room for whoever
+   decides, each marked with how much it matters, and the answer beside them --
+   on a stay's page, a Booking.com stay's page and the Early Check-ins list. */
+.ec-facts{ list-style:none; margin:6px 0; padding:0; display:grid; gap:4px; }
+.ec-fact{ position:relative; padding-left:18px; font-size:13.5px; line-height:1.45; }
+.ec-fact::before{ content:""; position:absolute; left:3px; top:0.5em; width:8px; height:8px;
+  border-radius:50%; background:var(--steel); }
+.ec-fact--ok::before{ background:var(--success); }
+.ec-fact--info::before{ background:var(--steel); }
+.ec-fact--warn{ color:var(--rust); font-weight:600; }
+.ec-fact--warn::before{ background:var(--danger); }
+.ec-sub{ margin:12px 0 4px; font-size:14px; }
+.ec-state{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:4px 0; }
+.ec-answer{ margin-top:10px; display:grid; gap:8px; }
+.ec-answer__row{ display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
+.ec-answer__row .g-field{ margin:0; display:grid; gap:4px; }
+.ec-answer__note{ flex:1 1 220px; }
+.ec-answer__time input{ min-width:8.5rem; }
+.ec-answer__note input{ width:100%; }
+.ec-answer__buttons{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.ec-answer--compact{ margin-top:6px; gap:6px; }
+.ec-tell{ display:flex; gap:6px; align-items:center; font-size:13.5px; }
+.ec-bulk, .ec-dayform{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0;
+  padding:10px 12px; border:1px solid var(--parchment-line); border-radius:8px;
+  background:var(--surface); }
+.ec-record{ display:grid; gap:8px; margin-top:8px; }
+.ec-record .g-field{ margin:0; display:grid; gap:4px; }
+.fd-room__by, .arr-ready__by{ white-space:nowrap; }
+.when-line__early.is-agreed{ color:var(--success); }
+/* On a phone the list's long cells -- what they asked, the room that morning,
+   the answer -- read under their label, from the left, rather than squeezed
+   right-aligned into the second column of the card. */
+@media screen and (max-width: 760px){
+  .ec-table.phone-cards td.ec-wide{ display:block; text-align:left; justify-items:stretch; }
+  .ec-table.phone-cards td.ec-wide::before{ display:block; margin-bottom:4px; }
+}

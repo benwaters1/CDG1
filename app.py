@@ -3345,6 +3345,26 @@ def letter_retreat_words_2026_11_25(template_key, subject, body):
 DEFAULT_EMAIL_TEMPLATES = [(_k, _l) + letter_retreat_words_2026_11_25(_k, _s, _b)
                            for _k, _l, _s, _b in DEFAULT_EMAIL_TEMPLATES]
 
+# EARLY CHECK-IN, ANSWERED (28 November 2026). One letter for each answer, in
+# the house's voice and stored like the rest -- so Guest emails holds them until
+# the owner has read and approved the wording. {check_in_time} and
+# {agreed_time} are filled from CHECK_IN_TIME and the time agreed, never typed:
+# the house's hour moved twice this autumn. See tell_guest_early_checkin.
+DEFAULT_EMAIL_TEMPLATES = DEFAULT_EMAIL_TEMPLATES + [
+    ("room_early_checkin_approved", "Rooms: Early check-in approved",
+     "Early check-in on {arrival_date} \u2014 {room_name}",
+     "Hi {guest_name},\n\nThank you for asking about an early check-in. We are glad to say "
+     "yes: {room_name} will be ready for you from {agreed_time} on {arrival_date}, rather "
+     "than from our usual {check_in_time}.\n\nIf your plans change, reply to this email and "
+     "let us know.\n\nReference code: {reference_code}" + LETTER_SIGN_OFF),
+    ("room_early_checkin_declined", "Rooms: Early check-in not possible",
+     "Your check-in time on {arrival_date} \u2014 {room_name}",
+     "Hi {guest_name},\n\nThank you for asking about an early check-in. We are sorry: this "
+     "time we cannot have {room_name} ready before our usual check-in, so it will be ready "
+     "for you from {check_in_time} on {arrival_date}.\n\nIf your plans change, reply to "
+     "this email and let us know.\n\nReference code: {reference_code}" + LETTER_SIGN_OFF),
+]
+
 # Item 9: the three "2027 retreats" campaigns, the owner's own words, held
 # and not yet sent. The link sat inside a sentence and went to the home page;
 # on a line of its own under a short label it is a button to the retreats
@@ -6294,6 +6314,30 @@ def init_db():
             end_date TEXT NOT NULL,
             reason TEXT,
             created_at TEXT NOT NULL
+        );
+
+        -- EARLY CHECK-IN, ASKED AND ANSWERED (28 November 2026). One request
+        -- per stay, the house's own or Booking.com's: asked, approved at an
+        -- agreed time, declined, or withdrawn by the guest -- with who decided
+        -- and when. from_arrival_time is 1 for a request read from what the
+        -- guest chose as their arrival time (sync_early_checkins), which
+        -- follows that column until somebody answers. See decide_early_checkin.
+        CREATE TABLE IF NOT EXISTS early_checkins (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            booking_id INTEGER UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
+            ota_reservation_id INTEGER UNIQUE REFERENCES ota_reservations(id) ON DELETE CASCADE,
+            state TEXT NOT NULL DEFAULT 'asked',
+            asked_at TEXT NOT NULL,
+            asked_words TEXT,
+            asked_via TEXT,
+            from_arrival_time INTEGER NOT NULL DEFAULT 0,
+            agreed_time TEXT,
+            decided_at TEXT,
+            decided_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            note TEXT,
+            told TEXT,
+            told_at TEXT,
+            updated_at TEXT
         );
 
         -- DATES FOR THE HOUSE: anything worth knowing that is not a booking,
@@ -10404,6 +10448,8 @@ def init_db():
     # And that line, its beds and its words as the owner gave them on 29 November
     # (two double beds), once, after the line above so a fresh database gets both.
     apply_room_marie_curie_2026_11_29(conn)
+    # And "Queen" out of that line (owner, 9 December), once, after 29 November's.
+    apply_room_marie_curie_line_2026_12_09(conn)
     # "The house" out of the booking terms and the tour's description (the
     # owner's words rule of 9 November), once, where the words are unchanged.
     apply_no_house_2026_11_24(conn)
@@ -11051,6 +11097,11 @@ NAV_AREAS = {
         "change_extra_when",
         "arrivals_sheet_page", "issue_access_code", "access_code_returned",
         "front_desk", "check_in_booking",
+        # Early check-in: the list, an answer, a day's set, a request taken
+        # on the telephone -- with the stay's page and the desk, where the
+        # same hands already check a guest in.
+        "early_checkins_page", "answer_early_checkin", "bulk_answer_early_checkins",
+        "record_early_checkin_route",
         "walk_in_booking", "walk_in_options_json", "resend_reservation_link", "arrival_card",
         "add_guest_note_route", "set_guest_caution", "merge_guest",
         "guest_by_email",
@@ -11228,6 +11279,9 @@ NAV_AREAS = {
         "website_analytics", "website_bookings_page", "website_bookings_csv",
         "admin_languages", "admin_languages_switcher", "admin_languages_queue",
         "add_email_optout", "admin_email_outbox", "admin_emails", "admin_inbox_flags",
+        # Drafts left in an inbox: the page stays @owner_required, and a preset
+        # with this area still cannot reach accounts@ (draft_mailboxes).
+        "admin_mailbox_drafts",
         # Guest emails: the page and its switch stay @owner_required.
         "admin_guest_emails", "admin_guest_emails_switch", "admin_guest_emails_approve",
         "newsletter_subscribers_page", "take_off_script_signups",
@@ -11786,6 +11840,9 @@ OWNER_MENU = [
             _nav("admin_calendar", "Booking Calendar", "calendar",
                  ("empty_nights_page", "fill_a_gap_page")),
             _nav("front_desk", "Front Desk", "bookings", ("check_in_booking",), phone=True),
+            _nav("early_checkins_page", "Early Check-ins", "bookings",
+                 ("answer_early_checkin", "bulk_answer_early_checkins",
+                  "record_early_checkin_route"), "early_checkins_waiting_count", phone=True),
             _nav("arrivals_sheet_page", "Arrivals", "calendar", phone=True),
             _nav("admin_rooms", "Rooms", "rooms", ("new_room", "edit_room")),
             # "Enquiries", not "Room Waitlist" (owner, 22 Oct): it is the
@@ -11961,6 +12018,7 @@ OWNER_MENU = [
             _nav("admin_email_outbox", "Held Email", "bell"),
             _nav("newsletter_subscribers_page", "Newsletter", "contacts"),
             _nav("admin_inbox_flags", "Inbox Flags", "bell", (), "open_email_flags_count"),
+            _nav("admin_mailbox_drafts", "Draft in an Inbox", "megaphone"),
         ]),
         ("The website", [
             _nav("website_analytics", "Website Visitors", "eye"),
@@ -19127,6 +19185,9 @@ def build_overview(conn, view, anchor, fetch_window=None):
              AND arrival_date < ? AND departure_date >= ?""",
         (hi, lo),
     ).fetchall()
+    # Early check-in on each stay: an agreed hour goes on the arrival, a
+    # question still open says so.
+    early = early_checkins_for(conn, booking_ids=[b["id"] for b in bookings])
     for b in bookings:
         booking_link = url_for("admin_booking", booking_id=b["id"])
         n = nights_of(b["arrival_date"], b["departure_date"])
@@ -19140,6 +19201,9 @@ def build_overview(conn, view, anchor, fetch_window=None):
                 "flight": " ".join(x for x in (b["transfer_flight_number"] or "",
                                                b["transfer_arrival_time"] or "") if x),
                 "nights": n, "booking_id": b["id"], "requests": b["special_requests"] or ""}
+        ec = early_checkin_shown(early.get(("stay", b["id"])))
+        stay["early"] = ec["agreed_time"] if ec and ec["approved"] else ""
+        stay["early_state"] = ec["state"] if ec else ""
         # Which night of how many, on the arrival itself: it is night 1, and a
         # calendar that only started counting on the second night read as
         # though the first was somebody else's.
@@ -19150,13 +19214,18 @@ def build_overview(conn, view, anchor, fetch_window=None):
                 arrival_detail += f" · {b['special_requests']}"
             if b["estimated_arrival_time"]:
                 arrival_detail += f" · ETA {b['estimated_arrival_time']}"
+            if stay["early"]:
+                arrival_detail += f" · early check-in agreed, room ready from {stay['early']}"
+            elif stay["early_state"] == "asked":
+                arrival_detail += " · early check-in asked, not answered yet"
             if b["transfer_flight_number"] or b["transfer_arrival_time"]:
                 arrival_detail += f" · ✈ {b['transfer_flight_number'] or 'flight tbc'}" + (f" landing {b['transfer_arrival_time']}" if b["transfer_arrival_time"] else "")
             rows.append({
                 "kind": "booking", "lane": "booking", "is_guest": True, "origin": "booking",
                 "scheduled": True, "status": b["status"], "acknowledgment_status": None,
                 "priority": None, "repeat_weekly": 0, "date": b["arrival_date"],
-                "title": f"{b['guest_name']} arrives — {b['room_name']}{night_one}",
+                "title": f"{b['guest_name']} arrives — {b['room_name']}{night_one}"
+                         + (f" · early check-in {stay['early']}" if stay["early"] else ""),
                 "short": f"↓ {b['guest_name']}", "badge": f"1/{n}" if n else "",
                 "detail": arrival_detail,
                 "assignee_id": None, "assignee_name": None, "id": b["id"], "link": booking_link,
@@ -19187,7 +19256,12 @@ def build_overview(conn, view, anchor, fetch_window=None):
     # Booking.com calendar (booking_com_calendar_only_stays): it held the room
     # and was on no calendar at all. Their link is the Booking.com page; there
     # is no booking of the house's own to open.
-    for st in channel_stays(conn):
+    chs = channel_stays(conn)
+    ch_early = early_checkins_for(conn, ota_ids=[st["ota_reservation_id"] for st in chs
+                                                 if st.get("ota_reservation_id")])
+    for st in chs:
+        ch_ec = early_checkin_shown(ch_early.get(("channel", st.get("ota_reservation_id"))))
+        agreed = ch_ec["agreed_time"] if ch_ec and ch_ec["approved"] else ""
         if st["reference_code"]:
             link = url_for("management_booking_com", q=st["reference_code"])
         else:
@@ -19212,7 +19286,8 @@ def build_overview(conn, view, anchor, fetch_window=None):
         n = nights_of(st["arrival_date"], st["departure_date"])
         for day, verb, arrow, badge, when in (
                 (st["arrival_date"], "arrives", "↓", f"1/{n}" if n else "",
-                 f" · night 1 of {n}" if n else ""),
+                 (f" · night 1 of {n}" if n else "")
+                 + (f" · early check-in {agreed}" if agreed else "")),
                 (st["departure_date"], "departs", "↑", "out", f" · by {CHECK_OUT_TIME}")):
             made = {
                 "kind": "booking", "lane": "booking", "is_guest": True, "origin": "booking",
@@ -19233,6 +19308,7 @@ def build_overview(conn, view, anchor, fetch_window=None):
                           "party": st["party_size"], "ref": st["reference_code"] or "",
                           "channel": st["channel"], "eta": "", "flight": "", "nights": n,
                           "booking_id": None, "requests": "",
+                          "early": agreed, "early_state": ch_ec["state"] if ch_ec else "",
                           "extranet": st.get("extranet_url") or "",
                           "from_calendar": bool(st.get("from_calendar"))},
             }
@@ -20101,13 +20177,20 @@ def calendar_cards(conn, rows, owner_view):
                                 + (f" · {_plural(n, 'night')}" if n else "")),
                       ("Guests", f.get("party") or ""),
                       ("Arriving", f"about {f['eta']}" if f.get("eta") else ""),
+                      ("Early check-in",
+                       f"agreed: room ready from {f['early']}" if f.get("early")
+                       else "asked, not answered yet" if f.get("early_state") == "asked"
+                       else f"declined: from {CHECK_IN_TIME} as usual"
+                       if f.get("early_state") == "declined" else ""),
                       ("Flight", f.get("flight") or ""),
                       ("Requests", f.get("requests") or ""),
                       ("Booked through", channel),
                       ("Reference", f.get("ref") or "")],
                      open_words="Booking.com page" if channel else "Open the booking")
             first = parse_date(f["arrival"])
-            days = [(first + timedelta(days=i), "Arrives, from " + CHECK_IN_TIME + " · night 1"
+            days = [(first + timedelta(days=i), "Arrives, "
+                     + (f"early check-in from {f['early']}" if f.get("early")
+                        else "from " + CHECK_IN_TIME) + " · night 1"
                      if i == 0 else f"Night {i + 1}") for i in range(n)]
             if len(days) > 10:
                 # A fortnight's stay is its first nights, its last, and a
@@ -35552,6 +35635,8 @@ LETTER_TRIGGERS = {
     'room_declined': ('Sent when staff press Decline on a pending request. Also sent automatically when an unpaid request nobody answered within 48 hours is declined.'),
     'room_cancelled': ('Sent only when staff tick "Email the guest a cancellation confirmation" when cancelling a booking, after seeing the preview.'),
     'room_updated': ('Sent when staff move a booking\'s dates with "tell the guest" ticked, or save the edit form after changing dates, party size or room.'),
+    'room_early_checkin_approved': ('Sent when staff approve an early check-in request (on the stay\'s page, on Early Check-ins, or a day\'s set at once), or change the time agreed, with "tell the guest" ticked. To a Booking.com guest at the address Booking.com gave.'),
+    'room_early_checkin_declined': ('Sent when staff decline an early check-in request, one or a day\'s set, with "tell the guest" ticked. To a Booking.com guest at the address Booking.com gave.'),
     'room_payment_received': ('Sent automatically when a card payment for a stay comes through: a balance, a bill share, or a reserved room.'),
     'room_statement': ("Sent when a guest presses Email my statement on their booking page, or staff send a stay's statement."),
     'room_balance_before': ('Sent by the daily room-balance job, once per confirmed stay, when the balance due date (or arrival) is 7 days away or less and something is owed. Also sent when staff press Chase before departure.'),
@@ -38827,6 +38912,9 @@ def create_booking_from_stripe_session(conn, session):
     # still owed -- which the balance reminder would have chased. Found by the
     # owner's test booking on 10 October; the 7 October one had it too.
     conn.commit()
+    # An early check-in chosen on the form is a request from this moment, said
+    # as coming from the form (sync_early_checkins).
+    early_checkin_from_form(conn, reference_code)
     if not available:
         # Money has already changed hands, so the booking is still recorded —
         # but the room may now be double-booked (another booking was confirmed
@@ -40484,6 +40572,7 @@ def inject_user():
     pending_events_count = None
     open_email_flags_count = None
     chat_unread_count = None
+    early_checkins_waiting = None
     areas = user_access(user)
 
     def may(area):
@@ -40541,6 +40630,13 @@ def inject_user():
         except sqlite3.Error:
             chat_unread_count = None      # pre-migration database
         vapid_public_key = get_vapid_public_key(conn)
+        # Early check-in requests waiting for an answer, for whoever can
+        # answer them -- the desk as well as the owner.
+        if can_reach(user, "early_checkins_page"):
+            try:
+                early_checkins_waiting = early_checkins_waiting_count(conn) or None
+            except sqlite3.Error:
+                early_checkins_waiting = None      # pre-migration database
         if user["role"] == "owner":
             # Must match what /admin/approvals actually lists, or the sidebar
             # badge and the page disagree about how much is waiting.
@@ -40607,6 +40703,7 @@ def inject_user():
             "pending_workshop_count": pending_workshop_count,
             "pending_events_count": pending_events_count,
             "open_email_flags_count": open_email_flags_count,
+            "early_checkins_waiting_count": early_checkins_waiting,
         })) if user else (lambda: {"top": [], "groups": []}),
         # Shared vocabularies, exposed here rather than passed by each route.
         # Passing them by hand meant finding every render of a form -- and the
@@ -41580,6 +41677,14 @@ def arrivals_needing_check(conn, *, days=2, today=None):
             "state": ("unchecked" if not chk
                       else ("failed" if failed else "passed")),
         })
+    # The hour each room is wanted where an early check-in has been agreed:
+    # the walk has to be done before then, not before three.
+    early = early_checkins_for(conn, booking_ids=[a["booking"]["booking_id"] for a in out])
+    for a in out:
+        a["early"] = early_checkin_shown(early.get(("stay", a["booking"]["booking_id"])))
+    out.sort(key=lambda a: (a["booking"]["arrival_date"],
+                            early_checkin_effective_time("", a["early"]),
+                            a["booking"]["room_name"] or ""))
     return out
 
 
@@ -43456,6 +43561,25 @@ def owner_home_warnings(conn, today):
         add("warn", "The police register has gaps",
             "; ".join(parts) + ". French law wants a signed fiche for each foreign guest "
             "on arrival.", missing + unsigned, "police_register_page")
+
+    # EARLY CHECK-IN ASKED AND NOT ANSWERED, within a week of the arrival. A
+    # blocker when they come today or tomorrow: the room is being made up on
+    # a guess. It closes itself -- an answer, the guest moving their time, or
+    # the day going by.
+    try:
+        waiting = early_checkins_waiting(conn, today)
+    except sqlite3.Error:
+        waiting = []
+    if waiting:
+        near = (today + timedelta(days=1)).isoformat()
+        named = "; ".join(f"{w['guest_name']}, {w['room_name']}, arriving "
+                          f"{format_date_short(w['arrival_date'])}" for w in waiting[:3])
+        add("blocker" if any(w["arrival_date"] <= near for w in waiting) else "warn",
+            f"{len(waiting)} early check-in request{'' if len(waiting) == 1 else 's'} "
+            "not answered",
+            named + (f", and {len(waiting) - 3} more" if len(waiting) > 3 else "")
+            + ". The guest hears the answer by letter once you decide.",
+            len(waiting), "early_checkins_page")
 
     # THE TOULOUSE MEETING, in the week before an atelier that starts there:
     # guests who have not said how they are getting to it, and no car booked.
@@ -62599,6 +62723,8 @@ def booking_finish(manage_token):
             log_audit(conn, "reservation_details_given", target=booking["reference_code"],
                       via="the guest's link")
             conn.commit()
+            sync_early_checkins(conn, booking_id=booking["id"],
+                                via="finishing their booking")
             conn.close()
             return redirect(url_for("booking_pay", manage_token=manage_token))
 
@@ -65939,6 +66065,7 @@ def book_room(room_id):
         )
         store_booking_guest_details(conn, "bookings", "reference_code", _ref, guest_details)
         conn.commit()
+        early_checkin_from_form(conn, _ref)
         conn.close()
         return redirect(url_for("booking_confirmation", manage_token=manage_token))
 
@@ -67186,9 +67313,35 @@ def manage_booking(manage_token):
             (estimated or None, booking["id"]),
         )
         conn.commit()
+        # A time before check-in is a request for an early one, from here.
+        sync_early_checkins(conn, booking_id=booking["id"], via="their booking page")
         flash("Thanks — we've noted your arrival time.", "success")
         conn.close()
         return redirect(url_for("manage_booking", manage_token=manage_token))
+
+    elif action == "early_checkin" and booking["status"] in ("pending", "confirmed"):
+        # Asked for in so many words from their own page (record_early_checkin),
+        # or taken back. Never answered from here: that is the house's.
+        if request.form.get("withdraw") == "1":
+            withdraw_early_checkin(conn, "stay", booking["id"])
+            flash("We have noted that you no longer need an early check-in.", "success")
+        else:
+            rid, refused = record_early_checkin(
+                conn, "stay", booking["id"],
+                words=(request.form.get("early_words") or "").strip()[:80]
+                or f"Before {CHECK_IN_WORDS}",
+                via="their booking page")
+            state = conn.execute("SELECT state FROM early_checkins WHERE id = ?",
+                                 (rid,)).fetchone() if rid else None
+            if not rid:
+                flash("We could not take that request: " + refused + ".", "error")
+            elif state and state["state"] == "approved":
+                flash("Your early check-in is already agreed.", "success")
+            else:
+                flash("Thank you. We will write to you once we know whether your room "
+                      "can be ready early.", "success")
+        conn.close()
+        return redirect(url_for("manage_booking", manage_token=manage_token) + "#arrival")
 
     elif action == "change_dates" and booking["status"] in ("pending", "confirmed"):
         new_arrival = parse_date(request.form.get("new_arrival_date", "").strip())
@@ -67609,10 +67762,15 @@ def manage_booking(manage_token):
     # Dinner at Gudanes: the dinners on the stay, and the nights still to add.
     dinner_letter = (stay_dinner_letter(conn, booking)
                      if booking["status"] in ("pending", "confirmed") else {"booked": [], "more": []})
+    # Their early check-in, asked or answered, said back to them.
+    sync_early_checkins(conn, booking_id=booking["id"], via="their booking page")
+    early_checkin = early_checkins_for(conn, booking_ids=[booking["id"]]).get(
+        ("stay", booking["id"]))
     conn.commit()
     conn.close()
     return render_template(
         "manage_booking.html", booking=booking, guest_requests=guest_requests, room=room,
+        early_checkin=early_checkin,
         dinner_letter=dinner_letter, dinner_remove_rule=DINNER_REMOVE_RULE,
         door=door, arrival_text=arrival_text, checkin=checkin,
         addable_rooms=addable_rooms,
@@ -69792,6 +69950,81 @@ def apply_room_marie_curie_2026_11_29(conn):
     conn.commit()
     if changed:
         log_line(f"[rooms] La Chambre Marie Curie, two double beds and its line, 29 November: {changed} field(s)")
+    return changed
+
+
+# LA CHAMBRE MARIE CURIE'S LINE, WITHOUT "QUEEN" (9 December 2026). The owner's
+# standing instruction replaces the 29 November wording: the line under the
+# title is "The Twin Room (Ground Floor)", with no "Queen" anywhere. Only the
+# line moves, and only where it still reads exactly what 29 November wrote, so
+# a line the owner has typed in Admin > Rooms since is left as it is (and if
+# this one was typed there first, there is nothing to move). The beds were
+# right and stay two doubles; the name stays, because Booking.com, the rates
+# and the photographs are matched on it.
+#
+# Its French and Spanish are the owner's words too, and they go into the
+# translation memory as 'approved', which the translation job never overwrites.
+# That is where the rest of this room's French and Spanish is kept (its beds,
+# "Deux lits doubles", come from there), and it has to be written over rather
+# than left to the job: the memory holds a machine translation of the new
+# English already, from when the room's name was printed as its title, in
+# words nobody chose. They are filed against the room's own page, so the purge
+# of what was read off a guest's own page passes them by. Not in page_text.py:
+# a key there must be on a page the suite can reach, and a room's line is the
+# house's data, there only on a database that holds the room.
+#
+# Once, by a flag, after the 29 November update so a fresh database ends here too.
+ROOM_MARIE_CURIE_LINE_2026_12_09 = {
+    "name": "The Twin Room (Ground Floor)",
+    # (what 29 November wrote, what the owner has now)
+    "website_label": ("The Queen Twin Room (Ground Floor)", "The Twin Room (Ground Floor)"),
+    # {language: {the English as the page prints it: what a guest reads}}. The
+    # page's title is one run of text with the house's name after it, so it is
+    # filed whole. The French title is "Réserver" and the room's own name
+    # (book_room.html, title_fr), so it carries no line to translate.
+    "translations": {
+        "fr": {
+            "The Twin Room (Ground Floor)": "La chambre twin (rez-de-chaussée)",
+        },
+        "es": {
+            "The Twin Room (Ground Floor)": "La habitación con dos camas dobles (planta baja)",
+            "Book La Chambre Marie Curie, The Twin Room (Ground Floor) — Château de Gudanes":
+                "Reservar La Chambre Marie Curie, la habitación con dos camas dobles (planta baja) — Château de Gudanes",
+        },
+    },
+}
+
+
+def apply_room_marie_curie_line_2026_12_09(conn):
+    """Once: "Queen" out of La Chambre Marie Curie's line, and the owner's
+    French and Spanish for the new one. Returns rooms changed (0 or 1)."""
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = 'room_marie_curie_line_2026_12_09'").fetchone():
+        return 0
+    name = ROOM_MARIE_CURIE_LINE_2026_12_09["name"]
+    was, now = ROOM_MARIE_CURIE_LINE_2026_12_09["website_label"]
+    changed = conn.execute(
+        "UPDATE rooms SET website_label = ? WHERE name = ? AND TRIM(COALESCE(website_label, '')) = ?",
+        (now, name, was)).rowcount
+    stamp = datetime.now(timezone.utc).isoformat()
+    room = conn.execute("SELECT id FROM rooms WHERE name = ?", (name,)).fetchone()
+    seen = f"/book/{room[0]}" if room else "/book"
+    written = 0
+    for lang, lines in ROOM_MARIE_CURIE_LINE_2026_12_09["translations"].items():
+        for source, said in lines.items():
+            conn.execute(
+                """INSERT INTO page_translations
+                       (source_text, lang, translated, status, seen_on, created_at, translated_at)
+                   VALUES (?, ?, ?, 'approved', ?, ?, ?)
+                   ON CONFLICT(source_text, lang) DO UPDATE SET
+                       translated = excluded.translated, status = 'approved',
+                       seen_on = excluded.seen_on, translated_at = excluded.translated_at""",
+                (source, lang, said, seen, stamp, stamp))
+            written += 1
+    conn.execute("INSERT INTO app_settings (key, value) VALUES ('room_marie_curie_line_2026_12_09', ?)",
+                 (stamp,))
+    conn.commit()
+    log_line("[rooms] La Chambre Marie Curie's line, without Queen, 9 December: "
+             f"{changed} room(s), {written} translation(s) approved")
     return changed
 
 
@@ -74986,6 +75219,10 @@ EMAIL_TEMPLATE_TAGS = {
     "workshop_travel_ask": ("guest_name", "manage_url", "start_day", "workshop_title"),
     "room_feedback_request": ("feedback_url", "guest_name", "room_name"),
     "room_waitlist_opening": ("book_url", "desired_arrival", "desired_departure", "name"),
+    "room_early_checkin_approved": ("agreed_time", "arrival_date", "check_in_time",
+                                    "guest_name", "reference_code", "room_name"),
+    "room_early_checkin_declined": ("arrival_date", "check_in_time", "guest_name",
+                                    "reference_code", "room_name"),
     "workshop_moved": ("included_note", "balance_amount", "balance_due_date", "balance_line",
                        "dates", "deposit_amount", "guest_name", "manage_url",
                        "party_size", "price_block", "reference_code",
@@ -75125,6 +75362,7 @@ REQUIRED_MERGE_TAGS = {
     "workshop_travel_ask": {"manage_url": "it is where they tell us"},
     "event_quote": {"quote_url": "it is where they read and accept the quote"},
     "room_waitlist_opening": {"book_url": "it is how they take the room"},
+    "room_early_checkin_approved": {"agreed_time": "it is the answer: when the room is ready"},
     "restaurant_waitlist_opening": {"book_url": "it is how they take the table"},
     "workshop_waitlist_opening": {"register_url": "it is how they take the place"},
 }
@@ -75505,7 +75743,8 @@ EMAIL_ASSET_VERSION = "20261019"
 _LETTER_EYEBROWS = {
     "Your stay": ("room_request_received", "room_paid_awaiting", "room_reserved",
                   "room_updated", "room_declined", "room_cancelled",
-                  "room_waitlist_opening", "room_extras_offer"),
+                  "room_waitlist_opening", "room_extras_offer",
+                  "room_early_checkin_approved", "room_early_checkin_declined"),
     "Payments": tuple(k for k in MONEY_LETTERS if not k.startswith("code:")),
     "Workshops": ("workshop_registration_received", "workshop_confirmed",
                   "workshop_declined", "workshop_cancelled", "workshop_moved",
@@ -76001,6 +76240,8 @@ SAMPLE_MERGE_VALUES = {
     "balance_line": "Balance of \u20ac736.60 due by 30 September 2026.",
     "dietary_line": "No shellfish, and one guest is coeliac.",
     "refund_note": "Nothing has been charged.",
+    "agreed_time": "12pm",
+    "check_in_time": CHECK_IN_WORDS,
     "what_for": "for your stay in The Marquis Suite, 14 to 17 October 2026",
     "period": ", 1 September 2026 to 30 September 2026",
     "refund_how": ("It is going back to the card you paid with. Banks usually take "
@@ -76246,10 +76487,13 @@ def letter_room_title(conn, template_key, context):
     label, "Room not stated" or a workshop's list of rooms is left as it came.
     The letters to a Booking.com guest (channel_*) keep the plain name: that is
     the name closest to what they booked under, and the brief keeps the plain
-    names wherever Booking.com is involved.
+    names wherever Booking.com is involved. So does a letter written to guests
+    of both kinds when this one is to a Booking.com guest: its context says
+    plain_room_name (the early check-in answer, 28 November 2026).
     """
     name = (context or {}).get("room_name")
-    if not name or not isinstance(name, str) or (template_key or "").startswith("channel_"):
+    if (not name or not isinstance(name, str) or (template_key or "").startswith("channel_")
+            or (context or {}).get("plain_room_name")):
         return context
     title = room_title(name, conn)
     if title == name:
@@ -84210,6 +84454,9 @@ def admin_booking(booking_id):
     # What they cannot eat and whether they are a VIP, by the link or the
     # email, as the Arrivals sheet reads it: this page showed neither.
     stay_flag = stay_flags(conn, [booking_id]).get(booking_id, {})
+    # Early check-in: asked, answered, or neither -- with the room's picture
+    # for whoever decides (early_checkin_panel).
+    early = early_checkin_panel(conn, "stay", booking)
     # The register, once they are due: who is still to go on it or sign, and
     # the page to hand them on the house's phone.
     register = register_todo(conn, "booking", booking_id)
@@ -84252,7 +84499,7 @@ def admin_booking(booking_id):
         group=group, where=where, today_iso=today.isoformat(),
         decline_reasons=DECLINE_REASONS, cancel_reasons=CANCEL_REASONS,
         dinners=dinners, usual_arrival=usual_arrival, occasion_prep=occasion_prep,
-        stay_flag=stay_flag, one_off_uses=one_off_uses,
+        stay_flag=stay_flag, early=early, one_off_uses=one_off_uses,
     )
 
 
@@ -105491,6 +105738,8 @@ def channel_stay_page(reservation_id):
         if r["id"] not in {h["room_id"] for h in held}]
     candidates = (channel_stay_candidates(conn, stay)
                   if stay["status"] == "confirmed" else [])
+    # Their online check-in offers early check-in too: asked and answered here.
+    early = early_checkin_panel(conn, "channel", stay)
     register = register_todo(conn, "channel", reservation_id)
     conn.close()
     return render_template(
@@ -105499,7 +105748,8 @@ def channel_stay_page(reservation_id):
         nights=_nights_between(stay["arrival_date"], stay["departure_date"]),
         held=held, rooms_label=" + ".join(h["name"] for h in held) or None,
         room_choices=room_choices, candidates=candidates,
-        checkin_url=url_for("channel_checkin", token=token, _external=True))
+        checkin_url=url_for("channel_checkin", token=token, _external=True),
+        early=early)
 
 
 @app.route("/admin/channel-stays/<int:reservation_id>/details", methods=["POST"])
@@ -105689,6 +105939,7 @@ def channel_checkin(token):
             log_audit(conn, "channel_checkin_done", target=stay["reservation_number"],
                       via="the guest's check-in link")
             conn.commit()
+            sync_early_checkins(conn, ota_id=stay["id"], via="online check-in")
             conn.close()
             return redirect(url_for("channel_checkin", token=token))
     conn.close()
@@ -105936,6 +106187,8 @@ def direct_checkin_page(kind, manage_token):
             log_audit(conn, "direct_checkin_done", target=stay["reference_code"],
                       via="the guest's check-in link")
             conn.commit()
+            if kind == "booking":
+                sync_early_checkins(conn, booking_id=stay["id"], via="online check-in")
             conn.close()
             endpoint = "stay_checkin" if kind == "booking" else "workshop_checkin"
             return redirect(url_for(endpoint, manage_token=manage_token))
@@ -114236,6 +114489,7 @@ WATCH_TASK_KINDS = {
     "newsletter": "An occasion's newsletter drafted and waiting for you to send it",
     "site_error": "A page of the site that keeps failing, or a payment page that failed",
     "bill": "A supplier invoice to pay, due this week or overdue",
+    "early_checkin": "A guest's early check-in request with no answer, near their arrival",
 }
 
 # One failure is a mail server having a bad morning. Two in a row, on jobs that
@@ -117284,6 +117538,24 @@ def watch_task_findings(conn, today=None):
             2,
         ))
     found.extend(access)
+
+    # AN EARLY CHECK-IN NOBODY HAS ANSWERED, within a week of the arrival: on
+    # the calendar the day before they come (today, if that is today), so it
+    # is somebody's job. Titled by the guest and the reference, never a date.
+    # It closes itself once answered -- decide_early_checkin closes it at once
+    # -- or withdrawn, or when the day has gone.
+    early = []
+    for w in take("early_checkin", early_checkins_waiting(conn, today)):
+        arrive = date.fromisoformat(w["arrival_date"])
+        early.append((
+            "early_checkin", early_checkin_watch_title(w),
+            f"{w['room_name']}, arriving {format_date_human(w['arrival_date'])}. They asked: "
+            f"\u201c{w['asked_words']}\u201d ({w['asked_via']}). Answer it on Early "
+            "Check-ins; the guest is told by letter.",
+            max(today, arrive - timedelta(days=1)).isoformat(),
+            "high" if (arrive - today).days <= 1 else "normal",
+        ))
+    found.extend(early)
 
     # An agreement whose notice window is closing. Raised against the LAST
     # DAY NOTICE CAN BE GIVEN, not the renewal date -- by the time a renewal
@@ -120452,6 +120724,7 @@ TEMPLATE_AREAS = [
 # "received", or a payment receipt files itself as an enquiry.
 TEMPLATE_STAGES = [
     ("refund", "Payment"),
+    ("early_checkin", "Before arrival"),
     ("payment", "Payment"), ("paid", "Payment"), ("receipt", "Payment"),
     ("statement", "Payment"), ("share", "Payment"),
     ("received", "Enquiry received"), ("confirmed", "Confirmed"),
@@ -120560,6 +120833,14 @@ EMAIL_TEMPLATE_INFO = {
                              "written to"),
     "room_waitlist_opening": ("When a room frees up for dates somebody is waiting "
                               "for", "The person on the waiting list"),
+    "room_early_checkin_approved": ("When you approve a guest's early check-in, or change "
+                                    "the time agreed, with \u201ctell the guest\u201d ticked",
+                                    "The guest, and anyone they asked us to copy; a "
+                                    "Booking.com guest at the address Booking.com gave"),
+    "room_early_checkin_declined": ("When you decline a guest's early check-in with "
+                                    "\u201ctell the guest\u201d ticked",
+                                    "The guest, and anyone they asked us to copy; a "
+                                    "Booking.com guest at the address Booking.com gave"),
     "restaurant_reservation_received": ("When a table is booked online", "The diner"),
     "restaurant_confirmed": ("When a reservation is confirmed", "The diner"),
     "restaurant_declined": ("When a reservation is declined", "The diner"),
@@ -127849,6 +128130,9 @@ def arrivals_sheet(conn, day=None, channel=None):
     # both and the sheet showed neither, so the paper at the door was missing
     # the one thing the guest had written to say.
     asks, dinners = sheet_asks_and_dinners(conn, [b["id"] for b in arriving])
+    # EARLY CHECK-IN: the agreed hour, or that nobody has answered. The paper
+    # the door and housekeeping work from is where it is needed.
+    early = early_checkins_for(conn, booking_ids=[b["id"] for b in arriving])
 
     rows = []
     for b in arriving:
@@ -127875,6 +128159,10 @@ def arrivals_sheet(conn, day=None, channel=None):
                 and not (b["transfer_arrival_time"] or "").strip()
                 and not any(x["notes"] for x in transfer_lines)):
             missing.append("transfer with no time")
+        ec = early.get(("stay", b["id"]))
+        ec = ec if ec and ec["shows"] else None
+        if ec and ec["waiting"]:
+            missing.append("early check-in not answered")
         bill = booking_bill(conn, b["id"])
         rows.append({
             "booking": b,
@@ -127917,7 +128205,12 @@ def arrivals_sheet(conn, day=None, channel=None):
             "missing": missing,
             "occasion": " ".join((b["special_occasion"] or "").split()),
             "occasion_prep": occasions.get(b["id"]),
+            "early": ec,
         })
+    # By the hour each room is wanted: an agreed early check-in before the
+    # guest's own time, and a time given before none.
+    rows.sort(key=lambda r: (early_checkin_effective_time(
+        r["booking"]["estimated_arrival_time"], r["early"]), r["booking"]["room_name"] or ""))
     # What is still to settle as each one leaves, from the same bill.
     owed_leaving = {}
     for b in leaving:
@@ -127948,10 +128241,13 @@ def arrivals_sheet(conn, day=None, channel=None):
             f"""SELECT id, estimated_arrival_time, guest_phone, guest_email,
                        special_requests, dietary_notes, checkin_done_at
                   FROM ota_reservations WHERE id IN ({marks})""", ids).fetchall()}
-    channel_arriving = [dict(st, told=told.get(st.get("ota_reservation_id")))
+    ch_early = early_checkins_for(conn, ota_ids=ids)
+    channel_arriving = [dict(st, told=told.get(st.get("ota_reservation_id")),
+                             early=early_checkin_shown(
+                                 ch_early.get(("channel", st.get("ota_reservation_id")))))
                         for st in channel_arriving]
-    channel_arriving.sort(key=lambda st: (
-        ((st["told"]["estimated_arrival_time"] or "").strip() if st["told"] else "") or "99:99",
+    channel_arriving.sort(key=lambda st: (early_checkin_effective_time(
+        (st["told"]["estimated_arrival_time"] or "") if st["told"] else "", st["early"]),
         st["room_name"] or ""))
     # AN ATELIER BEGINS OR ENDS. Its guests sleep in the rooms and come to the
     # same door, and were on no part of this sheet: on the first day it was
@@ -128083,7 +128379,8 @@ def sheet_checklist(iso, rows, leaving, channel_arriving, channel_leaving, ateli
     for r in rows:
         b = r["booking"]
         c = line(b["room_name"])
-        c["arriving"].append({"guest": b["guest_name"], "time": r["arrival_time"]})
+        c["arriving"].append({"guest": b["guest_name"], "time": r["arrival_time"],
+                              **early_checkin_ticks(r["early"])})
         c["ticks"] += [tick(x["name"], x["quantity"], x["state"], x["notes"])
                        for x in r["extras"] if not x["day"] or x["day"] <= iso]
         c["ticks"] += [tick(f"Dinner at La Table, {d['party']}", 1, "", d["dietary"])
@@ -128092,7 +128389,8 @@ def sheet_checklist(iso, rows, leaving, channel_arriving, channel_leaving, ateli
         told = st["told"]
         line(st["room_name"], st["guest_name"])["arriving"].append(
             {"guest": st["guest_name"],
-             "time": ((told["estimated_arrival_time"] or "").strip() if told else "")})
+             "time": ((told["estimated_arrival_time"] or "").strip() if told else ""),
+             **early_checkin_ticks(st.get("early"))})
     for x in wanted:
         c = line(x["room_name"])
         if x["guest_name"] not in c["leaving"] + c["staying"]:
@@ -128106,7 +128404,9 @@ def sheet_checklist(iso, rows, leaving, channel_arriving, channel_leaving, ateli
         # The rooms somebody is coming into, soonest first, because that is
         # the hour each has to be ready by; then the rooms only left; then
         # the guests in the house with something wanted.
-        times = [a["time"] or "99:99" for a in c["arriving"]]
+        times = [early_checkin_effective_time(
+            a["time"], {"approved": True, "agreed_time": a["ready_by"]} if a.get("ready_by")
+            else None) for a in c["arriving"]]
         return (0 if c["arriving"] else 1 if c["leaving"] else 2,
                 min(times) if times else "", c["room"])
     return sorted(lines.values(), key=order)
@@ -128278,10 +128578,20 @@ def front_desk_day(conn, today=None):
         st["cannot_eat"], st["vip"] = f.get("dietary", ""), f.get("vip", False)
     for ch in channel:
         ch["cannot_eat"], ch["vip"] = cannot_eat(ch.get("dietary_notes")), False
+    # EARLY CHECK-IN: the answer on everybody arriving, or that there is none
+    # yet -- and the hour each room is wanted by, which is the agreed one where
+    # one was agreed.
+    sync_early_checkins(conn)
+    early = early_checkins_for(conn, booking_ids=[x["id"] for x in stays],
+                               ota_ids=[x["id"] for x in channel])
+    for x in everyone:
+        req = early.get((x["kind"], x["id"]))
+        x["early"] = req if req and req["shows"] else None
     arriving = [x for x in everyone if x["arrival_date"] == iso]
     leaving = [x for x in everyone if x["departure_date"] == iso]
     staying = [x for x in everyone if x["arrival_date"] < iso < x["departure_date"]]
-    arriving.sort(key=lambda x: ((x.get("estimated_arrival_time") or "99:99"), x["room_name"]))
+    arriving.sort(key=lambda x: (early_checkin_effective_time(
+        x.get("estimated_arrival_time"), x.get("early")), x["room_name"]))
     # Is each arriving room ready: the prep tasks raised for that stay, done
     # or not. A stay with none raised says so -- nobody has been asked.
     prep = {}
@@ -128366,6 +128676,10 @@ def front_desk_day(conn, today=None):
         "owed": round(sum(x["owed"] for x in to_collect), 2),
         "checked_in": sum(1 for x in arriving if x.get("checked_in_at")),
         "checked_out": sum(1 for x in leaving if x.get("checked_out_at")),
+        # Asked for today or tomorrow and not answered: said above the list,
+        # since the room is being made up on a guess.
+        "early_waiting": [r for r in early_checkin_list(conn, past_days=0)
+                          if r["waiting"] and r["arrival_date"] in (iso, tomorrow)],
     }
 
 
@@ -128437,6 +128751,1048 @@ def arrivals_sheet_page():
                            # On the paper, so a copy found in a drawer says
                            # how old it is.
                            printed_at=datetime.now(LOCAL_TZ))
+
+
+# ---------------------------------------------------------------------------
+# EARLY CHECK-IN, ASKED AND ANSWERED (owner, 28 November 2026: "we need a way
+# to approve early check in requests").
+#
+# Guests could already ask. Every form that takes an arrival time -- the
+# booking form, finishing a reserved room, online check-in for the house's own
+# guests and for Booking.com's -- offers "Before 3pm: early check-in, on
+# request", and the public pages promise "we will do our best". What came in
+# was written into estimated_arrival_time as "Before 3pm (early check-in
+# requested)" and went nowhere: a phrase in a column, shown as the arrival
+# time, with no answer, nobody's name on a decision and no way for the guest
+# to hear one. The house said "on request" and kept no request.
+#
+# So a request is a row, with the states a person moves it between -- asked,
+# approved at an agreed time, declined -- and who decided, when and why. A
+# fourth, withdrawn, is the guest's: they moved their arrival time to one after
+# check-in before anybody answered.
+#
+# A REQUEST IS WHAT THE GUEST SAID, read the way they said it: the forms' own
+# words, or a time before check-in typed wherever an arrival time is kept
+# (arrival_words already marks one "before check-in": the room may not be
+# ready). sync_early_checkins finds them, run by every page that shows one,
+# rather than a hook in each of the nine places that write the column -- a hook
+# missed in the tenth is a request nobody sees. One asked for in words, on the
+# telephone or from the guest's booking page, is recorded as such
+# (record_early_checkin) and does not follow the column.
+#
+# THE ANSWER IS INFORMED, NOT ENFORCED. Deciding shows who is in the room the
+# night before and when they must be out, whether the room has been walked,
+# what is still open to make it ready and who is on the rota at that hour. It
+# warns; it never refuses. The owner knows things the database does not.
+#
+# NO PRICE, BY DECISION. Asked on 28 November 2026 whether the house charges
+# for an early check-in, the owner said no. So there is no fee here, no extra
+# in the extras table, and no letter or page that speaks of money: not a charge,
+# and not "free" either, which would read as a promise. test_early_checkin
+# reads the guest's letters and pages and the staff pages for both.
+# ---------------------------------------------------------------------------
+
+EARLY_CHECKIN_STATES = {"asked": "Waiting for an answer", "approved": "Approved",
+                        "declined": "Declined", "withdrawn": "Withdrawn"}
+# How near the arrival a request still waiting becomes a finding -- on the
+# owner home, and as a task on the calendar. A week: a guest planning the
+# journey wants the answer before buying the train ticket, and a request three
+# weeks out is not yet late.
+EARLY_CHECKIN_ANSWER_DAYS = 7
+EARLY_CHECKIN_LETTERS = {"approved": "room_early_checkin_approved",
+                         "declined": "room_early_checkin_declined"}
+# Where a request came from, said on the page. A request read from the arrival
+# time says where that time was written when the writer is known.
+EARLY_CHECKIN_VIA_DEFAULT = {"stay": "their arrival time on the booking",
+                             "channel": "their arrival time on the Booking.com stay"}
+EARLY_CHECKIN_SOURCES = (("stay", "bookings", "booking_id", ("pending", "confirmed")),
+                         ("channel", "ota_reservations", "ota_reservation_id", ("confirmed",)))
+EARLY_CHECKIN_WATCH_PREFIX = "Early check-in to answer: "
+
+_CLOCK_TOKEN = re.compile(
+    r"(?<![\d:.])(\d{1,2})(?:\s*[:.h]\s*([0-5]\d))?\s*(a\.?\s?m\b\.?|p\.?\s?m\b\.?|h\b)?",
+    re.I)
+_CLOCK_RANGE = re.compile(r"^\s*(?:-|–|—|to|until|à)\s*$", re.I)
+
+
+def clock_minutes(text):
+    """The first time of day in what somebody wrote, as minutes after midnight,
+    or None when there is none.
+
+    Read the ways a guest writes one: "12:30", "12.30", "12h30", "14h", "1pm",
+    "12.30pm", "noon"; and a range by its start, the start taking the other
+    end's am or pm -- "2-3pm" is two in the afternoon. A bare number is not a
+    time ("12 May", "2 adults"): it needs minutes, an am or pm, or an h.
+    """
+    t = " ".join(str(text or "").split())
+    if not t:
+        return None
+    tokens = list(_CLOCK_TOKEN.finditer(t))
+    for i, m in enumerate(tokens):
+        hour, minute, suffix = int(m.group(1)), m.group(2), (m.group(3) or "").lower()
+        if not minute and not suffix and i + 1 < len(tokens):
+            nxt = tokens[i + 1]
+            nsuf = (nxt.group(3) or "").lower()
+            if _CLOCK_RANGE.match(t[m.end():nxt.start()]) and nsuf[:1] in ("a", "p"):
+                suffix = nsuf
+        if not minute and not suffix:
+            continue
+        if suffix[:1] in ("a", "p") and not 1 <= hour <= 12:
+            continue
+        if suffix[:1] == "p" and hour < 12:
+            hour += 12
+        elif suffix[:1] == "a" and hour == 12:
+            hour = 0
+        if hour > 23:
+            continue
+        return hour * 60 + int(minute or 0)
+    if re.search(r"\b(?:noon|midday|midi)\b", t, re.I):
+        return 12 * 60
+    return None
+
+
+def hhmm(minutes):
+    """Minutes after midnight as "HH:MM"."""
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def eta_asks_early(text):
+    """Whether what a guest said about their arrival asks to come before
+    check-in: the forms' own words, or a time before CHECK_IN_TIME. "Before
+    3pm" counts at three itself, since it says earlier."""
+    t = " ".join(str(text or "").split()).lower()
+    if not t:
+        return False
+    if re.search(r"\bearly\s+check[\s-]?in\b", t):
+        # "No early check-in needed" is somebody saying the opposite.
+        return not re.search(r"\b(?:no|not|without)\s+(?:need\s+)?(?:an?\s+)?early\b", t)
+    at = clock_minutes(t)
+    if at is None:
+        return False
+    house = clock_minutes(CHECK_IN_TIME)
+    return at < house or (at == house and bool(re.search(r"\bbefore\b", t)))
+
+
+def agreed_time_from(raw):
+    """The "HH:MM" a time box posted, or one typed ("12h", "noon"), or None."""
+    raw = (raw or "").strip()
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)(?::\d\d)?", raw)
+    if m:
+        return f"{int(m.group(1)):02d}:{m.group(2)}"
+    at = clock_minutes(raw)
+    return hhmm(at) if at is not None else None
+
+
+def sync_early_checkins(conn, *, booking_id=None, ota_id=None, via=None):
+    """Bring the requests into line with what guests have said about arriving.
+
+    A stay to come whose arrival time asks for early check-in and has no
+    request gets one, waiting. A request read from the arrival time follows
+    it while nobody has answered: their words are kept up to date, and moving
+    the time past check-in withdraws it -- which choosing an early time again
+    undoes. Once a person has decided, the column no longer moves it: an
+    approval stands whatever the guest types next, and is shown beside it.
+
+    Scoped to one stay when `booking_id` or `ota_id` is given, with `via`
+    saying where the guest wrote it ("the booking form"). Commits only when
+    it wrote. Returns how many requests it wrote.
+    """
+    today_iso = house_today_iso()
+    now = datetime.now(timezone.utc).isoformat()
+    scoped = booking_id is not None or ota_id is not None
+    wrote = 0
+    for kind, table, col, statuses in EARLY_CHECKIN_SOURCES:
+        only = booking_id if kind == "stay" else ota_id
+        if scoped and only is None:
+            continue
+        marks = ",".join("?" * len(statuses))
+        sql = (f"SELECT t.id, t.estimated_arrival_time AS eta, e.id AS req, e.state,"
+               f" e.from_arrival_time, e.asked_words"
+               f" FROM {table} t LEFT JOIN early_checkins e ON e.{col} = t.id"
+               f" WHERE t.status IN ({marks}) AND t.arrival_date >= ?")
+        params = [*statuses, today_iso]
+        if only is not None:
+            sql += " AND t.id = ?"
+            params.append(int(only))
+        for r in conn.execute(sql, params).fetchall():
+            eta = " ".join((r["eta"] or "").split())[:120]
+            early = eta_asks_early(eta)
+            how = via or EARLY_CHECKIN_VIA_DEFAULT[kind]
+            if r["req"] is None:
+                if early:
+                    conn.execute(
+                        f"""INSERT INTO early_checkins ({col}, state, asked_at, asked_words,
+                               asked_via, from_arrival_time, updated_at)
+                            VALUES (?, 'asked', ?, ?, ?, 1, ?)""",
+                        (r["id"], now, eta, how, now))
+                    wrote += 1
+                continue
+            if not r["from_arrival_time"]:
+                continue
+            if early and r["state"] == "withdrawn":
+                conn.execute(
+                    """UPDATE early_checkins SET state = 'asked', asked_at = ?, asked_words = ?,
+                              asked_via = ?, agreed_time = NULL, decided_at = NULL,
+                              decided_by_user_id = NULL, told = NULL, told_at = NULL,
+                              updated_at = ?
+                        WHERE id = ?""", (now, eta, how, now, r["req"]))
+                wrote += 1
+            elif early and r["state"] == "asked" and eta != (r["asked_words"] or ""):
+                conn.execute("UPDATE early_checkins SET asked_words = ?, updated_at = ? "
+                             "WHERE id = ?", (eta, now, r["req"]))
+                wrote += 1
+            elif not early and r["state"] == "asked":
+                # Withdrawn by the guest: decided_at is when, and no name is
+                # who -- nobody in the house decided it.
+                conn.execute(
+                    """UPDATE early_checkins SET state = 'withdrawn', decided_at = ?,
+                              decided_by_user_id = NULL, updated_at = ?
+                        WHERE id = ?""", (now, now, r["req"]))
+                wrote += 1
+    if wrote:
+        conn.commit()
+    return wrote
+
+
+EARLY_CHECKIN_SELECT = """SELECT early_checkins.*, u.name AS decided_by FROM early_checkins
+                            LEFT JOIN users u ON u.id = early_checkins.decided_by_user_id"""
+
+
+def _early_checkin_dict(r):
+    agreed = r["agreed_time"] or ""
+    return {
+        "id": r["id"], "kind": "stay" if r["booking_id"] else "channel",
+        "ref_id": r["booking_id"] or r["ota_reservation_id"],
+        "state": r["state"], "state_words": EARLY_CHECKIN_STATES.get(r["state"], r["state"]),
+        "asked_at": r["asked_at"],
+        "asked_words": r["asked_words"] or "", "asked_via": r["asked_via"] or "",
+        "agreed_time": agreed, "agreed_words": clock_words(agreed) if agreed else "",
+        "decided_at": r["decided_at"], "decided_by": r["decided_by"] or "",
+        "note": r["note"] or "", "told": r["told"] or "", "told_at": r["told_at"],
+        "from_arrival_time": bool(r["from_arrival_time"]),
+        "waiting": r["state"] == "asked", "approved": r["state"] == "approved",
+        # What a page that prepares the room or greets the guest shows: an
+        # answer, or a question still open. A withdrawn one is not either.
+        "shows": r["state"] in ("asked", "approved", "declined"),
+    }
+
+
+def early_checkins_for(conn, *, booking_ids=(), ota_ids=()):
+    """{("stay", booking id) or ("channel", reservation id): request} for the
+    stays given, in two queries however many there are."""
+    out = {}
+    for kind, col, ids in (("stay", "booking_id", booking_ids),
+                           ("channel", "ota_reservation_id", ota_ids)):
+        ids = sorted({int(i) for i in ids if i})
+        if not ids:
+            continue
+        marks = ",".join("?" * len(ids))
+        for r in conn.execute(f"{EARLY_CHECKIN_SELECT} WHERE early_checkins.{col} IN ({marks})",
+                              ids).fetchall():
+            out[(kind, r[col])] = _early_checkin_dict(r)
+    return out
+
+
+def early_checkin_effective_time(eta, request):
+    """The hour a room has to be ready by, as "HH:MM", for ordering a day:
+    an agreed early check-in, else the guest's own time, else "99:99"."""
+    if request and request.get("approved") and request.get("agreed_time"):
+        return request["agreed_time"]
+    at = clock_minutes(eta)
+    return hhmm(at) if at is not None else "99:99"
+
+
+def early_checkin_from_form(conn, reference_code):
+    """The booking form's arrival time, read for an early check-in the moment
+    it is stored -- said as coming from the form."""
+    row = conn.execute("SELECT id FROM bookings WHERE reference_code = ?",
+                       (reference_code,)).fetchone() if reference_code else None
+    if row:
+        sync_early_checkins(conn, booking_id=row["id"], via="the booking form")
+
+
+def early_checkin_shown(request_row):
+    """A request as a page that prepares the room or greets the guest shows
+    it: asked, approved or declined -- or None, for none or a withdrawn one."""
+    return request_row if request_row and request_row["shows"] else None
+
+
+def early_checkin_ticks(request_row):
+    """What a room's line on the printed list carries: the hour it is wanted
+    by where an early check-in was agreed, and whether one is still asked."""
+    req = early_checkin_shown(request_row)
+    out = {}
+    if req and req["approved"]:
+        out["ready_by"] = req["agreed_time"]
+    if req and req["waiting"]:
+        out["early_waiting"] = True
+    return out
+
+
+def early_checkin_list(conn, *, past_days=60):
+    """Every request on a stay arriving from `past_days` ago onward, with the
+    stay it belongs to, soonest arrival first. Both books: the house's own
+    stays and Booking.com's."""
+    since = (house_today() - timedelta(days=past_days)).isoformat()
+    rows = []
+    for r in conn.execute(
+            """SELECT early_checkins.*, u.name AS decided_by, b.id AS stay_id, b.guest_name,
+                      b.guest_email,
+                      b.room_id, rooms.name AS room_name, b.arrival_date, b.departure_date,
+                      b.reference_code, b.party_size, b.status AS stay_status,
+                      b.estimated_arrival_time AS eta, b.checked_in_at, b.special_requests
+                 FROM early_checkins
+                 LEFT JOIN users u ON u.id = early_checkins.decided_by_user_id
+                 JOIN bookings b ON b.id = early_checkins.booking_id
+                 JOIN rooms ON rooms.id = b.room_id
+                WHERE b.status IN ('pending', 'confirmed') AND b.arrival_date >= ?""",
+            (since,)).fetchall():
+        d = _early_checkin_dict(r)
+        d.update(stay_id=r["stay_id"], guest_name=r["guest_name"] or "",
+                 guest_email=r["guest_email"] or "", room_id=r["room_id"],
+                 room_name=r["room_name"] or "", arrival_date=r["arrival_date"],
+                 departure_date=r["departure_date"], reference_code=r["reference_code"] or "",
+                 party_size=r["party_size"], stay_status=r["stay_status"], eta=r["eta"] or "",
+                 checked_in_at=r["checked_in_at"], requests=r["special_requests"] or "",
+                 channel="", link=url_for("admin_booking", booking_id=r["stay_id"]))
+        rows.append(d)
+    for r in conn.execute(
+            """SELECT early_checkins.*, u.name AS decided_by, o.id AS stay_id, o.guest_name,
+                      o.guest_email,
+                      o.room_id, COALESCE(rooms.name, o.room_label) AS room_name,
+                      o.arrival_date, o.departure_date, o.reservation_number, o.guests,
+                      o.status AS stay_status, o.estimated_arrival_time AS eta,
+                      o.special_requests
+                 FROM early_checkins
+                 LEFT JOIN users u ON u.id = early_checkins.decided_by_user_id
+                 JOIN ota_reservations o ON o.id = early_checkins.ota_reservation_id
+                 LEFT JOIN rooms ON rooms.id = o.room_id
+                WHERE o.status = 'confirmed' AND o.arrival_date >= ?""",
+            (since,)).fetchall():
+        d = _early_checkin_dict(r)
+        d.update(stay_id=r["stay_id"], guest_name=r["guest_name"] or "Booking.com guest",
+                 guest_email=r["guest_email"] or "", room_id=r["room_id"],
+                 room_name=r["room_name"] or "Room not matched",
+                 arrival_date=r["arrival_date"], departure_date=r["departure_date"],
+                 reference_code=r["reservation_number"] or "", party_size=r["guests"],
+                 stay_status=r["stay_status"], eta=r["eta"] or "", checked_in_at=None,
+                 requests=r["special_requests"] or "", channel="Booking.com",
+                 link=url_for("channel_stay_page", reservation_id=r["stay_id"]))
+        rows.append(d)
+    rows.sort(key=lambda d: (d["arrival_date"] or "", d["room_name"]))
+    return rows
+
+
+def early_checkins_waiting(conn, today=None, days=EARLY_CHECKIN_ANSWER_DAYS):
+    """Requests still waiting for an answer whose guest arrives between today
+    and `days` from now, soonest first. Brought up to date first, so a
+    request written a minute ago by a form nobody has opened since is here."""
+    today = today or house_today()
+    sync_early_checkins(conn)
+    until = (today + timedelta(days=days)).isoformat()
+    return [r for r in early_checkin_list(conn, past_days=0)
+            if r["waiting"] and today.isoformat() <= r["arrival_date"] <= until]
+
+
+def early_checkin_watch_title(row):
+    """The task's title, and the key it is closed by: the guest and the
+    reference, never a date -- a countdown in it would raise a new task every
+    morning."""
+    return f"{EARLY_CHECKIN_WATCH_PREFIX}{row['guest_name']} ({row['reference_code']})"
+
+
+def early_checkin_pictures(conn, items):
+    """What somebody deciding needs in front of them, per request id.
+
+    The night before in that room -- who is in it and leaves that morning, a
+    Booking.com guest, an atelier place, a closure, or nobody -- with whether
+    they have checked out and how far the turnover after them has got; the
+    last walk of the room for this arrival; the jobs open to make it ready;
+    and who is on the rota that day. `items` are early_checkin_list rows.
+    """
+    out = {}
+    if not items:
+        return out
+    channel = None
+    shifts_by_day = {}
+    for it in items:
+        pic = {"before": [], "facts": [], "rota": [], "rota_known": False,
+               "out_by": None, "walk": None, "prep": None}
+        day, room = it["arrival_date"], it["room_id"]
+        out[it["id"]] = pic
+        if not day:
+            continue
+        night = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+        own_stay = it["stay_id"] if it["kind"] == "stay" else None
+        own_ota = it["stay_id"] if it["kind"] == "channel" else None
+        if room:
+            for b in conn.execute(
+                    """SELECT id, guest_name, reference_code, departure_date, checked_out_at
+                         FROM bookings
+                        WHERE room_id = ? AND status IN ('pending', 'confirmed')
+                          AND no_show_at IS NULL AND arrival_date < ? AND departure_date >= ?
+                          AND id != COALESCE(?, 0)
+                        ORDER BY arrival_date""", (room, day, day, own_stay)).fetchall():
+                pic["before"].append({
+                    "kind": "stay", "who": b["guest_name"], "ref": b["reference_code"],
+                    "leaves": b["departure_date"], "checked_out_at": b["checked_out_at"],
+                    "link": url_for("admin_booking", booking_id=b["id"]), "id": b["id"]})
+            if channel is None:
+                channel = channel_stays(conn)
+            for st in channel:
+                if (st["room_id"] == room and st["arrival_date"] < day <= st["departure_date"]
+                        and st.get("ota_reservation_id") != own_ota):
+                    pic["before"].append({
+                        "kind": "channel", "who": st["guest_name"] or "A Booking.com guest",
+                        "ref": st["reference_code"] or "", "leaves": st["departure_date"],
+                        "checked_out_at": None, "id": None,
+                        "link": (url_for("channel_stay_page",
+                                         reservation_id=st["ota_reservation_id"])
+                                 if st.get("ota_reservation_id") else "")})
+            for w in conn.execute(
+                    """SELECT wb.guest_name, wb.reference_code, s.end_date, workshops.title
+                         FROM workshop_bookings wb
+                         JOIN workshop_sessions s ON s.id = wb.session_id
+                         JOIN workshops ON workshops.id = s.workshop_id
+                        WHERE wb.assigned_room_id = ? AND wb.status = 'confirmed'
+                          AND s.start_date < ? AND s.end_date >= ?""",
+                    (room, day, day)).fetchall():
+                pic["before"].append({
+                    "kind": "atelier", "who": w["guest_name"], "ref": w["reference_code"] or "",
+                    "leaves": w["end_date"], "checked_out_at": None, "id": None, "link": "",
+                    "atelier": w["title"]})
+            closed = conn.execute(
+                """SELECT reason FROM room_blocks WHERE room_id = ?
+                     AND start_date <= ? AND end_date > ? LIMIT 1""",
+                (room, night, night)).fetchone()
+        else:
+            closed = None
+        facts = pic["facts"]
+        for p in pic["before"]:
+            whom = p["who"] + (f" ({p['ref']})" if p["ref"] else "")
+            if p["kind"] == "channel":
+                whom += ", through Booking.com"
+            elif p["kind"] == "atelier":
+                whom += f", on the atelier {p['atelier']}"
+            if (p["leaves"] or "") > day:
+                facts.append(("warn", f"{whom} has the room until "
+                                      f"{format_date_short(p['leaves'])}: it is still taken that day."))
+                continue
+            pic["out_by"] = CHECK_OUT_TIME
+            if p["checked_out_at"]:
+                facts.append(("ok", f"{whom} was in the room the night before and checked out "
+                                    f"at {local_time_str(p['checked_out_at'])}."))
+            else:
+                facts.append(("info", f"{whom} is in the room the night before and leaves "
+                                      f"that morning, by {CHECK_OUT_TIME}."))
+            if p["kind"] == "stay" and p["id"]:
+                jobs = conn.execute(
+                    """SELECT COUNT(*) AS n, COALESCE(SUM(status = 'done'), 0) AS done
+                         FROM tasks WHERE booking_id = ? AND origin = 'checklist'
+                          AND due_date = ?""", (p["id"], day)).fetchone()
+                if jobs["n"]:
+                    facts.append(("ok" if jobs["done"] == jobs["n"] else "info",
+                                  f"The turnover after them: {jobs['done']} of {jobs['n']} "
+                                  "jobs done."))
+        if room and not pic["before"]:
+            facts.append(("ok", "Nobody is in the room the night before, so it can be made "
+                                "up the day before."))
+        if closed:
+            facts.append(("info", "The room is closed the night before"
+                                  + (f" ({closed['reason']})." if closed["reason"] else ".")))
+        if not room:
+            facts.append(("warn", "No room is matched to this stay yet, so nothing can be "
+                                  "said about it."))
+        if it["kind"] == "stay":
+            chk = conn.execute(
+                """SELECT room_checks.*, users.name AS checked_by FROM room_checks
+                     LEFT JOIN users ON users.id = room_checks.checked_by_user_id
+                    WHERE room_checks.booking_id = ?
+                    ORDER BY room_checks.checked_at DESC, room_checks.id DESC LIMIT 1""",
+                (it["stay_id"],)).fetchone()
+            if chk:
+                bad = [x["what"] for x in conn.execute(
+                    "SELECT what FROM room_check_items WHERE check_id = ? AND passed = 0",
+                    (chk["id"],)).fetchall()]
+                who_when = (f"{chk['checked_by'] or 'Somebody'}, "
+                            f"{format_date_short(house_date_iso(chk['checked_at']))} at "
+                            f"{local_time_str(chk['checked_at'])}")
+                pic["walk"] = {"state": "failed" if bad else "passed", "bad": bad}
+                facts.append(("warn", f"Walked by {who_when}: {len(bad)} thing"
+                                      f"{'' if len(bad) == 1 else 's'} wrong ("
+                                      + "; ".join(bad[:3]) + ")." ) if bad else
+                             ("ok", f"Walked by {who_when}: nothing found."))
+            else:
+                pic["walk"] = {"state": "unchecked", "bad": []}
+                facts.append(("info", "Nobody has walked the room for this arrival yet."))
+        col = "booking_id" if it["kind"] == "stay" else "ota_reservation_id"
+        prep = conn.execute(
+            f"""SELECT COUNT(*) AS n, COALESCE(SUM(status = 'done'), 0) AS done
+                  FROM tasks WHERE {col} = ?""", (it["stay_id"],)).fetchone()
+        pic["prep"] = {"total": prep["n"], "done": prep["done"]}
+        if prep["n"] and prep["done"] < prep["n"]:
+            left = prep["n"] - prep["done"]
+            facts.append(("info", f"{left} job{'' if left == 1 else 's'} still open to make "
+                                  "it ready."))
+        elif prep["n"]:
+            facts.append(("ok", "Everything asked to make it ready is done."))
+        if day not in shifts_by_day:
+            shifts_by_day[day] = conn.execute(
+                """SELECT shifts.start_time, shifts.end_time, users.name FROM shifts
+                     JOIN users ON users.id = shifts.user_id
+                    WHERE shifts.shift_date = ? AND COALESCE(users.status, 'active') = 'active'
+                    ORDER BY shifts.start_time""", (day,)).fetchall()
+        pic["rota"] = [{"who": s["name"], "start": (s["start_time"] or "")[:5],
+                        "end": (s["end_time"] or "")[:5]} for s in shifts_by_day[day]]
+        pic["rota_known"] = bool(pic["rota"])
+    return out
+
+
+def early_checkin_warnings(pic, at):
+    """[(level, words)] about having the room ready at `at` ("HH:MM"): the
+    facts that depend on the hour. Warnings, never refusals."""
+    if not pic or not at:
+        return []
+    out = []
+    if pic.get("out_by") and at < pic["out_by"]:
+        out.append(("warn", f"{at} is before the guest in the room the night before has to "
+                            f"be out, at {pic['out_by']}."))
+    elif pic.get("out_by"):
+        gap = (clock_minutes(at) or 0) - (clock_minutes(pic["out_by"]) or 0)
+        out.append(("info", f"That leaves {gap_words(gap)} between their check-out and "
+                            "this arrival to turn the room round."))
+    if pic.get("rota_known"):
+        on = [s for s in pic["rota"] if s["start"] and s["end"] and s["start"] <= at < s["end"]]
+        if on:
+            out.append(("ok", f"On the rota at {at}: "
+                              + ", ".join(f"{s['who']} ({s['start']}–{s['end']})"
+                                          for s in on) + "."))
+        else:
+            out.append(("warn", f"Nobody on the rota is working at {at} that day."))
+    else:
+        out.append(("info", "Nobody is on the rota for that day yet."))
+    return out
+
+
+def gap_words(minutes):
+    """A length of time in words: "4 hours", "1 hour 30 minutes", "45 minutes"."""
+    minutes = max(0, int(minutes or 0))
+    h, m = divmod(minutes, 60)
+    parts = ([f"{h} hour{'' if h == 1 else 's'}"] if h else []) + (
+        [f"{m} minute{'' if m == 1 else 's'}"] if m else [])
+    return " ".join(parts) or "no time"
+
+
+def early_checkin_stay(conn, request_row):
+    """The stay a request belongs to, and the kind: ("stay", bookings row) or
+    ("channel", ota_reservations row), each with room_name."""
+    if request_row["booking_id"]:
+        return "stay", _stay_row(conn, request_row["booking_id"])
+    return "channel", conn.execute(
+        """SELECT ota_reservations.*, COALESCE(rooms.name, ota_reservations.room_label)
+                  AS room_name
+             FROM ota_reservations LEFT JOIN rooms ON rooms.id = ota_reservations.room_id
+            WHERE ota_reservations.id = ?""", (request_row["ota_reservation_id"],)).fetchone()
+
+
+def tell_guest_early_checkin(conn, request_id, sent_by=None):
+    """The letter with the answer, through the one door every letter goes
+    through -- so while Guest emails is off it waits at /admin/guest-emails
+    for the owner to approve its wording, like every other letter the house
+    writes by itself. Never sent for a request still waiting or withdrawn.
+
+    Commits what it records. Returns what happened, in words the page uses:
+    "sent", "held", "no address", or "no letter".
+    """
+    req = conn.execute("SELECT * FROM early_checkins WHERE id = ?", (request_id,)).fetchone()
+    if not req or req["state"] not in EARLY_CHECKIN_LETTERS:
+        return "no letter"
+    kind, stay = early_checkin_stay(conn, req)
+    if not stay:
+        return "no letter"
+    key = EARLY_CHECKIN_LETTERS[req["state"]]
+    context = {
+        "guest_name": greeting_name(stay["guest_name"]),
+        "room_name": stay["room_name"] or "your room",
+        "arrival_date": format_date_human(stay["arrival_date"]) if stay["arrival_date"] else "",
+        "agreed_time": clock_words(req["agreed_time"]) if req["agreed_time"] else "",
+        "check_in_time": CHECK_IN_WORDS,
+        "reference_code": (stay["reference_code"] if kind == "stay"
+                           else stay["reservation_number"]) or "",
+        # A Booking.com guest is written to with the room's plain name, as in
+        # every channel_* letter (letter_room_title).
+        "plain_room_name": kind == "channel",
+    }
+    subject, body, letter = render_email_template(conn, key, context)
+    if not subject:
+        return "no letter"
+    if kind == "stay":
+        if not stay_recipients(stay, side="stay"):
+            outcome = "no address"
+        else:
+            outcome = "sent" if write_about_stay(stay, subject, body, html=letter,
+                                                 sent_by=sent_by) else "held"
+    else:
+        to = ota_guest_address(conn, stay)
+        if "@" not in (to or ""):
+            outcome = "no address"
+        else:
+            outcome = "sent" if send_email(to, subject, body, html=letter, area="rooms",
+                                           template_key=key, sent_by=sent_by) else "held"
+    if outcome in ("sent", "held"):
+        conn.execute("UPDATE early_checkins SET told = ?, told_at = ? WHERE id = ?",
+                     (outcome, datetime.now(timezone.utc).isoformat(), request_id))
+    else:
+        conn.execute("UPDATE early_checkins SET told = ?, told_at = NULL WHERE id = ?",
+                     (outcome, request_id))
+    conn.commit()
+    return outcome
+
+
+def decide_early_checkin(conn, request_id, decision, *, agreed_time=None, note=None,
+                         user_id=None, tell_guest=True):
+    """Answer one request: approve it at a time, decline it, or open it again.
+
+    THE ONE WAY A REQUEST IS ANSWERED. The button on the stay's page, the one
+    on the list and the day's "approve them all" each call this -- so what
+    follows from an answer (the record of who and when, the line in the
+    changes log, the task on the calendar closed, the letter) happens in bulk
+    exactly as it does one at a time. A bulk action that looped over a
+    smaller helper is how declining ten bookings together once told nobody on
+    the waitlist (decline_one_and_follow_up).
+
+    Written and committed BEFORE the letter goes: a message that leaves while
+    its write is still open is a message that can exist with nothing behind it.
+
+    Returns a dict: ok, why (the refusal, said so bulk_message can group it),
+    label (who, for the bulk report), told ("sent", "held", "no address",
+    "no letter", or "" when nobody was to be told) and warnings (about the
+    hour, from early_checkin_warnings -- said, never refused).
+    """
+    req = conn.execute("SELECT * FROM early_checkins WHERE id = ?", (request_id,)).fetchone()
+    result = {"ok": False, "why": "", "label": f"request {request_id}", "told": "",
+              "warnings": [], "request": req}
+    if not req:
+        result["why"] = "no longer there"
+        return result
+    kind, stay = early_checkin_stay(conn, req)
+    if not stay:
+        result["why"] = "its stay is no longer there"
+        return result
+    result["label"] = stay["guest_name"] or result["label"]
+    if stay["status"] not in (("pending", "confirmed") if kind == "stay" else ("confirmed",)):
+        result["why"] = f"the stay is {stay['status']}"
+        return result
+    if (stay["arrival_date"] or "") < house_today_iso():
+        result["why"] = "their arrival day has passed"
+        return result
+    note = " ".join((note or "").split())[:300] or None
+    now = datetime.now(timezone.utc).isoformat()
+    if decision == "approve":
+        at = agreed_time_from(agreed_time)
+        if not at:
+            result["why"] = "no time was given for the room to be ready"
+            return result
+        if at >= CHECK_IN_TIME:
+            result["why"] = (f"{at} is not before check-in at {CHECK_IN_TIME}, so there "
+                             "is nothing early to approve")
+            return result
+        if req["state"] == "approved" and req["agreed_time"] == at:
+            result["why"] = f"already approved from {at}"
+            return result
+        if req["state"] == "withdrawn":
+            result["why"] = "the guest withdrew it"
+            return result
+        changed = req["state"] == "approved"
+        conn.execute(
+            """UPDATE early_checkins SET state = 'approved', agreed_time = ?, decided_at = ?,
+                      decided_by_user_id = ?, note = COALESCE(?, note), told = NULL,
+                      told_at = NULL, updated_at = ?
+                WHERE id = ?""", (at, now, user_id, note, now, request_id))
+        log_audit(conn, "early_checkin_approved", target=stay_reference(kind, stay),
+                  details=(f"moved to {at}" if changed else f"room ready from {at}")
+                  + (f"; {note}" if note else ""))
+        pics = early_checkin_pictures(conn, [early_checkin_item(kind, stay, request_id)])
+        result["warnings"] = [w for lvl, w in
+                              early_checkin_warnings(pics.get(request_id), at)
+                              if lvl == "warn"]
+    elif decision == "decline":
+        if req["state"] == "declined":
+            result["why"] = "already declined"
+            return result
+        if req["state"] == "withdrawn":
+            result["why"] = "the guest withdrew it"
+            return result
+        conn.execute(
+            """UPDATE early_checkins SET state = 'declined', agreed_time = NULL,
+                      decided_at = ?, decided_by_user_id = ?, note = COALESCE(?, note),
+                      told = NULL, told_at = NULL, updated_at = ?
+                WHERE id = ?""", (now, user_id, note, now, request_id))
+        log_audit(conn, "early_checkin_declined", target=stay_reference(kind, stay),
+                  details=note)
+    elif decision == "reopen":
+        if req["state"] == "asked":
+            result["why"] = "it is already waiting for an answer"
+            return result
+        conn.execute(
+            """UPDATE early_checkins SET state = 'asked', agreed_time = NULL,
+                      decided_at = NULL, decided_by_user_id = NULL,
+                      note = COALESCE(?, note), told = NULL, told_at = NULL, updated_at = ?
+                WHERE id = ?""", (note, now, request_id))
+        log_audit(conn, "early_checkin_reopened", target=stay_reference(kind, stay),
+                  details=note)
+        tell_guest = False
+    else:
+        result["why"] = "that is not an answer"
+        return result
+    # The task on the calendar goes with the question, now rather than at the
+    # next morning's run: the same close the watch run does, by title.
+    if decision != "reopen":
+        conn.execute(
+            """UPDATE tasks SET status = 'done', completed_at = ?
+                WHERE origin = ? AND title = ? AND status != 'done'""",
+            (now, WATCH_TASK_ORIGIN, early_checkin_watch_title(
+                {"guest_name": stay["guest_name"] or (
+                    "Booking.com guest" if kind == "channel" else ""),
+                 "reference_code": stay_reference(kind, stay)})))
+    conn.commit()
+    result["ok"] = True
+    if tell_guest:
+        result["told"] = tell_guest_early_checkin(conn, request_id, sent_by=user_id)
+    return result
+
+
+def stay_reference(kind, stay):
+    return ((stay["reference_code"] if kind == "stay" else stay["reservation_number"])
+            or "")
+
+
+def early_checkin_item(kind, stay, request_id):
+    """A stay, shaped as early_checkin_pictures reads a list row."""
+    return {"id": request_id, "kind": kind, "stay_id": stay["id"],
+            "room_id": stay["room_id"], "arrival_date": stay["arrival_date"]}
+
+
+def record_early_checkin(conn, kind, stay_id, *, words="", via=""):
+    """A request asked for in words -- on the telephone, in an email, from the
+    guest's booking page -- written down. It does not follow the arrival time
+    (from_arrival_time = 0): the guest asked, whatever the column says.
+
+    One request per stay: asking again on a stay whose request was declined
+    or withdrawn opens it again, waiting. Returns (request id, refusal).
+    """
+    col = "booking_id" if kind == "stay" else "ota_reservation_id"
+    table = "bookings" if kind == "stay" else "ota_reservations"
+    stay = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (stay_id,)).fetchone()
+    if not stay:
+        return None, "no such stay"
+    if stay["status"] not in (("pending", "confirmed") if kind == "stay" else ("confirmed",)):
+        return None, f"the stay is {stay['status']}"
+    if (stay["arrival_date"] or "") < house_today_iso():
+        return None, "their arrival day has passed"
+    words = " ".join((words or "").split())[:120] or f"Before {CHECK_IN_TIME}"
+    now = datetime.now(timezone.utc).isoformat()
+    row = conn.execute(f"SELECT * FROM early_checkins WHERE {col} = ?", (stay_id,)).fetchone()
+    if row and row["state"] in ("asked", "approved"):
+        return row["id"], ("it is already waiting for an answer" if row["state"] == "asked"
+                           else f"it is already approved from {row['agreed_time']}")
+    if row:
+        conn.execute(
+            """UPDATE early_checkins SET state = 'asked', asked_at = ?, asked_words = ?,
+                      asked_via = ?, from_arrival_time = 0, agreed_time = NULL,
+                      decided_at = NULL, decided_by_user_id = NULL, told = NULL,
+                      told_at = NULL, updated_at = ?
+                WHERE id = ?""", (now, words, via, now, row["id"]))
+        rid = row["id"]
+    else:
+        rid = conn.execute(
+            f"""INSERT INTO early_checkins ({col}, state, asked_at, asked_words, asked_via,
+                   from_arrival_time, updated_at)
+                VALUES (?, 'asked', ?, ?, ?, 0, ?)""",
+            (stay_id, now, words, via, now)).lastrowid
+    log_audit(conn, "early_checkin_asked",
+              target=(stay["reference_code"] if kind == "stay" else stay["reservation_number"]),
+              details=f"{words} ({via})")
+    conn.commit()
+    return rid, None
+
+
+def withdraw_early_checkin(conn, kind, stay_id):
+    """The guest no longer wants it, said from their own booking page."""
+    col = "booking_id" if kind == "stay" else "ota_reservation_id"
+    now = datetime.now(timezone.utc).isoformat()
+    cur = conn.execute(
+        f"""UPDATE early_checkins SET state = 'withdrawn', decided_at = ?,
+                   decided_by_user_id = NULL, from_arrival_time = 0, updated_at = ?
+             WHERE {col} = ? AND state IN ('asked', 'approved')""", (now, now, stay_id))
+    conn.commit()
+    return cur.rowcount
+
+
+def early_checkin_panel(conn, kind, stay):
+    """Everything the panel on a stay's own page draws: the request, the
+    picture of the room, the warnings at the time on offer. None when the
+    stay is not one a request can be on."""
+    if not stay or not stay["arrival_date"]:
+        return None
+    if kind == "stay":
+        sync_early_checkins(conn, booking_id=stay["id"])
+        req = early_checkins_for(conn, booking_ids=[stay["id"]]).get(("stay", stay["id"]))
+    else:
+        sync_early_checkins(conn, ota_id=stay["id"])
+        req = early_checkins_for(conn, ota_ids=[stay["id"]]).get(("channel", stay["id"]))
+    open_stay = (stay["status"] in (("pending", "confirmed") if kind == "stay" else ("confirmed",))
+                 and (stay["arrival_date"] or "") >= house_today_iso())
+    if not req and not open_stay:
+        return None
+    pic = None
+    offered = ""
+    if req and open_stay:
+        pic = early_checkin_pictures(conn, [early_checkin_item(kind, stay, req["id"])]).get(req["id"])
+        asked_at = clock_minutes(req["asked_words"])
+        offered = req["agreed_time"] or (
+            hhmm(asked_at) if asked_at is not None and hhmm(asked_at) < CHECK_IN_TIME else "")
+    return {"request": req, "kind": kind, "stay_id": stay["id"], "open": open_stay,
+            "picture": pic, "offered": offered,
+            "warnings": early_checkin_warnings(pic, offered) if pic and offered else [],
+            "letters": EARLY_CHECKIN_LETTERS}
+
+
+@app.route("/admin/early-checkins")
+@owner_required
+def early_checkins_page():
+    """Every early check-in request, the ones waiting first, each with the
+    room it needs and what stands between it and being ready -- and the day's
+    whole set to approve at once."""
+    conn = get_db()
+    sync_early_checkins(conn)
+    today = house_today()
+    rows = early_checkin_list(conn)
+    pictures = early_checkin_pictures(
+        conn, [r for r in rows if r["waiting"] or (r["approved"]
+                                                   and r["arrival_date"] >= today.isoformat())])
+    conn.close()
+    iso = today.isoformat()
+    week = (today + timedelta(days=7)).isoformat()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+
+    def when(r):
+        d = r["arrival_date"] or ""
+        if d < iso:
+            return "past"
+        if d == iso:
+            return "today"
+        if d == tomorrow:
+            return "tomorrow"
+        return "week" if d <= week else "later"
+
+    for r in rows:
+        r["when"] = when(r)
+        r["picture"] = pictures.get(r["id"])
+        asked_at = clock_minutes(r["asked_words"])
+        r["offered"] = r["agreed_time"] or (
+            hhmm(asked_at) if asked_at is not None and hhmm(asked_at) < CHECK_IN_TIME else "")
+        r["warnings"] = early_checkin_warnings(r["picture"], r["offered"]) if r["offered"] else []
+        r["warn_count"] = (sum(1 for lvl, _w in (r["picture"] or {}).get("facts", [])
+                               if lvl == "warn")
+                           + sum(1 for lvl, _w in r["warnings"] if lvl == "warn"))
+    view = list_view(
+        rows, request.args,
+        search=("guest_name", "reference_code", "room_name", "guest_email", "asked_words",
+                "note", "decided_by"),
+        facets=(
+            facet("state", "Answer", lambda r: r["state"],
+                  order=list(EARLY_CHECKIN_STATES), labels=EARLY_CHECKIN_STATES,
+                  default="asked"),
+            facet("when", "Arriving", lambda r: r["when"],
+                  order=["today", "tomorrow", "week", "later", "past"],
+                  labels={"today": "Today", "tomorrow": "Tomorrow", "week": "This week",
+                          "later": "Later", "past": "Gone by"}),
+            facet("kind", "Booked", lambda r: "channel" if r["channel"] else "direct",
+                  order=["direct", "channel"],
+                  labels={"direct": "With the house", "channel": "Booking.com"}),
+        ),
+        sorts=(
+            sort_option("arrival", "Arriving soonest", lambda r: (r["arrival_date"], r["room_name"])),
+            sort_option("asked", "Asked longest ago", lambda r: r["asked_at"] or ""),
+            sort_option("room", "Room", lambda r: (r["room_name"], r["arrival_date"])),
+        ),
+        search_hint="Guest, reference, room or what they said")
+    # By the day they arrive, so a day's set is one group with one button.
+    days = []
+    for r in view["rows"]:
+        if not days or days[-1]["day"] != r["arrival_date"]:
+            days.append({"day": r["arrival_date"], "rows": [], "waiting": []})
+        days[-1]["rows"].append(r)
+        if r["waiting"] and r["arrival_date"] >= iso:
+            days[-1]["waiting"].append(r)
+    waiting_all = [r for r in rows if r["waiting"] and r["arrival_date"] >= iso]
+    soon = [r for r in waiting_all if r["arrival_date"] <= (
+        today + timedelta(days=EARLY_CHECKIN_ANSWER_DAYS)).isoformat()]
+    overview = [
+        overview_cell("Waiting for an answer", len(waiting_all), alert=bool(soon),
+                      hint=(f"{len(soon)} arriving within {EARLY_CHECKIN_ANSWER_DAYS} days"
+                            if soon else "none arriving within a week")),
+        overview_cell("Approved, still to come",
+                      sum(1 for r in rows if r["approved"] and r["arrival_date"] >= iso)),
+        overview_cell("Approved for today",
+                      sum(1 for r in rows if r["approved"] and r["arrival_date"] == iso)),
+        overview_cell("Declined", sum(1 for r in rows if r["state"] == "declined"
+                                      and r["arrival_date"] >= iso),
+                      hint="still to come"),
+    ]
+    return render_template("early_checkins.html", view=view, days=days, today=today,
+                           overview=overview, check_out=CHECK_OUT_TIME,
+                           answer_days=EARLY_CHECKIN_ANSWER_DAYS,
+                           letters=EARLY_CHECKIN_LETTERS)
+
+
+def early_checkin_back(request_row=None):
+    """Where an answer returns to: the page it was given on."""
+    back = request.form.get("back") or ""
+    if back == "booking" and request_row is not None and request_row["booking_id"]:
+        return url_for("admin_booking", booking_id=request_row["booking_id"]) + "#early-checkin"
+    if back == "channel" and request_row is not None and request_row["ota_reservation_id"]:
+        return url_for("channel_stay_page",
+                       reservation_id=request_row["ota_reservation_id"]) + "#early-checkin"
+    if back == "desk":
+        return url_for("front_desk")
+    return url_for("early_checkins_page")
+
+
+def early_checkin_flash(result, decision):
+    """What one answer says it did, and did not."""
+    if not result["ok"]:
+        return f"Not {('approved' if decision == 'approve' else 'declined' if decision == 'decline' else 'opened again')}: {result['why']}.", "error"
+    who = result["label"]
+    if decision == "approve":
+        msg = f"Early check-in approved for {who}."
+    elif decision == "decline":
+        msg = f"Early check-in declined for {who}."
+    else:
+        return f"{who}'s request is waiting for an answer again. Nobody has been written to.", "success"
+    told = result["told"]
+    if told == "sent":
+        msg += " They have been sent the answer."
+    elif told == "held":
+        msg += (" The letter telling them is held at Guest emails until its wording is "
+                "approved there.")
+    elif told == "no address":
+        msg += " There is no address to tell them at: tell them yourself."
+    elif told == "":
+        msg += " They have not been written to."
+    if result["warnings"]:
+        msg += " Worth a look: " + " ".join(result["warnings"])
+    return msg, "success"
+
+
+@app.route("/admin/early-checkins/<int:request_id>/answer", methods=["POST"])
+@owner_required
+def answer_early_checkin(request_id):
+    """Approve at a time, decline, or open again -- one request."""
+    decision = (request.form.get("decision") or "").strip()
+    conn = get_db()
+    req = conn.execute("SELECT * FROM early_checkins WHERE id = ?", (request_id,)).fetchone()
+    if not req:
+        conn.close()
+        abort(404)
+    result = decide_early_checkin(
+        conn, request_id, decision, agreed_time=request.form.get("agreed_time"),
+        note=request.form.get("note"), user_id=current_user()["id"],
+        tell_guest=request.form.get("tell_guest") == "1")
+    conn.close()
+    flash(*early_checkin_flash(result, decision))
+    return redirect(early_checkin_back(req))
+
+
+@app.route("/admin/early-checkins/bulk", methods=["POST"])
+@owner_required
+def bulk_answer_early_checkins():
+    """A day's whole set, or the ticked ones, answered together -- each by
+    decide_early_checkin, so each is recorded, logged, closed on the calendar
+    and told exactly as it would be one at a time; and the report names what
+    was not done and why (bulk_message)."""
+    decision = (request.form.get("decision") or "").strip()
+    ids = [int(i) for i in request.form.getlist("request_ids") if i.isdigit()]
+    conn = get_db()
+    user = current_user()
+    done, skipped, warned, told = 0, [], [], {"sent": 0, "held": 0, "no address": 0}
+    for rid in ids:
+        result = decide_early_checkin(
+            conn, rid, decision, agreed_time=request.form.get("agreed_time"),
+            note=request.form.get("note"), user_id=user["id"],
+            tell_guest=request.form.get("tell_guest") == "1")
+        if not result["ok"]:
+            skipped.append((result["label"], result["why"]))
+            continue
+        done += 1
+        if result["told"] in told:
+            told[result["told"]] += 1
+        for w in result["warnings"]:
+            warned.append(f"{result['label']}: {w}")
+    conn.close()
+    verb = {"approve": "Approved", "decline": "Declined"}.get(decision, "Answered")
+    msg, category = bulk_message(verb, "early check-in request", done, skipped)
+    if told["sent"]:
+        msg += f" {told['sent']} told by letter."
+    if told["held"]:
+        msg += (f" {told['held']} letter{'' if told['held'] == 1 else 's'} held at Guest "
+                "emails until the wording is approved there.")
+    if told["no address"]:
+        msg += f" {told['no address']} with no address to write to: tell them yourself."
+    if warned:
+        msg += " Worth a look: " + " ".join(warned[:BULK_NAMES_SHOWN]) + (
+            f" And {len(warned) - BULK_NAMES_SHOWN} more." if len(warned) > BULK_NAMES_SHOWN else "")
+    flash(msg, category)
+    return redirect(request.form.get("next") if (request.form.get("next") or "").startswith("/admin/early-checkins")
+                    else url_for("early_checkins_page"))
+
+
+@app.route("/admin/early-checkins/record", methods=["POST"])
+@owner_required
+def record_early_checkin_route():
+    """A request the guest made in words -- on the telephone, by email --
+    written down on their stay, waiting for an answer like any other."""
+    kind = "channel" if request.form.get("kind") == "channel" else "stay"
+    raw = request.form.get("stay_id") or ""
+    if not raw.isdigit():
+        abort(400)
+    conn = get_db()
+    user = current_user()
+    how = (request.form.get("how") or "").strip()
+    via = {"phone": "on the telephone", "email": "by email", "desk": "at the desk"}.get(
+        how, "in words to the house")
+    rid, refused = record_early_checkin(
+        conn, kind, int(raw), words=request.form.get("words"),
+        via=f"{via}, written down by {user['name']}")
+    conn.close()
+    if refused:
+        flash(f"Not written down: {refused}.", "error")
+    else:
+        flash("Written down. It is waiting for an answer.", "success")
+    if kind == "stay":
+        return redirect(url_for("admin_booking", booking_id=int(raw)) + "#early-checkin")
+    return redirect(url_for("channel_stay_page", reservation_id=int(raw)) + "#early-checkin")
+
+
+# A time the way the guest's language writes it -- 3pm, 15h, 15:00 -- for the
+# answer said back on their booking page.
+app.jinja_env.globals["guest_clock"] = (
+    lambda hhmm: house_guide_clock(hhmm, current_language()))
+
+
+def early_checkins_waiting_count(conn):
+    """How many are waiting, for the menu's badge. A count, without the sync:
+    the badge is read on every page and the pages that list them sync."""
+    today_iso = house_today_iso()
+    return conn.execute(
+        """SELECT (SELECT COUNT(*) FROM early_checkins e JOIN bookings b ON b.id = e.booking_id
+                    WHERE e.state = 'asked' AND b.status IN ('pending', 'confirmed')
+                      AND b.arrival_date >= ?)
+                + (SELECT COUNT(*) FROM early_checkins e
+                     JOIN ota_reservations o ON o.id = e.ota_reservation_id
+                    WHERE e.state = 'asked' AND o.status = 'confirmed' AND o.arrival_date >= ?)""",
+        (today_iso, today_iso)).fetchone()[0]
 
 
 @app.route("/admin/bookings/<int:booking_id>/access-code", methods=["POST"])
@@ -136821,7 +138177,9 @@ def house_calendar_items(conn, start, end, areas=None):
                 which = f"{_cal_day(nights[0])} to {_cal_day(nights[-1])}"
             extras_here = stay_extras.get(f.get("booking_id"), [])
             body = "\n".join(x for x in (
-                f"Arrives {_cal_day(f['arrival'])}, from {HOUSE_CALENDAR_CHECK_IN}"
+                f"Arrives {_cal_day(f['arrival'])}, from "
+                f"{f.get('early') or HOUSE_CALENDAR_CHECK_IN}"
+                + (" (early check-in agreed)" if f.get("early") else "")
                 + (f" (about {f['eta']})" if f.get("eta") else ""),
                 f"Flight {f['flight']}" if f.get("flight") else "",
                 f"{_plural(n, 'night')}: {which}" if n else "",
@@ -136832,7 +138190,9 @@ def house_calendar_items(conn, start, end, areas=None):
                 "Not confirmed yet" if r["status"] == "pending" else "",
                 f"Reference {f['ref']}" if f.get("ref") else "") if x)
             items[key] = {"key": key, "area": "rooms", "subject": subject, "all_day": False,
-                          "start": f"{f['arrival']}T{HOUSE_CALENDAR_CHECK_IN}:00",
+                          # From the agreed hour where an early check-in
+                          # was agreed: the room is theirs from then.
+                          "start": f"{f['arrival']}T{f.get('early') or HOUSE_CALENDAR_CHECK_IN}:00",
                           "end": f"{f['departure']}T{HOUSE_CALENDAR_CHECK_OUT}:00",
                           "location": f.get("room") or "", "body": body,
                           "link": card_link(r, f["arrival"])}
@@ -145829,6 +147189,236 @@ def office_addins_allowed():
     machine, and the check let the email through unchecked.
     """
     return jsonify(allowed=[url_for("outlook_addin_launchevent_js", _external=True)])
+
+
+# ---------------------------------------------------------------------------
+# A draft left in a house mailbox (9 Dec 2026)
+#
+# THE GAP. The add-in writes into the email open in front of you, which is
+# right when somebody is sitting in the inbox. But a reply drafted anywhere
+# else -- by Claude for the owner, from a summary, at night -- could only be
+# saved in the owner's OWN Drafts: Microsoft's connector has no other mailbox
+# to put it in. So a reply meant for reservations@ sat in benw@'s Drafts,
+# where neither Karina nor Jasmine could see it, and went out from the wrong
+# address unless somebody remembered to change From.
+#
+# This puts the draft in the Drafts folder of the mailbox it belongs to, over
+# the app's own Microsoft connection, threaded to the guest's email when it is
+# a reply. Whoever opens that inbox finds it, reads it and sends it.
+#
+# IT NEVER SENDS. Nothing here calls /send, and test_mailbox_drafts fails if
+# anything does. It needs Mail.ReadWrite on the app (an application
+# permission, approved for the organisation) and is held to the house's
+# mailboxes by the same Exchange application access policy as the reading.
+# Until that is granted Microsoft refuses, and the page says exactly that.
+# ---------------------------------------------------------------------------
+
+MAILBOX_DRAFT_INBOX_COUNT = 25
+MAILBOX_DRAFT_MAX_TEXT = 20000
+_GRAPH_ID = re.compile(r"[A-Za-z0-9+/=_-]{8,512}")
+
+
+class MailboxDraftError(Exception):
+    """A draft that was not left, with the sentence the page shows."""
+
+
+def draft_mailboxes(conn, user):
+    """The inboxes this person may leave a draft in. The same rule as reading
+    (readable_mailboxes): every watched inbox for the owner, all but the
+    owner's own (accounts@) for anybody else."""
+    if not graph_enabled():
+        return []
+    owner = bool(user and user["role"] == "owner")
+    return [r["mailbox"].lower() for r in monitored_mailboxes(conn)
+            if owner or not mailbox_is_owner_only(r)]
+
+
+def draft_text_to_html(text):
+    """What was typed, as Outlook shows it: a paragraph per blank line, line
+    breaks kept, every character escaped. Typed text is never markup -- a
+    pasted <script> arrives in the draft as those eight characters."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    paras = [p.strip("\n") for p in re.split(r"\n[ \t]*\n", text) if p.strip()]
+    return "".join("<p>" + html_escape(p, quote=False).replace("\n", "<br>") + "</p>"
+                   for p in paras)
+
+
+def _draft_addresses(raw):
+    """'a@x.com, b@y.org' as Graph's recipient list. Anything that is not an
+    address is refused rather than dropped, so nobody is quietly left off."""
+    out = []
+    for part in re.split(r"[,;\s]+", raw or ""):
+        part = part.strip()
+        if not part:
+            continue
+        if not re.fullmatch(r"[^@\s<>\"]+@[^@\s<>\"]+\.[^@\s<>\"]+", part):
+            raise MailboxDraftError(f"'{part}' is not an email address.")
+        out.append({"emailAddress": {"address": part}})
+    return out
+
+
+def draft_signature_html(conn, mailbox):
+    """The inbox's own signature, as the add-in puts it in, or "" for an inbox
+    that has none. Outlook adds a signature only to an email somebody starts
+    in Outlook, never to a draft made from outside; without this, the server's
+    transport rule signed it on the way out -- at the very bottom, under the
+    guest's quoted email. With it the draft is signed where a person would
+    sign, and carries the guard line (ADDIN_SIGNATURE_GUARD) that stops the
+    rule signing it a second time."""
+    local = (mailbox or "").split("@")[0].lower()
+    for spec in ADDIN_SIGNATURES:
+        if local in spec["mailboxes"]:
+            html, _saved = addin_signature_html(conn, spec["key"])
+            return html
+    return ""
+
+
+def _draft_refused(status, words):
+    """Microsoft's own words, and what they mean here when it is a refusal."""
+    said = words or f"Microsoft answered {status or 'nothing'}"
+    if status in (401, 403):
+        return (f"{said}. The app may read the house's mailboxes but has not been "
+                "allowed to write to them yet: Mail.ReadWrite has to be added to its "
+                "Microsoft registration and approved for the organisation "
+                "(DEPLOY.md, 'Drafts in a house mailbox').")
+    return said
+
+
+def mailbox_inbox_messages(mailbox, find=""):
+    """The latest emails in a house inbox, or those Microsoft finds for `find`,
+    to choose the one a reply answers. (messages, why): messages is None when
+    the inbox could not be read, and why says what Microsoft said."""
+    token = get_graph_token()
+    if not token:
+        return None, "The app could not sign in to Microsoft just now."
+    params = {"$top": str(MAILBOX_DRAFT_INBOX_COUNT),
+              "$select": "id,subject,from,receivedDateTime,bodyPreview"}
+    find = re.sub(r'["\\]', " ", find or "").strip()[:120]
+    if find:
+        # Microsoft refuses $orderby beside $search; a search comes back by
+        # relevance, which is what somebody searching wants.
+        params["$search"] = f'"{find}"'
+    else:
+        params["$orderby"] = "receivedDateTime desc"
+    data = graph_get(f"/users/{quote(mailbox)}/mailFolders/inbox/messages", token, params=params)
+    if data is None:
+        return None, graph_last_error() or f"{mailbox} could not be read."
+    return data.get("value") or [], None
+
+
+def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", subject=""):
+    """Leave a draft in one house mailbox's Drafts folder, and nothing more.
+
+    With `reply_to` (the id of an email in that mailbox) it is Outlook's own
+    reply -- addressed back, threaded, the original quoted beneath -- with the
+    text written above the quote. Without it, a new email to `to`.
+
+    Returns {"mailbox", "subject", "web_link", "reply"}; raises
+    MailboxDraftError with the sentence to show when it was not left."""
+    mb = (mailbox or "").strip().lower()
+    if mb not in draft_mailboxes(conn, user):
+        raise MailboxDraftError(f"{mb or 'That inbox'} is not one of the house's inboxes "
+                                "you can leave a draft in.")
+    if not (text or "").strip():
+        raise MailboxDraftError("Nothing is written, so there is no draft to leave.")
+    if len(text) > MAILBOX_DRAFT_MAX_TEXT:
+        raise MailboxDraftError(f"That is longer than {MAILBOX_DRAFT_MAX_TEXT:,} characters; "
+                                "a reply that long is better written in Outlook.")
+    reply_to = (reply_to or "").strip()
+    if reply_to and not _GRAPH_ID.fullmatch(reply_to):
+        raise MailboxDraftError("The email being answered could not be found. Pick it again.")
+    recipients = _draft_addresses(to)
+    copies = _draft_addresses(cc)
+    if not reply_to and not recipients:
+        raise MailboxDraftError("A new email needs somebody to go to.")
+    token = get_graph_token()
+    if not token:
+        raise MailboxDraftError("The app could not sign in to Microsoft just now, so nothing "
+                                "was left. Try again in a minute.")
+    written = draft_text_to_html(text) + draft_signature_html(conn, mb)
+    box = quote(mb)
+    if reply_to:
+        status, made, words = graph_send(
+            "POST", f"/users/{box}/messages/{reply_to}/createReply", token, body={})
+        if status not in (200, 201) or not (made or {}).get("id"):
+            raise MailboxDraftError(_draft_refused(status, words))
+        original = (made.get("body") or {})
+        quoted = original.get("content") or ""
+        if (original.get("contentType") or "").lower() != "html":
+            quoted = draft_text_to_html(quoted)
+        change = {"body": {"contentType": "HTML", "content": written + quoted}}
+        if copies:
+            change["ccRecipients"] = copies
+        if recipients:
+            change["toRecipients"] = recipients
+        status, patched, words = graph_send(
+            "PATCH", f"/users/{box}/messages/{made['id']}", token, body=change)
+        if status != 200:
+            # Not left behind as an empty reply nobody wrote, which reads in
+            # the Drafts folder as one somebody started and abandoned.
+            gone, _x, _w = graph_send("DELETE", f"/users/{box}/messages/{made['id']}", token)
+            raise MailboxDraftError(
+                _draft_refused(status, words) + (
+                    " The empty reply Outlook had started was taken out again."
+                    if gone in (200, 204) else
+                    " Outlook had started an empty reply, and it could not be taken out: "
+                    f"delete it from {mb}'s Drafts."))
+        found = patched or made
+    else:
+        status, found, words = graph_send(
+            "POST", f"/users/{box}/messages", token,
+            body={"subject": (subject or "").strip()[:255],
+                  "body": {"contentType": "HTML", "content": written},
+                  "toRecipients": recipients, "ccRecipients": copies})
+        if status not in (200, 201) or not (found or {}).get("id"):
+            raise MailboxDraftError(_draft_refused(status, words))
+    # Who left a draft where, never what it says: the trail is kept for ever.
+    log_audit(conn, "mailbox_draft", target=mb,
+              details=("a reply" if reply_to else "a new email") + " left in Drafts; not sent")
+    conn.commit()
+    return {"mailbox": mb, "subject": found.get("subject") or (subject or "").strip(),
+            "web_link": found.get("webLink") or "", "reply": bool(reply_to)}
+
+
+@app.route("/admin/mailbox-drafts", methods=["GET", "POST"])
+@owner_required
+def admin_mailbox_drafts():
+    """Write a reply, or a new email, and leave it in a house inbox's Drafts."""
+    conn = get_db()
+    user = current_user()
+    boxes = draft_mailboxes(conn, user)
+    if request.method == "POST":
+        mailbox = (request.form.get("mailbox") or "").strip().lower()
+        try:
+            left = save_mailbox_draft(
+                conn, user, mailbox, request.form.get("text", ""),
+                reply_to=request.form.get("reply_to", ""), to=request.form.get("to", ""),
+                cc=request.form.get("cc", ""), subject=request.form.get("subject", ""))
+        except MailboxDraftError as e:
+            conn.close()
+            flash(f"No draft was left. {e}", "error")
+            # What was written comes back, so a refusal costs nobody a reply.
+            session["mailbox_draft_kept"] = {
+                k: (request.form.get(k) or "")[:MAILBOX_DRAFT_MAX_TEXT]
+                for k in ("text", "reply_to", "to", "cc", "subject")}
+            return redirect(url_for("admin_mailbox_drafts", mailbox=mailbox))
+        conn.close()
+        session["mailbox_draft_left"] = left
+        flash(f"Left in {left['mailbox']}'s Drafts. Nothing was sent.", "success")
+        return redirect(url_for("admin_mailbox_drafts", mailbox=left["mailbox"]))
+    mailbox = (request.args.get("mailbox") or "").strip().lower()
+    if mailbox not in boxes:
+        mailbox = boxes[0] if boxes else ""
+    signature = mailbox_signature(conn, mailbox) if mailbox else ""
+    conn.close()
+    find = (request.args.get("find") or "").strip()[:120]
+    messages, why = (mailbox_inbox_messages(mailbox, find) if mailbox else ([], None))
+    return render_template(
+        "admin_mailbox_drafts.html", connected=graph_enabled(), boxes=boxes, mailbox=mailbox,
+        find=find, messages=messages, why=why,
+        signature=signature,
+        left=session.pop("mailbox_draft_left", None),
+        kept=session.pop("mailbox_draft_kept", None) or {})
 
 
 @app.route("/api/draft-reply", methods=["GET", "POST"])

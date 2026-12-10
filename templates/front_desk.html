@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_early_checkin.html" import mark as early_mark with context %}
 {% block title %}Front desk{% endblock %}
 {% block content %}
 {#
@@ -55,12 +56,14 @@
     {% if r.leaving %}<p class="fd-room__line"><span class="fd-room__k">Out</span> {{ r.leaving.guest_name }}{% if r.leaving.checked_out_at %} <span class="mini-status status-past">checked out</span>{% endif %}</p>{% endif %}
     {% if r.arriving %}
     <p class="fd-room__line"><span class="fd-room__k">In</span> {{ r.arriving.guest_name }}{% if r.arriving.estimated_arrival_time %} · {{ r.arriving.estimated_arrival_time }}{% endif %}
-      {% if r.arriving.checked_in_at %} <span class="mini-status status-onshift">here</span>{% endif %}</p>
+      {% if r.arriving.checked_in_at %} <span class="mini-status status-onshift">here</span>{% endif %}
+      {%- if r.arriving.early %} {{ early_mark(r.arriving.early) }}{% endif %}</p>
     {% set p = r.arriving.prep %}
     <p class="fd-room__line">{% if r.leaving and not r.leaving.checked_out_at %}<span class="upload-hint">waits for the room to be turned round</span>
       {% elif p and not p.open %}<span class="mini-status status-confirmed">room ready</span>
       {% elif p %}<span class="mini-status status-pending">{{ p.open }} job{{ '' if p.open == 1 else 's' }} to make it ready</span>
-      {% else %}<span class="upload-hint">nobody asked to prepare it</span>{% endif %}</p>
+      {% else %}<span class="upload-hint">nobody asked to prepare it</span>{% endif %}
+      {%- if r.arriving.early and r.arriving.early.approved %} <strong class="fd-room__by">wanted by {{ r.arriving.early.agreed_time }}</strong>{% endif %}</p>
     {% elif r.staying %}
     <p class="fd-room__line"><span class="fd-room__k">Here</span> {{ r.staying.guest_name }} <span class="upload-hint">until {{ r.staying.departure_date|date_short }}</span></p>
     {% elif not r.leaving %}
@@ -69,6 +72,20 @@
   </div>
   {% endfor %}
 </div>
+
+{# ------------------------------------------------- early check-in waiting #}
+{#- Asked for today or tomorrow and nobody has answered: the room is being
+    made up on a guess, so it is said before the list. -#}
+{% if d.early_waiting %}
+<div class="detail-card bk-alert">
+  <h3>Early check-in not answered</h3>
+  {% for e in d.early_waiting %}
+  <p><strong>{{ e.guest_name }}</strong> · {{ e.room_name }} · {{ 'today' if e.arrival_date == d.day.isoformat() else 'tomorrow' }}
+    <span class="upload-hint">· they asked <q>{{ e.asked_words }}</q></span>
+    <a href="{{ e.link }}#early-checkin" class="btn-mini">Answer it</a></p>
+  {% endfor %}
+</div>
+{% endif %}
 
 {# ------------------------------------------------------------ arriving #}
 <h2 class="section-heading" id="arriving">Arriving today{% if d.arriving %} — {{ d.arriving|length }}{% endif %}</h2>
@@ -96,7 +113,8 @@
       {#- The time said as the arrivals sheet says it, and a missing one in words:
           a dash in a column called Expected read as nobody expected. -#}
       {% set w = arrival_words(x.estimated_arrival_time) %}
-      <td data-label="Expected">{% if w.time %}<span>about {{ w.time }}{% if w.early %} <span class="when-line__early">· before check-in at {{ check_in_time }}</span>{% endif %}</span>{% else %}<span class="when-line is-missing"><strong>not given</strong></span>{% endif %}</td>
+      <td data-label="Expected">{% if w.time %}<span>about {{ w.time }}{% if w.early and not x.early %} <span class="when-line__early">· before check-in at {{ check_in_time }}</span>{% endif %}</span>{% else %}<span class="when-line is-missing"><strong>not given</strong></span>{% endif %}
+        {%- if x.early %} {{ early_mark(x.early) }}{% endif %}</td>
       <td data-label="Stay"><span>{{ x.party_size or '?' }} guest{{ '' if x.party_size == 1 else 's' }}</span><span class="cell-note">until {{ x.departure_date|date_short }}</span></td>
       <td class="num" data-label="Owed">{% if x.kind == 'channel' %}<span class="cell-note">paid to Booking.com</span>{% elif x.owed %}<strong class="owed-flag">{{ x.owed|money }}</strong>{% else %}<span class="bk-settled">settled</span>{% endif %}</td>
       <td>

@@ -1011,6 +1011,31 @@ FR = {
     "My Hours": "Mes heures",
     "When you cannot work": "Quand vous ne pouvez pas travailler",
     "A stretch of days you cannot do, like a course or a family visit?": "Plusieurs jours où vous ne pouvez pas venir, pour une formation ou une visite de famille ?",
+    # Early check-in on the guest's booking page, 28 November 2026.
+    'Early check-in':
+        'Arrivée anticipée',
+    'Agreed: your room will be ready for you from {time} on the day you arrive.':
+        'C’est entendu : votre chambre sera prête à partir de {time} le jour de votre arrivée.',
+    'We are sorry: we cannot have your room ready early this time. It will be ready for you from {time}.':
+        'Nous sommes désolés : nous ne pouvons pas préparer votre chambre plus tôt cette fois-ci. Elle sera prête à partir de {time}.',
+    'You have asked to check in early. We will write to you once we know whether your room can be ready.':
+        'Vous avez demandé une arrivée anticipée. Nous vous écrirons dès que nous saurons si votre chambre peut être prête.',
+    'I no longer need it':
+        'Je n’en ai plus besoin',
+    'Check-in is from {time}. Arriving earlier? Ask, and we will do our best.':
+        'L’arrivée se fait à partir de {time}. Vous arrivez plus tôt ? Demandez-le, et nous ferons de notre mieux.',
+    'When would you like to arrive?':
+        'À quelle heure aimeriez-vous arriver ?',
+    'e.g. around midday':
+        'par ex. vers midi',
+    'Ask for an early check-in':
+        'Demander une arrivée anticipée',
+    'We have noted that you no longer need an early check-in.':
+        'Nous avons noté que vous n’avez plus besoin d’une arrivée anticipée.',
+    'Thank you. We will write to you once we know whether your room can be ready early.':
+        'Merci. Nous vous écrirons dès que nous saurons si votre chambre peut être prête plus tôt.',
+    'Your early check-in is already agreed.':
+        'Votre arrivée anticipée est déjà acceptée.',
     # Owner or staff, on a person's page (28 Nov 2026).
     'What they can open': "Ce qu'ils peuvent ouvrir",
     '{name} is an owner: every page, every profile, pay and the owner home, the same as you.': "{name} est propriétaire : chaque page, chaque profil, la paie et l'accueil du propriétaire, comme vous.",
@@ -1875,6 +1900,31 @@ ES = {
     "My Hours": "Mis horas",
     "When you cannot work": "Cuándo no puede trabajar",
     "A stretch of days you cannot do, like a course or a family visit?": "¿Varios días que no puede venir, por un curso o una visita familiar?",
+    # Early check-in on the guest's booking page, 28 November 2026.
+    'Early check-in':
+        'Entrada anticipada',
+    'Agreed: your room will be ready for you from {time} on the day you arrive.':
+        'De acuerdo: su habitación estará lista a partir de las {time} el día de su llegada.',
+    'We are sorry: we cannot have your room ready early this time. It will be ready for you from {time}.':
+        'Lo sentimos: esta vez no podemos tener su habitación lista antes. Estará lista a partir de las {time}.',
+    'You have asked to check in early. We will write to you once we know whether your room can be ready.':
+        'Ha solicitado una entrada anticipada. Le escribiremos en cuanto sepamos si su habitación puede estar lista.',
+    'I no longer need it':
+        'Ya no la necesito',
+    'Check-in is from {time}. Arriving earlier? Ask, and we will do our best.':
+        'La entrada es a partir de las {time}. ¿Llega antes? Pídalo y haremos lo posible.',
+    'When would you like to arrive?':
+        '¿A qué hora le gustaría llegar?',
+    'e.g. around midday':
+        'p. ej. hacia el mediodía',
+    'Ask for an early check-in':
+        'Solicitar una entrada anticipada',
+    'We have noted that you no longer need an early check-in.':
+        'Hemos tomado nota de que ya no necesita una entrada anticipada.',
+    'Thank you. We will write to you once we know whether your room can be ready early.':
+        'Gracias. Le escribiremos en cuanto sepamos si su habitación puede estar lista antes.',
+    'Your early check-in is already agreed.':
+        'Su entrada anticipada ya está confirmada.',
     # Owner or staff, on a person's page (28 Nov 2026).
     'What they can open': 'Lo que pueden abrir',
     '{name} is an owner: every page, every profile, pay and the owner home, the same as you.': '{name} es propietario: todas las páginas, todos los perfiles, la nómina y el inicio del propietario, igual que usted.',

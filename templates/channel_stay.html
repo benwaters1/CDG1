@@ -26,6 +26,11 @@
   </div>
 </div>
 
+{% from "_early_checkin.html" import panel as early_panel with context %}
+{#- Their online check-in offers early check-in, so it is asked and answered
+    here, like a stay of the house's own. -#}
+{{ early_panel(early, 'channel') }}
+
 <div class="cs-grid">
   {# ------------------------------------------------ online check-in #}
   <section class="detail-card">

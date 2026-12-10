@@ -181,7 +181,7 @@
 {% endif %}
 {{ payment_safety() }}
 
-<div class="g-mb-card" style="margin-top:var(--s4);">
+<div class="g-mb-card" id="arrival" style="margin-top:var(--s4);">
   <h2 class="g-panel__h">{{ t('Estimated arrival time') }}</h2>
   <p class="g-hint">{{ t("Let us know roughly when to expect you, so someone is there to meet you.") }}</p>
   <p class="g-hint">Pack lightly: every bedroom is reached by stairs, and there is no lift.</p>
@@ -194,6 +194,42 @@
     </div>
     <button type="submit" class="g-btn g-btn--sm">{{ t('Save') }}</button>
   </form>
+  {#- EARLY CHECK-IN (28 November 2026): asked for in words from here, or by
+      choosing an early arrival on the forms, and the house's answer said back.
+      The public pages promise it "on request ... we will do our best"; nothing
+      here promises more, and nothing is answered from here. -#}
+  {% if booking['status'] in ('pending', 'confirmed') %}
+  {% set ec = early_checkin if early_checkin and early_checkin.state != 'withdrawn' else None %}
+  <div class="g-mb-early" style="margin-top:var(--s3);">
+    <h3 class="g-eyebrow">{{ t('Early check-in') }}</h3>
+    {% if ec and ec.state == 'approved' %}
+    <p>{{ t('Agreed: your room will be ready for you from {time} on the day you arrive.', time=guest_clock(ec.agreed_time)) }}</p>
+    {% elif ec and ec.state == 'declined' %}
+    <p>{{ t('We are sorry: we cannot have your room ready early this time. It will be ready for you from {time}.', time=guest_clock(check_in_time)) }}</p>
+    {% elif ec %}
+    <p>{{ t('You have asked to check in early. We will write to you once we know whether your room can be ready.') }}</p>
+    {% endif %}
+    {% if ec and ec.state in ('asked', 'approved') %}
+    <form method="post" style="margin-top:var(--s2);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="early_checkin">
+      <input type="hidden" name="withdraw" value="1">
+      <button type="submit" class="g-btn g-btn--sm">{{ t('I no longer need it') }}</button>
+    </form>
+    {% elif not ec %}
+    <p class="g-hint">{{ t('Check-in is from {time}. Arriving earlier? Ask, and we will do our best.', time=guest_clock(check_in_time)) }}</p>
+    <form method="post" class="g-row" style="margin-top:var(--s2);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="early_checkin">
+      <div style="flex:1 1 200px;">
+        <label for="mb_early_words">{{ t('When would you like to arrive?') }}</label>
+        <input type="text" id="mb_early_words" name="early_words" maxlength="80" placeholder="{{ t('e.g. around midday') }}">
+      </div>
+      <button type="submit" class="g-btn g-btn--sm">{{ t('Ask for an early check-in') }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 
 <div class="g-mb-card" style="margin-top:var(--s4);">

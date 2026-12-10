@@ -14,10 +14,15 @@
     one said as a guess, or "not given" in words -- and the house's check-in
     hour beside it, never in its place. A time before check-in says so, since
     the room may not be ready. -#}
-{% macro arrival_line(w, house=True) -%}
+{#- `early` is the stay's early check-in request, where there is one: an
+    agreed hour is said in place of "before check-in", since the room is then
+    meant to be ready; one still asked says nobody has answered. -#}
+{% macro arrival_line(w, house=True, early=None) -%}
 <span class="when-line{% if w.missing %} is-missing{% endif %}"><strong>{{ w.text }}</strong>
   {%- if w.source %} <span class="when-line__src">({{ w.source }})</span>{% endif %}
-  {%- if w.early %} <span class="when-line__early">· before check-in at {{ check_in_time }}</span>
+  {%- if early and early.approved %} <span class="when-line__early is-agreed">· early check-in agreed, room ready from {{ early.agreed_time }}</span>
+  {%- elif early and early.waiting %} <span class="when-line__early">· early check-in asked, not answered yet</span>
+  {%- elif w.early %} <span class="when-line__early">· before check-in at {{ check_in_time }}</span>
   {%- elif house %} <span class="when-line__house">· check-in from {{ check_in_time }}</span>{% endif %}</span>
 {%- endmacro %}
 
