@@ -1099,7 +1099,8 @@ or several to a page). Each file can be up to fifteen megabytes.
   house's mailboxes does not apply to files. That is why the first way is the
   cleaner one: the inbox reader stays mail-only, and the file key does one job.
   On the receipts page, under *Where they go*, say whose OneDrive (the accounts
-  address by default) and the folder.
+  address by default) and the folder. **Check with Microsoft** on the same page
+  then says whether Files.ReadWrite.All is granted and that OneDrive opens.
 
 Nothing is needed for the bank lines themselves: they are read from Pennylane
 every hour (Management → Automation, "Read the bank lines from Pennylane"),
@@ -1202,6 +1203,12 @@ the app's own, or from a guest.
    ```powershell
    Add-DistributionGroupMember -Identity "GudanesInboxScanMailboxes" -Member accounts@chateaugudanes.com
    ```
+
+**Then check it took.** On the Receipts page, under *What is connected*,
+press **Check with Microsoft**. It asks Microsoft there and then, with a new
+token so a grant made a minute ago counts, whether each permission is granted
+and each inbox opens, and says the step for anything that is not. It only
+reads. Then tick the reader on under the settings.
 
 If tagging is refused, the inbox page and Management → Automation say so,
 and name the permission that is missing. The invoices are still taken in.

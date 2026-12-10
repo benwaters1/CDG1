@@ -209,13 +209,14 @@ PROBE = """<script>
     dt.items.add(file); input.files = dt.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
+  function shown(el) { return getComputedStyle(el).display !== "none"; }
   function seen() {
     var card = document.getElementById("checked"), re = document.getElementById("retake");
     return {
-      checked: !card.hidden, head: document.getElementById("checked-head").textContent,
+      checked: shown(card), head: document.getElementById("checked-head").textContent,
       again: document.getElementById("checked-again").textContent,
       checkedImg: document.getElementById("checked-img").getAttribute("src") || "",
-      retake: !re.hidden, retakeHead: document.getElementById("retake-head").textContent,
+      retake: shown(re), retakeHead: document.getElementById("retake-head").textContent,
       retakeWhich: document.getElementById("retake-which").textContent,
       retakeImg: document.getElementById("retake-img").hidden ? "" :
         document.getElementById("retake-img").getAttribute("src"),
@@ -250,6 +251,9 @@ PROBE = """<script>
       out.steps.houseSays = seen();
       document.getElementById("retake-go").click();
       take(f["sharp-a4"]); await wait(2500); out.steps.retaken = seen();
+      take(f.dark); await wait(2500); out.steps.oneAtATime = seen();
+      document.getElementById("checked-send").click(); await wait(2500);
+      out.steps.backAgain = seen();
     } catch (e) { out.crash = String(e && e.stack || e); }
     out.errors = window.__errors;
     var pre = document.createElement("pre"); pre.id = "result";
@@ -496,6 +500,15 @@ def _run(s, workdir):
     s.check("taking it again sends the new one in place of that one",
             len(rt["posts"]) == 4 and rt["posts"][3]["replaces"] == "501",
             detail=json.dumps(rt["posts"][-1:]))
+    s.check("and the card moves on to the other, as the only one now",
+            rt["retake"] and rt["retakeHead"] == "Could not read that one"
+            and rt["retakeImg"] == "t502.jpg", detail=json.dumps(rt)[:300])
+    o, back = st["oneAtATime"], st["backAgain"]
+    s.check("one card at a time: a photograph just taken comes before an earlier one",
+            o["checked"] and not o["retake"], detail=f"{o['checked']} {o['retake']}")
+    s.check("and the earlier one comes back once it is dealt with",
+            not back["checked"] and back["retake"] and len(back["posts"]) == 5,
+            detail=f"{back['checked']} {back['retake']} {len(back['posts'])}")
 
     with open(flow_page, "w", encoding="utf-8") as fh:
         fh.write(flow.replace(PROBE.replace("NAMES", json.dumps(sorted(images))), """<script>

@@ -85,6 +85,9 @@
     font: inherit; font-size: 18px; color: var(--ink); background: #fff;
     border: 2px solid #e7b8aa; border-radius: 14px; cursor: pointer; }
   .retake-card .which { display: block; margin-top: 6px; font-size: 16px; color: var(--soft); }
+  /* One card at a time: the photograph just taken comes first, and the house's
+     word on an earlier one waits until it is dealt with. */
+  body.checking #retake { display: none !important; }
   h2 { font-size: 17px; font-weight: 600; color: var(--soft); margin: 22px 0 8px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: 12px; padding: 12px 0;
@@ -521,6 +524,7 @@
   };
   function showChecked() {
     var card = document.getElementById("checked"), h = held[0];
+    document.body.classList.toggle("checking", !!h);
     if (!h) { card.hidden = true; return; }
     var words = CHECKED[h.check.verdict] || CHECKED.blurred;
     document.getElementById("checked-img").src = h.thumb;
