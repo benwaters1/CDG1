@@ -9606,6 +9606,21 @@ def init_db():
         # what real photographs do.
         ("receipt_snaps_phone_check",
          "ALTER TABLE receipt_snaps ADD COLUMN phone_check TEXT"),
+        # How a shop appears on the bank, learned from the line the owner
+        # picked for one of its receipts (10 Dec 2026): "CB DISTRIB ARIEG
+        # 03/12" is Carrefour Market, though no word of the one is in the
+        # other. bank_words are the label's own words, space-separated, as
+        # receipt_bank_name_words gives them. receipt_learn_bank_name.
+        ("receipt_bank_names_table",
+         """CREATE TABLE IF NOT EXISTS receipt_bank_names (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                vendor TEXT NOT NULL,
+                vendor_vat TEXT,
+                bank_words TEXT NOT NULL,
+                learned_from_snap_id INTEGER REFERENCES receipt_snaps(id) ON DELETE SET NULL,
+                learned_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                learned_at TEXT NOT NULL,
+                UNIQUE (vendor, bank_words))"""),
         ("receipt_snaps_by_mail",
          "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_mail ON receipt_snaps(mail_box, mail_id)"),
         # A bill read from the receipts is an expense, so every page that
@@ -11622,7 +11637,7 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
                  "admin_receipts_mail_now", "admin_receipts_inbox",
-                 "admin_receipts_microsoft_check")
+                 "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
@@ -110303,6 +110318,70 @@ def receipt_name_matches(shop, label):
         len(w) >= 5 and w in " ".join(mine) for w in theirs)
 
 
+# Card-machine and payment companies whose name heads the bank line for many
+# different shops: "SUMUP *BOULANGERIE MARTIN". Never learned as a shop's
+# name, or every SumUp payment of the same amount would be taken as that shop.
+RECEIPT_BANK_PROCESSORS = {
+    "SUMUP", "ZETTLE", "IZETTLE", "PAYPAL", "STRIPE", "SQUARE", "LYDIA", "PAYPLUG",
+    "WORLDLINE", "INGENICO", "NEPTING", "MOLLIE", "ADYEN", "PAYZEN", "SYSTEMPAY",
+    "MONETICO", "LYRA", "HELLOASSO", "VIVA", "WALLET", "APPLE", "GOOGLE", "PAY",
+}
+
+
+def receipt_bank_name_words(label):
+    """The words of a bank label that say which shop it was: _receipt_words
+    without the payment companies that head lines for many shops, and without
+    any word with a figure in it -- a date, a card number, a mandate or
+    invoice reference -- since those change from one payment to the next."""
+    plain = " ".join(t for t in (label or "").split() if not re.search(r"\d", t))
+    return [w for w in _receipt_words(plain) if w not in RECEIPT_BANK_PROCESSORS]
+
+
+def receipt_learn_bank_name(conn, snap, label, user_id=None):
+    """Remember how this receipt's shop appears on the bank, from the line the
+    owner picked for it. Returns the words learned, or None when there is
+    nothing to learn: the label names the shop already, or has no word that
+    could only be this shop's.
+
+    Every receipt from the same shop still waiting for its bank line is looked
+    at again at once, since one of them may now match by itself.
+    """
+    if not (snap["vendor"] or "").strip() or receipt_name_matches(snap["vendor"], label):
+        return None
+    words = receipt_bank_name_words(label)
+    if not any(len(w) >= 4 for w in words):
+        return None
+    said = " ".join(words)
+    conn.execute(
+        """INSERT OR IGNORE INTO receipt_bank_names (vendor, vendor_vat, bank_words,
+               learned_from_snap_id, learned_by_user_id, learned_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (snap["vendor"].strip()[:80], snap["vendor_vat"], said, snap["id"], user_id,
+         datetime.now(timezone.utc).isoformat()))
+    waiting = conn.execute(
+        """SELECT * FROM receipt_snaps WHERE id != ? AND bank_txn_id IS NULL
+             AND pl_sent_at IS NULL AND set_aside_at IS NULL""", (snap["id"],)).fetchall()
+    for other in waiting:
+        if receipt_same_supplier(other, snap):
+            conn.execute("UPDATE receipt_snaps SET bank_looked_at = NULL WHERE id = ?",
+                         (other["id"],))
+    return said
+
+
+def receipt_bank_names_for(conn, snap):
+    """The bank wordings learned for this receipt's shop, each a list of words."""
+    return [row["bank_words"].split()
+            for row in conn.execute("SELECT * FROM receipt_bank_names").fetchall()
+            if receipt_same_supplier(row, snap)]
+
+
+def receipt_label_learned(learned, label):
+    """Whether a bank label carries every word of one wording learned for the
+    shop. Every word, so a branch in another town is not taken for it."""
+    words = set(receipt_bank_name_words(label))
+    return any(ws and all(w in words for w in ws) for ws in learned)
+
+
 def receipt_bank_candidates(conn, snap, *, wider=False):
     """The bank lines this receipt could be, best first.
 
@@ -110340,11 +110419,14 @@ def receipt_bank_candidates(conn, snap, *, wider=False):
          float(total), float(snap["amount_due"] or total), currency, currency,
          snap["id"])).fetchall()
     out = []
+    # Read once: how the owner's picks say this shop appears on the bank.
+    learned = receipt_bank_names_for(conn, snap) if rows else []
     for t in rows:
         t_day = parse_date(t["txn_date"] or "")
         out.append({"row": t, "id": t["id"], "date": t["txn_date"], "label": t["label"],
                     "amount": t["amount"], "needs": bool(t["attachment_required"]),
-                    "named": receipt_name_matches(snap["vendor"], t["label"]),
+                    "named": (receipt_name_matches(snap["vendor"], t["label"])
+                              or receipt_label_learned(learned, t["label"])),
                     "days": (t_day - day).days if t_day else 99,
                     # Money going out is negative on a bank feed. A refund of
                     # the same amount is the commonest look-alike, so it sorts
@@ -113088,12 +113170,15 @@ def admin_receipts():
     except ValueError:
         ms_check = []
     ms_checked_at = receipt_setting(conn, "receipts_ms_checked_at")
+    bank_names = conn.execute(
+        "SELECT * FROM receipt_bank_names ORDER BY vendor COLLATE NOCASE, bank_words").fetchall()
     email_default = house_address_for(conn, "accounts")
     conn.close()
     return render_template(
         "admin_receipts.html", lv=lv, rows=lv["rows"], links=links, overview=overview,
         setup=setup, settings=settings, graph_on=graph_enabled(),
         source_words=RECEIPT_SOURCE_WORDS, ms_check=ms_check, ms_checked_at=ms_checked_at,
+        bank_names=bank_names,
         ms_on=graph_enabled() or onedrive_configured(),
         email_default=email_default, pennylane_on=pennylane_configured(),
         since_default=date(house_today().year - 1, 1, 1).isoformat())
@@ -113286,11 +113371,38 @@ def admin_receipt_bank(snap_id):
     line = offered[wanted]
     log_audit(conn, "receipt_bank_line_chosen", f"receipt #{snap_id}",
               f"bank line {wanted}: {line['label']} {line['date']}")
+    learned = receipt_learn_bank_name(conn, row, line["label"] or "",
+                                      user["id"] if user else None)
+    if learned:
+        log_audit(conn, "receipt_bank_name_learned", f"receipt #{snap_id}",
+                  f"{row['vendor']} = bank lines reading {learned}")
     conn.commit()
     conn.close()
     wake_receipt_worker()
-    flash("Chosen. It goes to Pennylane, matched to that line, in a moment.", "success")
+    flash("Chosen. It goes to Pennylane, matched to that line, in a moment."
+          + (f" From now on a bank line reading “{learned}” is taken as {row['vendor']}’s, "
+             "so its next receipt matches by itself." if learned else ""), "success")
     return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/bank-names/<int:name_id>/forget", methods=["POST"])
+@owner_required
+def admin_receipt_bank_name_forget(name_id):
+    """Undo a wording learned from a pick: a wrong pick should not go on
+    matching the wrong receipts."""
+    conn = get_db()
+    row = conn.execute("SELECT * FROM receipt_bank_names WHERE id = ?", (name_id,)).fetchone()
+    if row is None:
+        conn.close()
+        abort(404)
+    conn.execute("DELETE FROM receipt_bank_names WHERE id = ?", (name_id,))
+    log_audit(conn, "receipt_bank_name_forgotten", f"bank name #{name_id}",
+              f"{row['vendor']} = bank lines reading {row['bank_words']}")
+    conn.commit()
+    conn.close()
+    flash(f"Forgotten: a bank line reading “{row['bank_words']}” is no longer taken as "
+          f"{row['vendor']}’s.", "success")
+    return redirect(url_for("admin_receipts") + "#bank-names")
 
 
 @app.route("/admin/receipts/<int:snap_id>/no-bank-line", methods=["POST"])
