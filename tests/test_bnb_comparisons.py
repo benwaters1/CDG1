@@ -16,6 +16,10 @@ retreat its gourmet chefs, every meal, and drinks included. The night never
 offers a dinner, whatever the dining switch says, since there is no chef.
 "Gourmet chefs on site" is the owner's own phrase: the site's rule is the
 château, never the house (second review, 9 Nov).
+9 Dec 2026 (the owner's brief on the retreats' food): the retreat's column and
+the table's row say it in the brief's words, "the château's own cuisine at every
+meal ... with wine, cocktails and crémant included" and "Cuisine du terroir, by
+the château's chefs". The notice before a night keeps its gourmet chefs.
 """
 import re
 
@@ -87,8 +91,9 @@ def run():
                         "Lunch and dinner at the restaurants nearby, which we are happy to book for you" in _flat(stay)
                         and "unavailable" not in stay.lower() and _linked(stay_html), detail=stay[:200])
                 s.check(f"{path}: and no dinner offered to it", not STAY_OFFERS_DINNER.search(stay), detail=stay[:240])
-                s.check(f"{path}: the retreat has the gourmet chefs, every meal, and drinks included",
-                        "gourmet chefs" in retreat and "every meal, and drinks included" in retreat, detail=retreat[:200])
+                s.check(f"{path}: the retreat has the château's own cuisine at every meal, drinks included",
+                        "The château’s own cuisine at every meal" in retreat
+                        and "with wine, cocktails and crémant included" in retreat, detail=retreat[:200])
 
             table = _block(pages["/workshops"], 'id="compare"', "</section>")
             # 29 Nov 2026 (copy polish): the line above the table says it once, "every meal from the château's chefs".
@@ -101,8 +106,9 @@ def run():
                     bool(meals) and _flat(visible_text(meals.group(1))).strip() == "At restaurants nearby; we book for you"
                     and _linked(meals.group(1)) and "Every meal, and drinks included" in meals.group(2),
                     detail=meals.group(0)[:240] if meals else "no row")
-            chefs = re.search(r'<th scope="row">Gourmet chefs on site</th><td>(.*?)</td><td class="g-vs__full">(.*?)</td>', table, re.S)
-            s.check("/workshops: gourmet chefs on site, not with a night; with a retreat",
+            chefs = re.search(r'<th scope="row">Cuisine du terroir, by the château’s chefs</th><td>(.*?)</td>'
+                              r'<td class="g-vs__full">(.*?)</td>', table, re.S)
+            s.check("/workshops: cuisine du terroir by the château's chefs, not with a night; with a retreat",
                     bool(chefs) and "Not included" in chefs.group(1) and "Included" in chefs.group(2),
                     detail=chefs.group(0)[:200] if chefs else "no row")
             s.check("/workshops: the night offers no dinner", not STAY_OFFERS_DINNER.search(visible_text(table)))

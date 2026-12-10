@@ -120,13 +120,20 @@ KNOWN_LONG = {
     # 26 Nov 2026: the bathrooms in two rows, four more of the owner's photographs ("i want more bathroom photos").
     # 26 Nov 2026, later: +300, the morning class drawn upright at last, not a 150px strip (the same fault as
     # /restoration's prints above); measured 16,135.
-    "/workshops": 16200,   # 24 Nov evening, was 15,100: the footer's two new links; measured 15,125 merged.
+    # 9 Dec 2026: +1,100. Cuisine du Terroir in The Table's place (the owner's brief and mock-up, "a real marketing
+    # tool"): the larger section, its larder, strip, apéritif, folded menu and two guests; measured 17,216.
+    "/workshops": 17300,   # 24 Nov evening, was 15,100: the footer's two new links; measured 15,125 merged.
     # 25 Nov, was 15,300: the engraving at the foot at its real height (see LONG_BUDGET); measured 15,339.
     # 24 Nov, late, was 15,200: fresh seed 15,222, house copy 15,125.
-    "/workshops/<id>": 11900,
+    # 9 Dec 2026: +2,500, the same section on every retreat's page, which had no food section before (the owner's
+    # brief puts it on every retreat's page, before the dates); measured 14,311 on Seven Starry Nights, the longest.
+    "/workshops/<id>": 14400,
     "/history": 9900,
     # 24 Nov 2026: "/book/<id>" came off. The room page puts its form first, with the photograph beside the room's
     # name rather than across the page over it (test_book_form_first): 8,727px, under the budget.
+    # 9 Dec 2026: back on, for Daniel's word on the breakfast under With the Room (the owner's brief, "In our guests'
+    # own words"); measured 9,123 to 9,250 on a fresh seed. 9,400 leaves the house copy's longer rooms some room.
+    "/book/<id>": 9400,
 }
 
 

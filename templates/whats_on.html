@@ -452,10 +452,28 @@
   <p class="g-fr">Dîner à côté <span class="g-fr__en">Dinner nearby</span></p>
   <h2 class="g-place">Dinner Nearby</h2>
   <p class="g-p">A night&rsquo;s stay includes breakfast at the château. For dinner, Les Cabannes lies just down the hill, about 500 metres away, with a table for every kind of evening.</p>
-  <div class="g-key">
+  {#- 9 Dec 2026 (owner's brief, the retreats' food): the two tables the retreats dine at, moved here from the retreat
+      pages ("good for the nightly stay"), in one ivory panel with a gold line down its side: each its drawing, its kind
+      of table, its name and one line. The address stays beneath the name, so a guest can find it. The pizzeria and the
+      bar stay plain lines beneath. -#}
+  <div class="g-dine">
+    {%- for kind, kicker, name, where, text in [
+      ('cloche', 'La table gastronomique', 'Maison Beaucoup', ('Les Cabannes · 73 rue Principale', ', beside the church'), 'A menu that follows the seasons and changes every week, served in three intimate rooms of a nineteenth-century presbytery.'),
+      ('bbq', 'La table de la ferme', 'La Maison Lacube', ('Les Cabannes · 3 place des Platanes', ''), 'A farming family’s own Gascon beef and pork, cooked over the grill in their house on the village square. Recommended by Gault &amp; Millau.')] %}
+    <div class="g-dine__i">
+      {{ illus(kind, 'g-dine__ill') }}
+      <div class="g-dine__b">
+        <p class="g-dine__k" lang="fr" translate="no">{{ kicker }}</p>
+        {#- The names and the street are the same in every language, so only "beside the church" is translated. -#}
+        <h3 class="g-dine__h" translate="no">{{ name }}</h3>
+        <p class="g-dine__w"><span class="g-dine__wl" translate="no">{{ where[0] }}</span>{{ where[1] }}</p>
+        <p class="g-dine__p">{{ text|safe }}</p>
+      </div>
+    </div>
+    {%- endfor %}
+  </div>
+  <div class="g-key g-dine__more">
     {%- for name, where, text in [
-      ('Maison Beaucoup', 'Les Cabannes · 73 rue Principale, beside the church', 'The finer table. Franck, who ran Beaucoup in Toulouse for eighteen years, and his partner Luc have turned a nineteenth-century presbytery into three intimate dining rooms, where the menu follows the seasons and changes every week.'),
-      ('La Maison Lacube', 'Les Cabannes · 3 place des Platanes', 'Much loved, and known for its grills. A farming family cooks their own Gascon black beef and pork in their home on the square, with the produce of some forty Ariège farms. Recommended by the Routard, the Petit Futé and Gault & Millau.'),
       ('Le Petit En Cas', 'Les Cabannes · 12 place des Platanes', 'A small, family-run pizzeria on the village square, for an easy evening.'),
       ('The local bar', 'Les Cabannes', 'A glass before dinner, among the people of the valley.')] %}
     <div class="g-key__i">

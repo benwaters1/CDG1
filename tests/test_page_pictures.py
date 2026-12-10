@@ -51,8 +51,10 @@ PAGES = {
     "/workshops": [
         ("each retreat's photograph under an arched top", r'class="g-wscard__arch"', 1),
         ("a day at Gudanes, down a timeline, swapping sides", r'class="g-day g-day--alt"', 1),
-        ("The Table: a collage of four", r'class="g-mos g-mos--lead g-mos--4 ', 1),
-        ("and a slider of the rest", r'aria-label="The Table"', 1),
+        # 9 Dec 2026 (the owner: "i dont want it to be called the table"): Cuisine du Terroir takes The Table's place,
+        # its kitchen bench and starter framed together, and a strip of plates to swipe. test_cuisine_terroir holds the rest.
+        ("Cuisine du Terroir: the kitchen bench, with the starter set over it", r'<figure class="g-ct__main">.*?<figure class="g-ct__inset">', 1),
+        ("and a strip of plates to swipe", r'class="g-ct__reel"', 1),
     ],
     "/book": [
         ("the rooms: each card its words beside its photographs, sides alternating", r'class="g-cards g-cards--split"', 1),

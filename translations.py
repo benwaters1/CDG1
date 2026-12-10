@@ -1047,6 +1047,112 @@ FR = {
     'What each level opens': 'Ce que chaque niveau ouvre',
     'Make them an owner': 'En faire un propriétaire',
     'owner': 'propriétaire',
+    # 9 Dec 2026 (owner's brief, the retreats' food): every line Cuisine du Terroir
+    # adds or changes, on the retreat pages and /workshops, What's On's two tables,
+    # the days, and what is included. The section's French (its labels, the
+    # larder's names, the captions, the menu's dishes) stays French on every page,
+    # held by translate="no"; its English glosses are left alone, as every gloss
+    # is. A line with French in italics is the words either side of them.
+    'Gourmet French cooking from the garden, the markets and the farms of the Ariège, with every meal of it included':
+        'Une cuisine française gastronomique, du potager, des marchés et des fermes de l’Ariège, chaque repas compris',
+    'Food is one of the great pleasures of a retreat at Gudanes, and every meal at the château is cooked here, in its own kitchens, by its own chefs. They cook in the classic French way, from what the valley gives: herbs and vegetables gathered from the kitchen garden, trout from the farm beside the château, and cheeses, charcuterie and fruit from the markets of the Ariège.':
+        'La table est l’un des grands plaisirs d’un séjour à Gudanes, et chaque repas au château est préparé ici, dans ses propres cuisines, par ses propres chefs. Ils cuisinent à la française, dans la tradition, avec ce que donne la vallée : les herbes et les légumes cueillis au potager, la truite de la ferme voisine du château, et les fromages, la charcuterie et les fruits des marchés de l’Ariège.',
+    'The day opens with baguettes and croissants from the village':
+        'La journée commence avec les baguettes et les croissants de la',
+    ', and luncheon is a long table carried out into the garden. As the light goes,':
+        ' du village, et le déjeuner se prend à une longue table dressée au jardin. À l’heure où le jour décline,',
+    '; then, on most evenings, several courses served by candlelight on old French china, with the wines of France and of the Ariège. On others,':
+        ' ; puis, la plupart des soirs, plusieurs plats servis aux chandelles dans la vieille porcelaine française, avec les vins de France et de l’Ariège. Les autres soirs, la',
+    'turns over the embers beneath the stars, or the day ends with a supper of everything you cooked yourselves.':
+        'grille sur la braise à la belle étoile, ou la journée s’achève par un souper de tout ce que vous avez cuisiné vous-mêmes.',
+    '. As the light goes,':
+        ' du village. À l’heure où le jour décline,',
+    'by the fire; then several courses served by candlelight on old French china, with the wines of France and of the Ariège.':
+        'au coin du feu ; puis plusieurs plats servis aux chandelles dans la vieille porcelaine française, avec les vins de France et de l’Ariège.',
+    'Every meal at the château, cooked in its own kitchens':
+        'Chaque repas au château, préparé dans ses propres cuisines',
+    'Herbs and vegetables from its own garden':
+        'Les herbes et les légumes de son propre potager',
+    'From the farms and markets of the Ariège':
+        'Des fermes et des marchés de l’Ariège',
+    'Every meal, every glass, every apéritif':
+        'Chaque repas, chaque verre, chaque apéritif',
+    'Herbs, salads and vegetables, gathered for the day’s table from the château’s own garden.':
+        'Herbes, salades et légumes, cueillis pour la table du jour dans le potager du château.',
+    'Trout from the farm beside the château, grilled over the embers on the terrace.':
+        'La truite de la ferme voisine du château, grillée sur la braise en terrasse.',
+    'Trout from the farm beside the château.':
+        'La truite de la ferme voisine du château.',
+    'Bethmale, the Ariège’s own mountain cheese, and the farmhouse cheeses of the valley.':
+        'Le bethmale, le fromage de montagne de l’Ariège, et les fromages fermiers de la vallée.',
+    'The South-West’s own sausage, coiled over the embers, with the saucisse de foie and charcuterie of the Ariège.':
+        'La saucisse du Sud-Ouest, enroulée sur la braise, avec la saucisse de foie et la charcuterie de l’Ariège.',
+    'Tarts, gâteaux and the desserts of every dinner, made by hand in the château’s own pastry kitchen.':
+        'Tartes, gâteaux et desserts de chaque dîner, faits à la main dans la pâtisserie du château.',
+    'Strawberries and berries at their peak, for tarts and the desserts of summer.':
+        'Fraises et fruits rouges au meilleur de leur saison, pour les tartes et les desserts de l’été.',
+    'Honey from Pyrenean hives, for the breakfast table.':
+        'Le miel des ruches pyrénéennes, pour la table du petit-déjeuner.',
+    'Wines of the Ariège, a local crémant, and the great wines of France.':
+        'Les vins de l’Ariège, un crémant de la région, et les grands vins de France.',
+    'As the mountains turn blue, everyone gathers in Le Bar or out on the terrace. A Kir Royale, a Lillet tonic, a coupe of crémant, or a cocktail shaken with the château’s own botanical syrups, and something just as lovely without alcohol for anyone not drinking.':
+        'À l’heure où les montagnes bleuissent, chacun se retrouve au Bar ou en terrasse. Un kir royal, un Lillet tonic, une coupe de crémant ou un cocktail préparé avec les sirops botaniques du château, et, pour qui ne boit pas, quelque chose d’aussi délicieux sans alcool.',
+    'As the mountains turn blue, everyone gathers in Le Bar. A Kir Royale, a Lillet tonic, a coupe of crémant, or a cocktail shaken with the château’s own botanical syrups, and something just as lovely without alcohol for anyone not drinking.':
+        'À l’heure où les montagnes bleuissent, chacun se retrouve au Bar. Un kir royal, un Lillet tonic, une coupe de crémant ou un cocktail préparé avec les sirops botaniques du château, et, pour qui ne boit pas, quelque chose d’aussi délicieux sans alcool.',
+    ': a sample dinner menu':
+        ' : un exemple de menu du dîner',
+    'One summer evening, by way of example. The menu is the chefs’ own, and follows the day and the season.':
+        'Un soir d’été, à titre d’exemple. Le menu est celui des chefs, et suit le jour et la saison.',
+    'Allergies and diets are designed into the menu from the start: tell us when you register, and the chefs cook for you as carefully as for everyone else.':
+        'Allergies et régimes sont pris en compte dès la conception du menu : dites-le-nous à l’inscription, et les chefs cuisinent pour vous avec autant de soin que pour tous les autres.',
+    'A retreat guest':
+        'Hôte d’un séjour',
+    'Three to seven nights at Gudanes, with every meal, every glass and every apéritif included.':
+        'De trois à sept nuits à Gudanes, chaque repas, chaque verre et chaque apéritif compris.',
+    'See the dates and reserve your place':
+        'Voir les dates et réserver votre place',
+    'A menu that follows the seasons and changes every week, served in three intimate rooms of a nineteenth-century presbytery.':
+        'Un menu qui suit les saisons et change chaque semaine, servi dans les trois salles intimes d’un presbytère du XIXe siècle.',
+    'A farming family’s own Gascon beef and pork, cooked over the grill in their house on the village square. Recommended by Gault & Millau.':
+        'Le bœuf gascon et le porc d’une famille d’éleveurs, cuits au grill dans leur maison sur la place du village. Recommandé par Gault & Millau.',
+    ', beside the church':
+        ', à côté de l’église',
+    'A tasting of the region’s wines in Le Bar':
+        'Une dégustation des vins de la région, au Bar',
+    'Dinner at Maison Beaucoup, in a nineteenth-century presbytery in the village':
+        'Le dîner à la Maison Beaucoup, dans un presbytère du XIXe siècle au village',
+    'Dinner at La Maison Lacube, a farming family’s table on the square':
+        'Le dîner à La Maison Lacube, la table d’une famille d’éleveurs sur la place',
+    'Lunch at a favourite table in Foix’s old town, then the castle':
+        'Le déjeuner à une table que nous aimons, dans la vieille ville de Foix, puis le château',
+    'Into the vast cave at Lombrives, then lunch at a favourite table in Ax':
+        'Dans l’immense grotte de Lombrives, puis le déjeuner à une table que nous aimons, à Ax',
+    'Several courses by candlelight, from the château’s kitchen garden':
+        'Plusieurs plats aux chandelles, venus du potager du château',
+    'The castle at Foix, then lunch at a favourite table below it':
+        'Le château de Foix, puis le déjeuner à une table que nous aimons, à ses pieds',
+    'Lunch at a favourite table in Foix, then a cooking class or the afternoon to yourself':
+        'Le déjeuner à une table que nous aimons, à Foix, puis un cours de cuisine ou l’après-midi rien qu’à vous',
+    'as the mountains turn blue, then several courses by candlelight':
+        'à l’heure où les montagnes bleuissent, puis plusieurs plats aux chandelles',
+    'A tasting of the region’s wines, then several courses by candlelight':
+        'Une dégustation des vins de la région, puis plusieurs plats aux chandelles',
+    'Several courses by candlelight, then a film':
+        'Plusieurs plats aux chandelles, puis un film',
+    ', then several courses by candlelight':
+        ', puis plusieurs plats aux chandelles',
+    'Several courses by candlelight':
+        'Plusieurs plats aux chandelles',
+    'Every meal from the château’s chefs: a French breakfast, a long luncheon, and dinners of several courses, from the kitchen garden, the markets and the farms of the Ariège':
+        'Chaque repas par les chefs du château : un petit-déjeuner à la française, un long déjeuner et des dîners de plusieurs plats, du potager, des marchés et des fermes de l’Ariège',
+    'Dinner out at Maison Beaucoup, the finer table of the valley, and at La Maison Lacube, a farming family’s table recommended by Gault & Millau':
+        'Des dîners à la Maison Beaucoup, la table la plus raffinée de la vallée, et à La Maison Lacube, la table d’une famille d’éleveurs recommandée par Gault & Millau',
+    'Lunch out at favourite tables in the old towns of Foix and Ax-les-Thermes':
+        'Des déjeuners à des tables que nous aimons, dans les vieilles villes de Foix et d’Ax-les-Thermes',
+    'The château’s own cuisine at every meal, from its garden and the markets and farms of the Ariège, with wine, cocktails and crémant included':
+        'La cuisine du château à chaque repas, de son potager, des marchés et des fermes de l’Ariège, vin, cocktails et crémant compris',
+    'Cuisine du terroir, by the château’s chefs':
+        'La cuisine du terroir, par les chefs du château',
 }
 
 ES = {
@@ -1936,6 +2042,112 @@ ES = {
     'What each level opens': 'Lo que abre cada nivel',
     'Make them an owner': 'Hacerle propietario',
     'owner': 'propietario',
+    # 9 Dec 2026 (owner's brief, the retreats' food): every line Cuisine du Terroir
+    # adds or changes, on the retreat pages and /workshops, What's On's two tables,
+    # the days, and what is included. The section's French (its labels, the
+    # larder's names, the captions, the menu's dishes) stays French on every page,
+    # held by translate="no"; its English glosses are left alone, as every gloss
+    # is. A line with French in italics is the words either side of them.
+    'Gourmet French cooking from the garden, the markets and the farms of the Ariège, with every meal of it included':
+        'Cocina francesa gastronómica del huerto, los mercados y las granjas del Ariège, con todas las comidas incluidas',
+    'Food is one of the great pleasures of a retreat at Gudanes, and every meal at the château is cooked here, in its own kitchens, by its own chefs. They cook in the classic French way, from what the valley gives: herbs and vegetables gathered from the kitchen garden, trout from the farm beside the château, and cheeses, charcuterie and fruit from the markets of the Ariège.':
+        'La comida es uno de los grandes placeres de un retiro en Gudanes, y cada comida del castillo se cocina aquí, en sus propias cocinas, por sus propios chefs. Cocinan a la manera clásica francesa, con lo que da el valle: hierbas y verduras recogidas en el huerto, trucha de la granja vecina al castillo, y quesos, embutidos y fruta de los mercados del Ariège.',
+    'The day opens with baguettes and croissants from the village':
+        'El día empieza con las baguettes y los cruasanes de la',
+    ', and luncheon is a long table carried out into the garden. As the light goes,':
+        ' del pueblo, y el almuerzo es una larga mesa llevada al jardín. Cuando cae la luz,',
+    '; then, on most evenings, several courses served by candlelight on old French china, with the wines of France and of the Ariège. On others,':
+        '; después, la mayoría de las noches, varios platos servidos a la luz de las velas en la antigua porcelana francesa, con los vinos de Francia y del Ariège. Otras noches, la',
+    'turns over the embers beneath the stars, or the day ends with a supper of everything you cooked yourselves.':
+        'se asa sobre las brasas bajo las estrellas, o el día termina con una cena de todo lo que ustedes mismos han cocinado.',
+    '. As the light goes,':
+        ' del pueblo. Cuando cae la luz,',
+    'by the fire; then several courses served by candlelight on old French china, with the wines of France and of the Ariège.':
+        'junto al fuego; después, varios platos servidos a la luz de las velas en la antigua porcelana francesa, con los vinos de Francia y del Ariège.',
+    'Every meal at the château, cooked in its own kitchens':
+        'Cada comida en el castillo, preparada en sus propias cocinas',
+    'Herbs and vegetables from its own garden':
+        'Hierbas y verduras de su propio huerto',
+    'From the farms and markets of the Ariège':
+        'De las granjas y los mercados del Ariège',
+    'Every meal, every glass, every apéritif':
+        'Cada comida, cada copa, cada aperitivo',
+    'Herbs, salads and vegetables, gathered for the day’s table from the château’s own garden.':
+        'Hierbas, ensaladas y verduras, recogidas para la mesa del día en el huerto del castillo.',
+    'Trout from the farm beside the château, grilled over the embers on the terrace.':
+        'Trucha de la granja vecina al castillo, asada sobre las brasas en la terraza.',
+    'Trout from the farm beside the château.':
+        'Trucha de la granja vecina al castillo.',
+    'Bethmale, the Ariège’s own mountain cheese, and the farmhouse cheeses of the valley.':
+        'El bethmale, el queso de montaña del Ariège, y los quesos de granja del valle.',
+    'The South-West’s own sausage, coiled over the embers, with the saucisse de foie and charcuterie of the Ariège.':
+        'La salchicha del Suroeste, enroscada sobre las brasas, con la saucisse de foie y los embutidos del Ariège.',
+    'Tarts, gâteaux and the desserts of every dinner, made by hand in the château’s own pastry kitchen.':
+        'Tartas, pasteles y los postres de cada cena, hechos a mano en el obrador del castillo.',
+    'Strawberries and berries at their peak, for tarts and the desserts of summer.':
+        'Fresas y frutos rojos en su mejor momento, para las tartas y los postres del verano.',
+    'Honey from Pyrenean hives, for the breakfast table.':
+        'Miel de colmenas pirenaicas, para la mesa del desayuno.',
+    'Wines of the Ariège, a local crémant, and the great wines of France.':
+        'Vinos del Ariège, un crémant de la zona y los grandes vinos de Francia.',
+    'As the mountains turn blue, everyone gathers in Le Bar or out on the terrace. A Kir Royale, a Lillet tonic, a coupe of crémant, or a cocktail shaken with the château’s own botanical syrups, and something just as lovely without alcohol for anyone not drinking.':
+        'Cuando las montañas se tiñen de azul, todos se reúnen en Le Bar o en la terraza. Un Kir Royale, un Lillet tonic, una copa de crémant o un cóctel preparado con los siropes botánicos del castillo, y algo igual de delicioso sin alcohol para quien no beba.',
+    'As the mountains turn blue, everyone gathers in Le Bar. A Kir Royale, a Lillet tonic, a coupe of crémant, or a cocktail shaken with the château’s own botanical syrups, and something just as lovely without alcohol for anyone not drinking.':
+        'Cuando las montañas se tiñen de azul, todos se reúnen en Le Bar. Un Kir Royale, un Lillet tonic, una copa de crémant o un cóctel preparado con los siropes botánicos del castillo, y algo igual de delicioso sin alcohol para quien no beba.',
+    ': a sample dinner menu':
+        ': un ejemplo de menú de cena',
+    'One summer evening, by way of example. The menu is the chefs’ own, and follows the day and the season.':
+        'Una noche de verano, a modo de ejemplo. El menú es de los chefs y sigue el día y la estación.',
+    'Allergies and diets are designed into the menu from the start: tell us when you register, and the chefs cook for you as carefully as for everyone else.':
+        'Las alergias y las dietas se tienen en cuenta desde el principio del menú: díganoslo al inscribirse y los chefs cocinarán para usted con el mismo cuidado que para todos los demás.',
+    'A retreat guest':
+        'Huésped de un retiro',
+    'Three to seven nights at Gudanes, with every meal, every glass and every apéritif included.':
+        'De tres a siete noches en Gudanes, con cada comida, cada copa y cada aperitivo incluidos.',
+    'See the dates and reserve your place':
+        'Ver las fechas y reservar su plaza',
+    'A menu that follows the seasons and changes every week, served in three intimate rooms of a nineteenth-century presbytery.':
+        'Un menú que sigue las estaciones y cambia cada semana, servido en tres salas íntimas de una antigua casa parroquial del siglo XIX.',
+    'A farming family’s own Gascon beef and pork, cooked over the grill in their house on the village square. Recommended by Gault & Millau.':
+        'La ternera gascona y el cerdo de una familia de ganaderos, hechos a la parrilla en su casa de la plaza del pueblo. Recomendado por Gault & Millau.',
+    ', beside the church':
+        ', junto a la iglesia',
+    'A tasting of the region’s wines in Le Bar':
+        'Una cata de vinos de la región en Le Bar',
+    'Dinner at Maison Beaucoup, in a nineteenth-century presbytery in the village':
+        'La cena en Maison Beaucoup, en una casa parroquial del siglo XIX en el pueblo',
+    'Dinner at La Maison Lacube, a farming family’s table on the square':
+        'La cena en La Maison Lacube, la mesa de una familia de ganaderos en la plaza',
+    'Lunch at a favourite table in Foix’s old town, then the castle':
+        'El almuerzo en una mesa favorita del casco antiguo de Foix, y luego el castillo',
+    'Into the vast cave at Lombrives, then lunch at a favourite table in Ax':
+        'La inmensa cueva de Lombrives y luego el almuerzo en una mesa favorita de Ax',
+    'Several courses by candlelight, from the château’s kitchen garden':
+        'Varios platos a la luz de las velas, del huerto del castillo',
+    'The castle at Foix, then lunch at a favourite table below it':
+        'El castillo de Foix, y luego el almuerzo en una mesa favorita a sus pies',
+    'Lunch at a favourite table in Foix, then a cooking class or the afternoon to yourself':
+        'El almuerzo en una mesa favorita de Foix y luego una clase de cocina o la tarde para usted',
+    'as the mountains turn blue, then several courses by candlelight':
+        'mientras las montañas se tiñen de azul, y luego varios platos a la luz de las velas',
+    'A tasting of the region’s wines, then several courses by candlelight':
+        'Una cata de vinos de la región y luego varios platos a la luz de las velas',
+    'Several courses by candlelight, then a film':
+        'Varios platos a la luz de las velas, y luego una película',
+    ', then several courses by candlelight':
+        ', y luego varios platos a la luz de las velas',
+    'Several courses by candlelight':
+        'Varios platos a la luz de las velas',
+    'Every meal from the château’s chefs: a French breakfast, a long luncheon, and dinners of several courses, from the kitchen garden, the markets and the farms of the Ariège':
+        'Cada comida de los chefs del castillo: un desayuno francés, un largo almuerzo y cenas de varios platos, del huerto, los mercados y las granjas del Ariège',
+    'Dinner out at Maison Beaucoup, the finer table of the valley, and at La Maison Lacube, a farming family’s table recommended by Gault & Millau':
+        'Cenas fuera en Maison Beaucoup, la mesa más refinada del valle, y en La Maison Lacube, la mesa de una familia de ganaderos recomendada por Gault & Millau',
+    'Lunch out at favourite tables in the old towns of Foix and Ax-les-Thermes':
+        'Almuerzos en mesas favoritas de los cascos antiguos de Foix y Ax-les-Thermes',
+    'The château’s own cuisine at every meal, from its garden and the markets and farms of the Ariège, with wine, cocktails and crémant included':
+        'La cocina del propio castillo en cada comida, de su huerto y de los mercados y granjas del Ariège, con vino, cócteles y crémant incluidos',
+    'Cuisine du terroir, by the château’s chefs':
+        'Cocina del terruño, de los chefs del castillo',
 }
 
 # The public pages' own prose, kept in its own file because it is 1,900
