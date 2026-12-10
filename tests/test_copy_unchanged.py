@@ -280,7 +280,11 @@ m = _harness.m
 # sentence added to what Anthropic reads: "Claude also reads the invoices our suppliers send to our accounts inbox",
 # and that a guest's email to it is left alone. The notice is a set of claims about the code (test_privacy), and
 # the code now reads that inbox. Was: "41b81e6"
-COPY_BASE = "de9b4a7"
+# 10 Dec 2026, later: moved to fca5a2a, the Twin Room's tapestry without "old" (owner: "an old tapestry doesnt sound
+# very good"). Against de9b4a7 it listed /, /book and /book/7 alone, each at the tapestry: "beneath a tapestry" in
+# the card paragraph and the room's words, "Tapestry above the beds" on the card, "A tapestry hung above them" on
+# the room's page. Was: "de9b4a7"
+COPY_BASE = "fca5a2a"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
