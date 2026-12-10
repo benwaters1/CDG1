@@ -280,7 +280,11 @@ m = _harness.m
 # sentence added to what Anthropic reads: "Claude also reads the invoices our suppliers send to our accounts inbox",
 # and that a guest's email to it is left alone. The notice is a set of claims about the code (test_privacy), and
 # the code now reads that inbox. Was: "41b81e6"
-COPY_BASE = "de9b4a7"
+# 10 Dec 2026: moved to 8e49946, Cuisine du Terroir (the owner's brief of 9 Dec, the retreats' food) merged with
+# main at 7a5c33b. Against de9b4a7 it listed /workshops and the four retreat pages (the section, the days naming
+# Maison Beaucoup and La Maison Lacube, several courses by candlelight, what is included), / and /events/private
+# (the included line), and /book/1 to /book/5 (Daniel's word on the breakfast), and nothing else. Was: "de9b4a7"
+COPY_BASE = "8e49946"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
