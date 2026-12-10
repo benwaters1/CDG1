@@ -23,7 +23,7 @@ m = _harness.m
 
 # What each room's words must say, from _room_words.html's own sources.
 MUST = {
-    "The Twin Room": ("Chambre Jeanne d’Arc", "gilded beds", "tapestry", "2021", "mountains"),
+    "The Twin Room": ("Chambre Jeanne d’Arc", "gilded beds", "2021", "mountains"),
     "The King Room": ("Chambre Olympe de Gouges", "king bed", "slate floor", "floor and ceiling survived", "mountains"),
     "The King Suite": ("king bed", "wooden four-poster", "bath and a basin", "mountains"),
     "The Marquis Suite": ("grandest bedroom", "gilded four-poster", "emperor bed", "70 m²", "fireplace"),
@@ -58,6 +58,8 @@ def run():
     s.check("the Marquis Suite's walls are not mentioned", "wall" not in words["The Marquis Suite"].lower())
     s.check("and no mountain view is promised from it: it faces the front of the château",
             "mountain" not in words["The Marquis Suite"].lower() and "front of the château" in words["The Marquis Suite"])
+    s.check("no tapestry, in any of them (owner, 10 Dec 2026: \"hardly a feature\")",
+            not any("tapestr" in w.lower() for w in words.values()))
     s.check("no bathroom on the first floor, in any of them",
             not any("first floor" in w.lower() for w in words.values()))
     s.check("the bed, the bathroom and breakfast are left to the facts below: no price, no times",

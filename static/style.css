@@ -26,6 +26,13 @@
   --success:#3d6b3d;
   --shadow: 0 2px 10px rgba(42,26,18,0.10);
   --surface:#fff;
+  /* The house's navy, the public site's --blue: the staff header and the
+     owner home's Next up card. Parchment and gilt are what goes on it. */
+  --navy:#14213D;
+  --on-navy:#FBF7EF;
+  --on-navy-soft:rgba(251,247,239,0.74);
+  --on-navy-line:rgba(251,247,239,0.18);
+  --gilt-on-navy:#E2CA9C;
   --focus-ring: rgba(201,161,91,0.35);
   --status-success-bg:#DCEBDC;
   --status-danger-bg:#EFE3E3;
@@ -137,9 +144,13 @@ body.staff-shell ::-webkit-scrollbar-thumb:hover{ background:var(--gold); }
   position:sticky; top:0; z-index:200;
   border-bottom:1px solid var(--parchment-line);
 }
+/* The staff header is the house's navy band with its logo on it, as the
+   letters and the public site have it. It was a white strip with the name
+   typed in two fonts, which the owner found plain (10 Dec 2026). */
 body.staff-shell .topbar{
-  background: var(--surface);
-  box-shadow: 0 1px 0 var(--parchment-line), 0 4px 18px rgba(43,38,32,0.05);
+  background: var(--navy); color: var(--on-navy);
+  border-bottom: 1px solid #0E1830;
+  box-shadow: 0 4px 18px rgba(20,33,61,0.16);
 }
 .topbar-inner{
   max-width:1200px; margin:0 auto;
@@ -150,9 +161,26 @@ body.staff-shell .topbar{
      and Log out was 10px beneath it. */
   flex-wrap:wrap; gap:12px 10px;
 }
-.brand{ display:flex; flex-direction:column; }
-.brand .crest{ font-family:'IBM Plex Mono', monospace; font-size:10.5px; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-soft); }
-.brand .app-name{ font-family:'Playfair Display', serif; font-size:19px; font-weight:600; }
+.brand{ display:flex; align-items:center; gap:14px; flex-shrink:0;
+  color:inherit; text-decoration:none; border-radius:6px; }
+/* The words stay for a screen reader, and show if the logo cannot. */
+.brand .crest{ position:absolute; width:1px; height:1px; overflow:hidden;
+  clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+.brand-logo, .brand-crest{ display:block; flex-shrink:0; background-color:var(--on-navy);
+  -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat;
+  -webkit-mask-size:contain; mask-size:contain;
+  -webkit-mask-position:left center; mask-position:left center; }
+/* 480 by 186, drawn 44px tall. */
+.brand-logo{ width:114px; height:44px;
+  -webkit-mask-image:url("email/logo-white.png"); mask-image:url("email/logo-white.png"); }
+/* 104 by 112: the G, its laurels and the crown. Phones only. */
+.brand-crest{ display:none; width:34px; height:37px;
+  -webkit-mask-image:url("email/crest-navy.png"); mask-image:url("email/crest-navy.png"); }
+.brand .app-name{ font-family:'IBM Plex Mono', monospace; font-size:10.5px; font-weight:500;
+  letter-spacing:0.2em; text-transform:uppercase; color:var(--gilt-on-navy);
+  padding-left:14px; border-left:1px solid var(--on-navy-line); line-height:28px; }
+.brand:hover .brand-logo, .brand:hover .brand-crest{ background-color:#FFFFFF; }
+.brand:focus-visible{ outline:2px solid var(--gilt-on-navy); outline-offset:4px; }
 
 .nav-icon{ flex-shrink:0; opacity:0.85; vertical-align:-3px; margin-right:6px; }
 
@@ -231,19 +259,50 @@ body.staff-shell .nav-dropdown-menu a.active{ color:var(--gold-soft); }
 .topbar-account{ flex-wrap:wrap; }
 .who{ min-width:0; }
 .who-name{ overflow-wrap:anywhere; }
-.topbar-search{ margin:0; }
-.topbar-search input{
-  width:150px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.14);
-  border-radius:7px; padding:6px 10px; font-size:12.5px; color:var(--ivory);
-  font-family:'Inter',sans-serif; transition:width .15s ease, background-color .15s ease;
+/* THE SEARCH BOX. It was 150px, grown to 220px only once clicked, with its
+   shortcut written into the placeholder -- small enough that the owner took
+   it for decoration. It takes the middle of the band now, up to 460px, with
+   the magnifier in front and the "/" shortcut as a key at the end. */
+.topbar-search{ margin:0; position:relative; flex:1 1 280px; max-width:460px;
+  display:flex; align-items:center; }
+.topbar .topbar-search input{
+  width:100%; height:40px; padding:0 38px 0 38px;
+  background:rgba(251,247,239,0.10); border:1px solid rgba(251,247,239,0.22);
+  border-radius:8px; font-size:14px; color:var(--on-navy);
+  font-family:'Inter',sans-serif; transition:background-color .15s ease, border-color .15s ease;
+  -webkit-appearance:none; appearance:none;
 }
-.topbar-search input:focus{ width:220px; background:rgba(255,255,255,0.14); outline:none; }
-.topbar-search input::placeholder{ color:rgba(243,236,221,0.5); }
-body.staff-shell .topbar-search input{ background:var(--status-neutral-bg); border:1px solid var(--parchment-line); color:var(--ink); }
-body.staff-shell .topbar-search input:focus{ background:var(--surface); border-color:var(--gold); }
-body.staff-shell .topbar-search input::placeholder{ color:var(--ink-soft); }
+.topbar .topbar-search input::-webkit-search-cancel-button{ -webkit-appearance:none; }
+.topbar .topbar-search input::placeholder{ color:rgba(251,247,239,0.62); }
+.topbar .topbar-search input:hover{ background:rgba(251,247,239,0.14); border-color:rgba(251,247,239,0.32); }
+.topbar .topbar-search input:focus{ background:var(--surface); border-color:var(--surface);
+  color:var(--ink); outline:none; box-shadow:0 0 0 3px rgba(226,202,156,0.45); }
+.topbar .topbar-search input:focus::placeholder{ color:var(--ink-soft); }
+.topbar-search__icon{ position:absolute; left:12px; top:50%; transform:translateY(-50%);
+  color:rgba(251,247,239,0.7); pointer-events:none; }
+.topbar .topbar-search:focus-within .topbar-search__icon{ color:var(--ink-soft); }
+.topbar-search__key{ position:absolute; right:9px; top:50%; transform:translateY(-50%);
+  font-family:'IBM Plex Mono', monospace; font-size:11px; line-height:1;
+  color:rgba(251,247,239,0.7); border:1px solid rgba(251,247,239,0.3);
+  border-radius:4px; padding:3px 6px; pointer-events:none; }
+.topbar .topbar-search:focus-within .topbar-search__key{ display:none; }
+/* A narrow desk -- a tablet, a half-width window -- has the menu button, and
+   in the home-screen app the back control too, in the same row. The logo
+   says whose it is without STAFF beside it, and the box starts narrower, so
+   the app's header is no taller than the tab's: at 601px it ran to a third
+   row (tests/test_back_in_the_app.py). */
+@media (max-width: 900px){
+  .brand .app-name{ display:none; }
+  .topbar-search{ flex-basis:200px; }
+}
+/* 16px on a touch screen, as every field there is: under that an iPhone zooms
+   the page in when the box is tapped. No keyboard there to press "/" on. */
+@media (pointer: coarse){
+  .topbar .topbar-search input{ font-size:16px; height:44px; padding-right:12px; }
+  .topbar-search__key{ display:none; }
+}
 .who{ color:rgba(243,236,221,0.85); }
-body.staff-shell .who{ color:var(--ink-soft); }
+body.staff-shell .who{ color:var(--on-navy); font-weight:500; }
 .role-badge{
   font-family:'IBM Plex Mono', monospace;
   font-size:10px; text-transform:uppercase; letter-spacing:0.04em;
@@ -256,8 +315,21 @@ body.staff-shell .who{ color:var(--ink-soft); }
 body.staff-shell .small-link:hover{ color:var(--gold); }
 .bell-link{ position:relative; display:inline-flex; align-items:center; color:rgba(243,236,221,0.85); text-decoration:none; }
 .bell-link:hover, .bell-link.active{ color:var(--ivory); }
-body.staff-shell .bell-link{ color:var(--ink-soft); }
-body.staff-shell .bell-link:hover, body.staff-shell .bell-link.active{ color:var(--gold); }
+body.staff-shell .bell-link{ color:var(--on-navy-soft); }
+body.staff-shell .bell-link:hover, body.staff-shell .bell-link.active{ color:var(--on-navy); }
+/* On the navy: parchment for what you read, gilt for the one that is on. */
+body.staff-shell .topbar .small-link{ color:var(--on-navy-soft); font-size:13px; }
+body.staff-shell .topbar .small-link:hover{ color:var(--on-navy); }
+body.staff-shell .topbar .role-owner{ background:rgba(226,202,156,0.18); color:var(--gilt-on-navy);
+  border:1px solid rgba(226,202,156,0.4); }
+body.staff-shell .topbar .role-employee{ background:rgba(251,247,239,0.12); color:var(--on-navy);
+  border:1px solid var(--on-navy-line); }
+body.staff-shell .topbar .sidebar-toggle{ color:var(--on-navy); }
+body.staff-shell .topbar .sidebar-toggle:hover{ background:rgba(251,247,239,0.12); }
+html.in-app body.staff-shell .topbar .app-back{ color:var(--on-navy); }
+html.in-app body.staff-shell .topbar .app-back:hover{ background:rgba(251,247,239,0.12); color:var(--on-navy); }
+body.staff-shell .topbar :focus-visible{ outline-color:var(--gilt-on-navy); }
+body.staff-shell .topbar .bell-badge{ box-shadow:0 0 0 2px var(--navy); }
 .bell-badge{
   position:absolute; top:-6px; right:-8px; background:var(--danger); color:#fff;
   font-family:'IBM Plex Mono', monospace; font-size:10px; line-height:1;
@@ -282,9 +354,12 @@ body.staff-shell .bell-link:hover, body.staff-shell .bell-link.active{ color:var
    Measured, not guessed: tests/test_staff_header_on_a_phone.py. */
 @media (max-width: 600px){
   .brand{ margin-right:auto; }
+  /* The crest alone: 34px, where the words it replaced took 70 to 150. */
+  .brand-logo, .brand .app-name{ display:none; }
+  .brand-crest{ display:block; }
   .topbar-right{ display:contents; }
   .topbar-me{ order:1; flex:1 1 0; min-width:auto; justify-content:flex-end; gap:10px; }
-  .topbar-search{ order:2; }
+  .topbar-search{ order:2; flex-basis:100%; max-width:none; }
   .topbar-account{ order:3; flex-basis:100%; gap:12px; }
   .topbar-account #logout-link{ margin-left:auto; }
   /* The name above the role rather than beside it, and two lines at most. */
@@ -1909,7 +1984,7 @@ button.cal-ev:hover{ filter:brightness(0.97); transform:translateY(-1px); box-sh
 .topbar-search{ position:relative; }
 .palette-results{
   position:absolute; top:calc(100% + 6px); left:0; z-index:60;
-  width:min(420px, 90vw); max-height:60vh; overflow-y:auto;
+  width:100%; min-width:min(420px, 90vw); max-height:60vh; overflow-y:auto;
   background:var(--surface); border:1px solid var(--parchment-line);
   border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,0.18); padding:5px;
 }
@@ -1923,8 +1998,15 @@ button.cal-ev:hover{ filter:brightness(0.97); transform:translateY(-1px); box-sh
   letter-spacing:0.06em; color:var(--ink-soft); background:var(--parchment);
   border-radius:5px; padding:2px 6px; flex-shrink:0; min-width:56px; text-align:center;
 }
-.palette-label{ font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.palette-sub{ color:var(--ink-soft); font-size:11.5px; margin-left:auto; flex-shrink:0; }
+/* The name is what is looked for, so it keeps its width; the line beside it
+   (room, dates, reference) takes what is left and is the one cut short. */
+.palette-label{ font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  flex:0 1 auto; min-width:0; }
+.palette-sub{ color:var(--ink-soft); font-size:11.5px; flex:1 1 0; min-width:0; text-align:right;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.palette-item--all{ border-top:1px solid var(--parchment-line); border-radius:0 0 7px 7px;
+  margin-top:4px; color:var(--steel-deep); }
+.palette-item--all .palette-label{ font-weight:500; }
 
 /* Shown only on touch devices — turned back on inside the block below.
    Declared here rather than after it: a later rule of equal specificity wins
@@ -2743,7 +2825,7 @@ input[type="checkbox"], input[type="radio"]{ width:auto; }
   --oh-tint:#FCFAF6; --oh-label:#8A8175; --oh-body:#6B6355; --oh-ink:#2B2620;
   --oh-cream:#F3E8CB; --oh-cream-edge:#E0D3B4; --oh-cream-text:#6B4A1C;
   --oh-gold:#B8853E; --oh-steel:#2E7BA6; --oh-good:#2C7742; --oh-bad:#B3271E;
-  --oh-chrome:#23201C;
+  --oh-chrome:#14213D;
   /* Inter Tight for figures, Inter for reading. Both fall back to the shell's
      existing stack, so a blocked font request degrades rather than breaking. */
   --oh-fig:"Inter Tight","Inter",-apple-system,"Segoe UI",sans-serif;
@@ -2785,28 +2867,39 @@ input[type="checkbox"], input[type="radio"]{ width:auto; }
   border-color:var(--oh-gold); font-weight:600; }
 .oh .oh-btn--cream{ background:var(--oh-cream); color:var(--oh-cream-text);
   border-color:var(--oh-cream-edge); font-weight:600; }
-.oh .oh-btn--ondark{ background:transparent; color:#E4C07E;
-  border-color:rgba(201,161,91,.45); }
+.oh .oh-btn--ondark{ background:transparent; color:#FBF7EF;
+  border-color:rgba(251,247,239,.38); }
+.oh .oh-btn--ondark:hover{ color:#FFFFFF; border-color:rgba(251,247,239,.7); }
 .oh .oh-btn--sm{ padding:7px 12px; font-size:12px; border-radius:5px; }
 .oh .oh-btn--xs{ padding:5px 12px; font-size:12px; border-radius:5px; }
 
-/* The one dark surface. It carries the single thing worth knowing at a glance. */
+/* The one dark surface. It carries the single thing worth knowing at a glance.
+   It is the house's navy, the one on the public site's Book button, with
+   parchment and gilt on it -- not the brown-black and mustard it was handed
+   over in, which the owner disliked (10 Dec 2026). The colours live here, not
+   in owner_home.html, so a template handover cannot put the old ones back. */
 .oh-next{ background:var(--oh-chrome); border-radius:10px; padding:18px 20px;
-  display:flex; flex-direction:column; gap:12px; color:#F5F1E8; min-width:0; }
+  display:flex; flex-direction:column; gap:12px; color:#FBF7EF; min-width:0; }
 .oh-next__head{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .oh .oh-next__label{ font-family:"IBM Plex Mono",ui-monospace,monospace; font-size:9px;
-  letter-spacing:.18em; text-transform:uppercase; color:#A9A296; }
+  letter-spacing:.18em; text-transform:uppercase; color:rgba(251,247,239,.62); }
 .oh .oh-next__chip{ font-family:"IBM Plex Mono",ui-monospace,monospace; font-size:9.5px;
-  letter-spacing:.06em; background:rgba(201,161,91,.18); color:#E4C07E;
+  letter-spacing:.06em; background:rgba(176,141,87,.24); color:#E2CA9C;
   border-radius:999px; padding:3px 9px; white-space:nowrap; }
 .oh-next__when{ display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
 .oh .oh-next__time{ font-family:var(--oh-fig); font-size:30px; font-weight:600;
   letter-spacing:-0.03em; font-variant-numeric:tabular-nums; }
+/* An arrival with no time given sends an empty slot: drawn, it was a "—" at
+   30px, which read as a white bar in front of the name. */
+.oh .oh-next__time:empty{ display:none; }
 .oh .oh-next__title{ font-family:var(--oh-fig); font-size:19px; font-weight:500;
   letter-spacing:-0.02em; }
-.oh .oh-next__room{ font-size:12.5px; color:#C9C2B4; margin:0; }
-.oh .oh-next__note{ font-size:12px; color:#A9A296; line-height:1.5; margin:0;
-  border-top:1px solid rgba(245,241,232,.14); padding-top:10px; }
+.oh .oh-next__room{ font-size:12.5px; color:rgba(251,247,239,.80); margin:0; }
+.oh .oh-next__note{ font-size:12px; color:rgba(251,247,239,.66); line-height:1.5; margin:0;
+  border-top:1px solid rgba(251,247,239,.16); padding-top:10px; }
+/* The gold button stays gold on the cream page; on the navy it is parchment. */
+.oh .oh-next .oh-btn--gold{ background:#FBF7EF; color:#14213D; border-color:#FBF7EF; }
+.oh .oh-next .oh-btn--gold:hover{ background:#FFFFFF; color:#14213D; }
 .oh-next__actions{ display:flex; gap:8px; margin-top:auto; flex-wrap:wrap; }
 
 /* ---- Figure strip -------------------------------------------------------- */
@@ -3000,6 +3093,7 @@ input[type="checkbox"], input[type="radio"]{ width:auto; }
 .staff-lang{ display:inline-flex; gap:2px; align-items:center; }
 .staff-lang__opt{ padding:2px 5px; border-radius:4px; font-size:11px; letter-spacing:0.04em; }
 .staff-lang__opt.is-on{ background:var(--parchment-line); color:var(--ink); font-weight:600; }
+body.staff-shell .topbar .staff-lang__opt.is-on{ background:var(--on-navy); color:var(--navy); }
 
 
 /* ==========================================================================

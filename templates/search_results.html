@@ -40,9 +40,21 @@
 
   <p class="page-intro">
     {{ total }} {{ 'match' if total == 1 else 'matches' }} for
-    &ldquo;{{ q }}&rdquo;, across
-    {{ groups|length }} {{ 'kind' if groups|length == 1 else 'kinds' }} of record.
+    &ldquo;{{ q }}&rdquo;{% if groups %}, across
+    {{ groups|length }} {{ 'kind' if groups|length == 1 else 'kinds' }} of record{% endif %}{% if pages %}{{ ' and' if groups else ',' }}
+    {{ pages|length }} {{ 'page' if pages|length == 1 else 'pages' }}{% endif %}.
   </p>
+
+  {% if pages %}
+  <h2 class="section-heading">Pages</h2>
+  <div class="mini-list">
+    {% for p in pages %}
+    <a href="{{ p.url }}" class="mini-row">
+      <span class="mini-name">{{ p.label }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {% for group in groups %}
   <h2 class="section-heading">{{ group.label }}</h2>

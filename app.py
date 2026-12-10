@@ -44885,7 +44885,9 @@ def owner_home_next_up(conn, today, day_rows):
     # arriving tomorrow, for a stay on 12 November (the owner spotted it).
     # Tomorrow only when it is; otherwise the day itself.
     arriving = parse_date(nxt["arrival_date"])
-    return {"time": nxt["estimated_arrival_time"] or "—",
+    # No time given sends nothing: a "—" in the 30px time slot drew as a
+    # white bar in front of the guest's name (10 Dec 2026).
+    return {"time": nxt["estimated_arrival_time"] or "",
             "title": f"{nxt['guest_name']} arriving",
             "room": f"{nxt['room_name']} · party of {nxt['party_size']}",
             "note": "", "countdown": format_date_human(nxt["arrival_date"]),
@@ -45755,6 +45757,14 @@ def _search_sources():
     ]
 
 
+def search_fold(text):
+    """Text as search compares it: no accents, no case. None reads as ''."""
+    if text is None:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", str(text))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
 def search_house(conn, q, limit=20):
     """Everything in the house that mentions this, grouped by what it is.
 
@@ -45770,18 +45780,32 @@ def search_house(conn, q, limit=20):
     q = (q or "").strip()
     if not q:
         return []
-    needle = f"%{q}%"
+    # Accents and case both fold away, on the row and on what was typed:
+    # SQLite's LIKE ignores case for A-Z only, so "fonte" never found Annabelle
+    # Fonté, and "élodie" never found an Elodie typed without one -- in a
+    # French house, where half the names carry an accent and half the people
+    # typing them leave it off (10 Dec 2026).
+    #
+    # The fold is Python, so SQLite asks it only of text that holds something
+    # beyond plain ASCII; everything else is matched by LIKE in C, against
+    # the folded needle. The header's box asks this on every keystroke, and
+    # one worker serves the whole house.
+    conn.create_function("house_fold", 1, search_fold, deterministic=True)
+    needle = f"%{search_fold(q)}%"
     out = []
     for source in _search_sources():
         fields = source["fields"]
-        where = " OR ".join(f"COALESCE({f}, '') LIKE ?" for f in fields)
+        where = " OR ".join(
+            f"(COALESCE({f}, '') LIKE ? OR "
+            f"(COALESCE({f}, '') GLOB '*[^ -~]*' AND house_fold({f}) LIKE ?))"
+            for f in fields)
         sql = source["sql"]
         joiner = " AND " if " WHERE " in sql.upper() else " WHERE "
         # One more than the limit, so "there are more" is known rather than
         # assumed from a full page.
         sql = f"{sql}{joiner}({where}) ORDER BY {source['order']} LIMIT {limit + 1}"
         try:
-            rows = conn.execute(sql, (needle,) * len(fields)).fetchall()
+            rows = conn.execute(sql, (needle, needle) * len(fields)).fetchall()
         except sqlite3.OperationalError:
             # A column that has not been migrated yet on some copy of the
             # database. One source failing must not take the whole box down.
@@ -45814,8 +45838,13 @@ def search():
     conn = get_db()
     groups = search_house(conn, q)
     conn.close()
-    total = sum(len(g["hits"]) for g in groups)
-    return render_template("search_results.html", q=q, groups=groups, total=total)
+    # The pages too. Enter in the header's box comes here, and before 10 Dec
+    # 2026 "calendar" typed and entered quickly said nothing in the house
+    # mentioned it: the box knew the pages, this page did not.
+    pages = palette_pages(q, True) if q else []
+    total = sum(len(g["hits"]) for g in groups) + len(pages)
+    return render_template("search_results.html", q=q, groups=groups, total=total,
+                           pages=pages)
 
 
 # ---------------------------------------------------------------------------
@@ -51338,6 +51367,76 @@ PALETTE_PAGES = [
     ("Events", "admin_events", "weddings enquiries"),
 ]
 
+# What one hit is called in the box under the search, by its search source.
+PALETTE_KINDS = {
+    "bookings": "Stay", "guests": "Guest", "restaurant_bookings": "Dinner",
+    "workshop_bookings": "Atelier", "event_inquiries": "Enquiry",
+    "expenses": "Invoice", "vendors": "Supplier", "employees": "Staff",
+    "tasks": "Task", "rooms": "Room", "waitlist": "Waiting", "recurring_costs": "Cost",
+    "vehicles": "Vehicle", "promo_codes": "Code", "social_posts": "Post",
+    "company_info": "Company", "companies": "Company",
+}
+
+# The pages an employee can open, so the box never offers one that 403s.
+PALETTE_STAFF_PAGES = (
+    "dashboard", "ops_calendar", "guests", "room_issues", "breakfast",
+    "directory", "announcements", "manual", "contacts", "shopping_list",
+    "all_transfers",
+)
+
+
+def palette_pages(q, is_owner):
+    """The pages whose name or keywords hold every word typed, best first.
+
+    Every word, anywhere in the label or its keywords -- not the phrase as
+    typed. "photo mirror" found nothing when it was matched whole, because no
+    entry holds those two words side by side, and people type two words far
+    more often than they type the label. One function for the box and for the
+    search page, so a page found in one is found in the other.
+    """
+    words = search_fold(q).split()
+    if not words:
+        return []
+    out = []
+    for label, endpoint, keywords in PALETTE_PAGES:
+        if not is_owner and endpoint not in PALETTE_STAFF_PAGES:
+            continue
+        hay = search_fold(f"{label} {keywords}")
+        if all(word in hay for word in words):
+            try:
+                url = url_for(endpoint)
+            except Exception:
+                continue
+            out.append({"kind": "Page", "label": label, "sub": "", "url": url,
+                        "score": palette_score(q, label, keywords)})
+    out.sort(key=lambda x: (x["score"], x["label"]))
+    return out
+
+
+def palette_score(q, label, extra=""):
+    """How well a result answers what was typed: lower is better.
+
+    0  the name starts with it                        "king" -> King Room
+    1  every word typed starts a word of the name     "suite king"
+    2  ... starts a word somewhere else on the line   a stay in the King Suite
+    3  found only inside a word                       boo-KING
+    Ranked across pages and records alike, so "king" opens on the King Room
+    and not on five pages that hold the word "booking" (10 Dec 2026).
+    """
+    typed = search_fold(q).strip()
+    name = search_fold(label)
+    if typed and name.startswith(typed):
+        return 0
+    words = typed.split()
+    starts = lambda text: set(re.findall(r"\w+", text))
+    name_words = starts(name)
+    if all(any(w.startswith(t) for w in name_words) for t in words):
+        return 1
+    line_words = name_words | starts(search_fold(extra))
+    if all(any(w.startswith(t) for w in line_words) for t in words):
+        return 2
+    return 3
+
 
 @app.route("/api/palette")
 @login_required
@@ -51353,59 +51452,31 @@ def api_palette():
     is_owner = user["role"] == "owner"
     if len(q) < 2:
         return jsonify(results=[])
-    needle = f"%{q}%"
-    low = q.lower()
-    out = []
+    out = palette_pages(q, is_owner)[:6]
 
-    for label, endpoint, keywords in PALETTE_PAGES:
-        # Employees only get the handful of pages they can actually open;
-        # offering a page that 403s is worse than not offering it.
-        if not is_owner and endpoint not in (
-            "dashboard", "ops_calendar", "guests", "room_issues", "breakfast",
-            "directory", "announcements", "manual", "contacts", "shopping_list",
-            "all_transfers",
-        ):
-            continue
-        # Every word typed, anywhere in the label or its keywords -- not the
-        # phrase as typed. "photo mirror" found nothing when it was matched
-        # whole, because no entry holds those two words side by side, and
-        # people type two words far more often than they type the label.
-        hay = f"{label} {keywords}".lower()
-        if all(word in hay for word in low.split()):
-            try:
-                out.append({"kind": "Page", "label": label, "sub": "",
-                            "url": url_for(endpoint),
-                            "score": 0 if label.lower().startswith(low) else 1})
-            except Exception:
-                pass
-
+    # THE RECORDS ARE THE SEARCH PAGE'S. This box ran three LIKEs of its own
+    # -- guests, stays, staff -- while the page Enter leads to looked through
+    # seventeen kinds of record, so a room, an atelier, a supplier or an
+    # enquiry was in one and not the other, and the box looked broken
+    # (10 Dec 2026). Now both ask search_house; three of each kind is plenty
+    # for a list under a search box, and the last line opens the rest.
     if is_owner:
         conn = get_db()
-        for r in conn.execute(
-            """SELECT id, name, email FROM guests
-               WHERE name LIKE ? OR email LIKE ? ORDER BY name LIMIT 6""",
-            (needle, needle),
-        ).fetchall():
-            out.append({"kind": "Guest", "label": r["name"], "sub": r["email"] or "",
-                        "url": url_for("edit_guest", guest_id=r["id"]), "score": 2})
-        for r in conn.execute(
-            """SELECT id, reference_code, guest_name, arrival_date FROM bookings
-               WHERE reference_code LIKE ? OR guest_name LIKE ?
-               ORDER BY arrival_date DESC LIMIT 6""", (needle, needle),
-        ).fetchall():
-            out.append({"kind": "Booking", "label": f"{r['guest_name']} — {r['reference_code']}",
-                        "sub": f"arrives {r['arrival_date']}",
-                        "url": url_for("admin_booking", booking_id=r["id"]), "score": 2})
-        for r in conn.execute(
-            """SELECT id, name, job_role FROM users
-               WHERE role = 'employee' AND name LIKE ? ORDER BY name LIMIT 5""", (needle,),
-        ).fetchall():
-            out.append({"kind": "Staff", "label": r["name"], "sub": r["job_role"] or "",
-                        "url": url_for("profile", user_id=r["id"]), "score": 2})
-        conn.close()
-
-    out.sort(key=lambda x: (x["score"], x["label"]))
-    return jsonify(results=out[:14], full_url=url_for("search", q=q))
+        try:
+            groups = search_house(conn, q, limit=3)
+        finally:
+            conn.close()
+        for g in groups:
+            kind = PALETTE_KINDS.get(g["key"], g["label"])
+            for hit in g["hits"]:
+                out.append({"kind": kind, "label": hit["name"] or "",
+                            "sub": hit["line"] or "", "url": hit["href"],
+                            "score": palette_score(q, hit["name"] or "", hit["line"] or "")})
+    # Stable, so within one score the pages stay first and the records keep
+    # the search page's order: stays, then guests, then the rest.
+    out.sort(key=lambda x: x["score"])
+    return jsonify(results=out[:14],
+                   full_url=url_for("search", q=q) if is_owner else None)
 
 
 @app.route("/admin/assets")
