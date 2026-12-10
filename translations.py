@@ -189,6 +189,8 @@ FR = {
     "Password": "Mot de passe",
     "Change sign-in address": "Changer l'adresse de connexion",
     "Log out": "Déconnexion",
+    # Beside the logo in the staff header.
+    "Staff": "Équipe",
     # The back control in the staff header, shown only in the home-screen app.
     "Go back": "Retour",
     "Back to the home screen": "Retour à l'écran d'accueil",
@@ -1199,6 +1201,8 @@ ES = {
     "Password": "Contraseña",
     "Change sign-in address": "Cambiar la dirección de acceso",
     "Log out": "Cerrar sesión",
+    # Beside the logo in the staff header.
+    "Staff": "Equipo",
     # The back control in the staff header, shown only in the home-screen app.
     "Go back": "Volver",
     "Back to the home screen": "Volver a la pantalla de inicio",

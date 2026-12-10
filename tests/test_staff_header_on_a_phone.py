@@ -161,6 +161,7 @@ PROBE = r"""
     var nm = document.querySelector('.topbar .who-name') || document.querySelector('.topbar .who');
     if (nm) {
       out.name = box(nm); out.name.shown = shown(nm); out.name.ink = inked(nm);
+      out.name.text = (nm.textContent || '').trim();
       // How wide the name is when nothing constrains it, set in the same
       // font beside the real one: a short name is not a squeezed one.
       var free = document.createElement('span');
@@ -441,7 +442,11 @@ def run():
         if not name.get("shown") or name.get("w", 0) < room - 0.5:
             gone.append(f"the name ({round(name.get('w', 0))}px of "
                         f"{round(name.get('natural', 0))}px showing)")
-        if not (d.get("badge") or {}).get("shown"):
+        # The role is left off only where the name already says it -- an
+        # account called "Owner" read "Owner OWNER" (10 Dec 2026). The long
+        # name never says it, so every width still has to show the badge.
+        says_role = (name.get("text") or "").strip().lower() == f["role"]
+        if not (d.get("badge") or {}).get("shown") and not says_role:
             gone.append("the role")
         return ("not shown: " + ", ".join(gone)) if gone else None
 
