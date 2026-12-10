@@ -3,7 +3,7 @@
     highlights for its card on /book.
 
     Nothing here is new. Every line is a fact the site already states, gathered from where it is said:
-      - the beds, four-posters, linen, tapestry, floors, wallpaper, fireplace and 70 m2 / 140 m2: the owner-confirmed
+      - the beds, four-posters, linen, floors, wallpaper, fireplace and 70 m2 / 140 m2: the owner-confirmed
         room words (_room_words.html, whose comment names each source), never more than they say
       - the views: the /book cards (22 Oct, owner): the Marquis Suite and the Family Suite look to the mountains and over
         the front, every other room to the mountains (test_card_copy_2026_10_22)
@@ -18,15 +18,18 @@
 {%- set _WARM = 'Electric blanket and space heater' -%}
 {%- set _BATH_KIT = 'Fine linen, with shampoo, conditioner and bath gel' -%}
 
-{#- 10 Dec (owner: "an old tapestry doesnt sound very good"). The owner's own fact for the Twin Room is "the tapestry
-    above the beds" (6 Oct, _room_copy.html); "old" was never theirs, so it went, here and in the room's words. -#}
+{#- 10 Dec (owner: "dont say tapestry anywhere its hardly a feature"). The Twin Room's tapestry is not named on the
+    site at all: not here, in its words, its card paragraph or a photograph's description. test_room_features holds it.
+    Its gilded beds lead its card instead, and `bed_in_highlights` keeps the card from printing its plain bed line
+    ("Two double beds") under them, which said the same beds twice. -#}
 
 {%- set ROOM_FEATURES = {
   'The Twin Room': {
-    'bed': ['Two gilded double beds', 'A tapestry hung above them', _LINEN],
+    'bed': ['Two gilded double beds', _LINEN],
     'room': ['The mountains at the window', 'Old wooden floorboards, laid in 2021', 'Named the Chambre Jeanne d’Arc'],
     'bath': [_BATH_KIT],
-    'highlights': ['Two gilded beds', 'Tapestry above the beds'],
+    'highlights': ['Two gilded double beds'],
+    'bed_in_highlights': True,
   },
   'The King Room': {
     'bed': ['A king bed', _LINEN],
@@ -109,4 +112,9 @@
 {#- A room's highlights, for its card on /book. -#}
 {% macro room_highlights(db_name) -%}
 {%- for _h in ROOM_FEATURES.get(db_name, {}).get('highlights', []) %}<li class="g-tags__hl">{{ ci('star') }}{{ _h }}</li>{% endfor -%}
+{%- endmacro %}
+
+{#- "1" when the room's highlights already give its beds, so its card on /book leaves out the plain bed line. -#}
+{% macro bed_in_highlights(db_name) -%}
+{%- if ROOM_FEATURES.get(db_name, {}).get('bed_in_highlights') %}1{% endif -%}
 {%- endmacro %}

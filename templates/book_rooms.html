@@ -7,7 +7,7 @@
 {% from '_room_pictures.html' import room_carrousel with context %}
 {% from '_pictures.html' import mosaique, carrousel, bande, plein, see_all, pictures_script %}
 {% from '_chipicons.html' import ci %}
-{% from '_room_features.html' import room_highlights %}
+{% from '_room_features.html' import room_highlights, bed_in_highlights %}
 {% from '_room_photos.html' import ROOM_PHOTOS, ROOM_EXTRA, BATH_PHOTO, BATH_PHOTOS, BATH_LEAD, BATH_ROWS, ROOM_STANDIN %}
 {% from '_dining_hours.html' import days_text, when_text, hours_card with context %}
 {% from '_facilities.html' import facilities with context %}
@@ -325,7 +325,8 @@
                 that costs an apology. -#}
             {% if 'Family' in room['name'] and (room['max_children'] or 0)|int > 0 %}<li>{{ ci('guests') }}{{ room['max_adults'] }} adults, {{ room['max_children'] }} children</li>{% elif room['max_adults'] or room['max_occupancy'] %}<li>{{ ci('guests') }}Sleeps {{ room_sleeps(room) }}</li>{% endif %}{#- 20 Oct (owner): '2 adults, 1 children' read as a child staying and a third guest; only the Family Suite names children -#}{#- 15 Oct (owner): the Family Suite reads '2 adults, 3 children', not 'Sleeps 5' -#}
             {% if room['size_sqm'] %}<li>{{ ci('size') }}{{ room['size_sqm']|int }} m²</li>{% endif %}
-            {% if room['bed_setup'] %}<li>{{ ci('bed') }}{{ room['bed_setup'] }}</li>
+            {% if bed_in_highlights(room_name(room['name'])|trim)|trim %}{#- 10 Dec (owner): the Twin Room's highlight already gives its beds ("Two gilded double beds"); its bed line under it said them twice. -#}
+            {% elif room['bed_setup'] %}<li>{{ ci('bed') }}{{ room['bed_setup'] }}</li>
             {% else %}{# Was "Double bed" on every card, whatever the room. A room it does not recognise gets no bed line rather than a guess - set bed_setup. #}{%- set _rn = room_name(room['name']) %}{%- set _bl = 'Twin beds' if ('Twin' in _rn or 'Tilleul' in _rn) else ('Queen bed' if ('Queen' in _rn or 'Cerise' in _rn) else ('King bed' if ('King' in _rn or 'Levant' in _rn) else ('Emperor bed' if ('Gold' in _rn or 'Émeraude' in _rn) else ('Two bedrooms' if ('Family' in _rn or 'Deux' in _rn) else '')))) %}{% if _bl %}<li>{{ ci('bed') }}{{ _bl }}</li>{% endif %}{% endif %}
             {% if room['bathroom'] %}<li>{{ ci('bath') }}{{ room_bath_link(room_name(room['name'])|trim, room['bathroom']) }}</li>{% endif %}{#- 15 Oct (owner): say it is not attached - the room page says each is on the ground floor -#}
             {% if room['outlook'] %}<li>{{ ci('view') }}{% if room_name(room['name']) in ['The Marquis Suite', 'The Family Suite'] %}Mountain and front views{% else %}{{ room['outlook']|capitalize }} view{% endif %}</li>{% endif %}{#- 22 Oct (owner): the two suites look to the mountains and over the front; every other room, the mountains. -#}
