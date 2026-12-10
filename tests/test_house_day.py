@@ -76,7 +76,7 @@ def _cleanup(conn):
     conn.commit()
 
 
-def run():
+def _suite():
     s = Suite("the day at the house")
     conn = db()
     oc, _ec, _owner, _emp = clients()
@@ -496,3 +496,16 @@ def _moments(s, conn, app_src):
 
 if __name__ == "__main__":
     print(run().report())
+
+
+def run():
+    # About what a bill registered for VAT shows: the house taken as
+    # registered (as_registered_for_vat), as it is from the day the owner
+    # ticks it. Left alone it is not, and its bills carry no VAT at all.
+    conn = db()
+    put_back = _harness.as_registered_for_vat(conn)
+    try:
+        return _suite()
+    finally:
+        put_back()
+        conn.close()

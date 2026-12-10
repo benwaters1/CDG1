@@ -145,8 +145,10 @@ def run():
         s.check("the till receipt says so on the receipt",
                 "manquants" in receipt,
                 detail="it already did, which is how the asymmetry showed up")
+        # The words depend on the VAT status: only the SIRET is asked for
+        # while the house is not registered and has no TVA number to print.
         s.check("and the statement says so on the statement",
-                "SIRET and TVA number missing" in statement,
+                "'SIRET and TVA number' }} missing" in statement,
                 detail="it printed the VAT and omitted the number in silence")
         s.check("and readiness names which ones are missing",
                 "What a receipt has to carry" in open(
