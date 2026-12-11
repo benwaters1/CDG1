@@ -257,12 +257,20 @@ def _stopping(s, conn):
         m._AUTOMATION_STOPPING.set()      # the stop arrives during the first batch
         return {}, [], None
 
-    have = conn.execute("""SELECT COUNT(*) FROM page_translations
-                            WHERE status = 'wanted' AND lang = 'fr'""").fetchone()[0]
-    for i in range(max(0, m.TRANSLATION_BATCH + 5 - have)):
-        conn.execute("""INSERT OR IGNORE INTO page_translations (source_text, lang, status)
-                        VALUES (?, 'fr', 'wanted')""", (f"Restart test line {i}",))
+    # Enough of its own for two batches, whatever the suites before it left
+    # waiting (test_page_translation empties the queue). created_at is NOT
+    # NULL: without it INSERT OR IGNORE quietly wrote nothing, and the job
+    # found nothing to do.
+    stamp = m.datetime.now(m.timezone.utc).isoformat()
+    for i in range(m.TRANSLATION_BATCH + 5):
+        conn.execute("""INSERT OR IGNORE INTO page_translations
+                          (source_text, lang, status, created_at)
+                        VALUES (?, 'fr', 'wanted', ?)""", (f"Restart test line {i}", stamp))
     conn.commit()
+    s.check("there is work for two batches",
+            conn.execute("""SELECT COUNT(*) FROM page_translations WHERE status = 'wanted'
+                             AND source_text LIKE 'Restart test line %'""").fetchone()[0]
+            == m.TRANSLATION_BATCH + 5)
     was_configured, was_batch = m.claude_configured, m.translate_batch_with_claude
     raised = None
     try:
