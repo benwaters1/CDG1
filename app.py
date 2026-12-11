@@ -11655,6 +11655,7 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
                  "admin_receipts_mail_now", "admin_receipts_inbox",
+                 "admin_receipts_mail_again",
                  "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget")
 
 OWNER_ONLY_AREAS = {
@@ -112018,6 +112019,10 @@ RECEIPT_MAIL_PER_RUN = 40
 RECEIPT_MAIL_FILE_MAX = 20 * 1024 * 1024
 # A picture smaller than this in an email is a logo or a signature.
 RECEIPT_MAIL_IMAGE_MIN = 12 * 1024
+# A picture set in an email's own words is a logo, a signature or a banner --
+# unless it is this big, which is a photograph. iPhone Mail sends every photo
+# inline, so a phone's photographed receipts arrive that way.
+RECEIPT_MAIL_INLINE_PHOTO_MIN = 100 * 1024
 RECEIPT_MAIL_TRIAGE_MODEL = "claude-haiku-5-5"
 RECEIPT_MAIL_PREFER = {"Prefer": 'IdType="ImmutableId"'}
 RECEIPT_MAIL_TYPES = {"application/pdf": "pdf", "image/jpeg": "img", "image/jpg": "img",
@@ -112145,7 +112150,9 @@ RECEIPT_MAIL_TRIAGE_SYSTEM = (
     "a receipt for the same payment are both attached, name only the invoice: they are "
     "one purchase. When an attached PDF may be an invoice and you cannot tell, say "
     "attachments: it is read properly afterwards, and one missed is worse than one read "
-    "for nothing. An email with nothing attached is one only when its own words say what "
+    "for nothing. Photographs sent with a few words of the sender's own (\"the receipts "
+    "from this morning\") are receipts sent in to be filed: say attachments and name them. "
+    "An email with nothing attached is one only when its own words say what "
     "was bought and for how much."
 )
 
@@ -112191,6 +112198,18 @@ def receipt_mail_has_amount(words):
 _RECEIPT_MAIL_WORDS = re.compile(
     r"\b(factur\w*|invoice|re[çc]u|receipt|avoir|credit note|ticket|commande|order|"
     r"abonnement|subscription|paiement|payment|montant|total)\b", re.I)
+
+
+# A phone's or a mail program's own sign-off, which is not the sender's words.
+_RECEIPT_MAIL_SIGN_OFF = re.compile(
+    r"(?im)^\s*(sent from|envoy[ée] (de|depuis)|enviado desde|get outlook|obtenir outlook)\b.*$")
+RECEIPT_MAIL_FEW_WORDS = 12
+
+
+def receipt_mail_wordless(text):
+    """Whether an email says next to nothing of its own: its sign-off aside,
+    a dozen words at most ("Receipts from this morning")."""
+    return len(_RECEIPT_MAIL_SIGN_OFF.sub(" ", text or "").split()) <= RECEIPT_MAIL_FEW_WORDS
 
 
 def receipt_mail_guess(subject, text, files):
@@ -112244,7 +112263,8 @@ def _receipt_mail_files(token, mailbox, message_id):
         size = int(a.get("size") or 0)
         if not kind or size > RECEIPT_MAIL_FILE_MAX:
             continue
-        if kind == "img" and (a.get("isInline") or size < RECEIPT_MAIL_IMAGE_MIN):
+        if kind == "img" and size < (RECEIPT_MAIL_INLINE_PHOTO_MIN if a.get("isInline")
+                                     else RECEIPT_MAIL_IMAGE_MIN):
             continue
         files.append({"id": a.get("id"), "name": name, "type": ctype, "kind": kind,
                       "size": size})
@@ -112331,16 +112351,29 @@ def receipt_mail_one(token, mailbox, msg):
     body = full.get("body") or {}
     is_html = (body.get("contentType") or "").lower() == "html"
     text = receipt_mail_text(body.get("content") or "", is_html)
-    files = []
-    if msg.get("hasAttachments"):
-        files = _receipt_mail_files(token, mailbox, msg["id"])
-        if files is None:
-            return None, None, 0, graph_last_error() or "its attachments could not be listed"
+    # Asked of every email, never only of those Microsoft says have files:
+    # it says an email has none when every file in it is inline, and iPhone
+    # Mail sends photographs inline. On 11 Dec four photographed receipts
+    # were passed over as a blank email so.
+    files = _receipt_mail_files(token, mailbox, msg["id"])
+    if files is None:
+        return None, None, 0, graph_last_error() or "its attachments could not be listed"
     sender = ((msg.get("from") or {}).get("emailAddress") or {})
     sender_words = f"{sender.get('name') or ''} <{sender.get('address') or ''}>".strip()
     subject = msg.get("subject") or ""
-    sorted_ = triage_invoice_mail(subject, sender_words, text, files) \
-        or receipt_mail_guess(subject, text, files)
+    photos = [f["name"] for f in files if f["kind"] == "img"]
+    if photos and len(photos) == len(files) and receipt_mail_wordless(f"{subject}\n{text}"):
+        # Photographs and next to no words: receipts sent in to be filed. The
+        # sorter is told files' names, never shown the pictures, so it has
+        # nothing to go on and is not asked; each is read properly next.
+        sorted_ = {"holds": "attachments", "attachments": photos, "bought": True,
+                   "why": ("a photograph and next to no words: a receipt sent in to be filed"
+                           if len(photos) == 1 else
+                           f"{len(photos)} photographs and next to no words: receipts sent "
+                           "in to be filed")}
+    else:
+        sorted_ = triage_invoice_mail(subject, sender_words, text, files) \
+            or receipt_mail_guess(subject, text, files)
     holds = sorted_.get("holds")
     why = (sorted_.get("why") or "").strip()
     if sorted_.get("bought") is False:
@@ -113821,6 +113854,67 @@ def admin_receipts_mail_now():
     return redirect(url_for("admin_receipts_inbox"))
 
 
+# What the owner can have looked at again: one passed over as not an
+# invoice, or one given up on. Never a guest's (not this reader's to read),
+# the app's own, or one already taken in, which would be taken in twice.
+RECEIPT_MAIL_AGAIN = ("not_a_bill", "failed")
+
+
+@app.route("/admin/receipts/inbox/again", methods=["POST"])
+@owner_required
+def admin_receipts_mail_again():
+    """One email the reader passed over, looked at again now: for the one it
+    got wrong. The hourly reader never goes back, since it reads on from
+    where it stopped."""
+    mailbox = (request.form.get("mailbox") or "").strip()
+    message_id = (request.form.get("message_id") or "").strip()
+    back = redirect(url_for("admin_receipts_inbox"))
+    conn = get_db()
+    row = conn.execute("SELECT outcome FROM receipt_mail_seen WHERE mailbox = ? "
+                       "AND message_id = ?", (mailbox, message_id)).fetchone()
+    on = receipt_mail_on(conn)
+    conn.close()
+    if row is None or row["outcome"] not in RECEIPT_MAIL_AGAIN:
+        flash("That email cannot be looked at again: only one passed over as not an invoice, "
+              "or one that could not be read, can.", "error")
+        return back
+    if not on:
+        flash("Reading the inboxes is switched off, or Microsoft 365 is not connected.",
+              "error")
+        return back
+    token = get_graph_token()
+    msg = graph_get(f"/users/{mailbox}/messages/{message_id}", token,
+                    headers=RECEIPT_MAIL_PREFER,
+                    params={"$select": "id,internetMessageId,receivedDateTime,from,subject,"
+                                       "hasAttachments,internetMessageHeaders"}) \
+        if token else None
+    if msg is None:
+        flash("Microsoft would not give the email: "
+              f"{graph_last_error() or 'no token'}. Try again in a while.", "error")
+        return back
+    try:
+        outcome, why, documents, error = receipt_mail_one(token, mailbox, msg)
+    except Exception as e:
+        note_site_error("page", "looking at one email again", e)
+        outcome, why, documents = None, None, 0
+        error = f"{type(e).__name__}: {str(e)[:300]}"
+    if error:
+        flash(f"It could not be read this time: {error}", "error")
+        return back
+    conn = get_db()
+    _receipt_mail_seen(conn, mailbox, msg, outcome, why, documents)
+    conn.commit()
+    conn.close()
+    if documents:
+        wake_receipt_worker()
+        flash(f"Taken in: {documents} {'document' if documents == 1 else 'documents'} from "
+              f"that email ({why}). Each is read in the next few minutes.", "success")
+    else:
+        flash(f"Looked at again, and still not taken in: {why or 'no invoice in it'}.",
+              "success")
+    return back
+
+
 @app.route("/admin/receipts/inbox")
 @owner_required
 def admin_receipts_inbox():
@@ -113859,7 +113953,8 @@ def admin_receipts_inbox():
         search_hint="Search the subject, the sender or why")
     lv = list_page(lv, request.args)
     return render_template("admin_receipts_inbox.html", lv=lv, rows=lv["rows"], on=on,
-                           graph_on=graph_enabled(), tag=RECEIPT_MAIL_TAG)
+                           graph_on=graph_enabled(), tag=RECEIPT_MAIL_TAG,
+                           again=RECEIPT_MAIL_AGAIN)
 
 
 @app.route("/admin/receipts/missing")

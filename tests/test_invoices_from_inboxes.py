@@ -37,6 +37,8 @@ import re
 from _harness import Suite, clients, db, flashes
 import _harness
 from test_receipts_from_a_phone import real_pdf
+import secrets
+from PIL import Image, ImageDraw
 
 m = _harness.m
 BOX = "zzinvoices@example.invalid"
@@ -78,16 +80,19 @@ class FakeGraph:
         self.last_error = None
 
     def add(self, box, mid, subject, sender, *, html=None, text=None, files=(), headers=(),
-            when="2026-12-01T09:00:00Z", internet_id=None):
+            when="2026-12-01T09:00:00Z", internet_id=None, inline=False):
         self.boxes[box].append({
             "id": mid, "internetMessageId": internet_id or f"<{mid}@example.invalid>",
             "receivedDateTime": when, "subject": subject,
             "from": {"emailAddress": {"address": sender, "name": sender.split("@")[0]}},
-            "hasAttachments": bool(files),
+            # Microsoft says an email has no attachments when every file in
+            # it is inline -- as every photo from iPhone Mail is.
+            "hasAttachments": bool(files) and not inline,
             "internetMessageHeaders": [{"name": k, "value": v} for k, v in headers],
             "_body": {"contentType": "html" if html else "text", "content": html or text or ""},
             "_files": [{"@odata.type": "#microsoft.graph.fileAttachment", "id": f"a{i}",
-                        "name": name, "contentType": ctype, "size": len(data), "isInline": False}
+                        "name": name, "contentType": ctype, "size": len(data),
+                        "isInline": inline}
                        for i, (name, ctype, data) in enumerate(files)],
         })
         for i, (_name, _ctype, data) in enumerate(files):
@@ -117,6 +122,8 @@ class FakeGraph:
                 self.last_error = "Microsoft said 503"
                 return None
             msg = self._msg(hit.group(1), hit.group(2))
+            if "internetMessageHeaders" in params.get("$select", ""):
+                return {k: v for k, v in msg.items() if not k.startswith("_")} if msg else None
             if "categories" in params.get("$select", ""):
                 return {"categories": self.categories.get(hit.group(2), [])}
             return {"body": msg["_body"], "toRecipients": [{"emailAddress": {"address": hit.group(1)}}],
@@ -613,6 +620,107 @@ def run():
             detail=str(dict(later)) if later else "never written down")
     s.check("and each time it is written on Site errors, so the fault is seen",
             len(noted) == 3 and all("drawn too tall" in e for _p, e in noted), detail=str(noted))
+
+    s.section("Photographs sent from a phone")
+    # iPhone Mail sends every photograph inline, and Microsoft then says the
+    # email has no attachments: on 11 Dec four photographed receipts were
+    # passed over as a blank email.
+
+    def snapshot():
+        img = Image.new("RGB", (900, 1200), (240, 238, 230))
+        img.paste(Image.effect_noise((700, 500), 60).convert("RGB"), (100, 300))
+        ImageDraw.Draw(img).text((120, 120), f"zz {secrets.token_hex(8)}", fill=(0, 0, 0))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=92)
+        return out.getvalue()
+    shots = [snapshot() for _ in range(3)]
+    s.check("(the test's photographs are as big as a phone's)",
+            all(len(b) > m.RECEIPT_MAIL_INLINE_PHOTO_MIN for b in shots),
+            detail=str([len(b) for b in shots]))
+    logo = io.BytesIO()
+    Image.new("RGB", (120, 40), (20, 60, 120)).save(logo, "PNG")
+    g.add(BOX, "m-iphone", "", "owner.zzinv@example.invalid", text="\n\n\nSent from my iPhone",
+          files=[(f"IMG_{i}.JPG", "image/jpeg", b) for i, b in enumerate(shots[:2])],
+          inline=True, when="2026-12-04T09:00:00Z")
+    g.add(BOX, "m-signed", "Votre facture 77", "boutique@example.invalid",
+          html="<p>Merci de votre visite. Total 30,00 €</p>",
+          files=[("logo.png", "image/png", logo.getvalue())], inline=True,
+          when="2026-12-04T09:10:00Z")
+    g.add(BOX, "m-hero", "Les nouveautés de Noël", "news@linge.example.invalid",
+          html="<p>" + "Découvrez nos nouvelles collections de linge pour la maison. " * 12 + "</p>",
+          files=[("hero.jpg", "image/jpeg", shots[2])], inline=True,
+          when="2026-12-04T09:20:00Z")
+    asked = {}
+
+    def asking(subject, sender, text, files):
+        asked[sender] = [f["name"] for f in files]
+        return sorter(subject, sender, text, files)
+    with Inboxes(g, asking):
+        try:
+            run_job()
+        except Exception as e:
+            s.check("the inbox is read", False, detail=f"{type(e).__name__}: {e}")
+    row = seen("m-iphone")
+    s.check("a phone's photographs are taken in, though Microsoft says nothing is attached",
+            row is not None and row["outcome"] == "read" and row["documents"] == 2
+            and len(snaps_of("m-iphone")) == 2,
+            detail=str(dict(row)) if row else "never looked at")
+    s.check("without asking the sorter, which is told names and never sees a picture",
+            not any("owner.zzinv" in k for k in asked), detail=str(asked))
+    s.check("a logo set in an invoice's words is not taken for a receipt",
+            len(snaps_of("m-signed")) == 1 and any("boutique" in k and v == [] for k, v in asked.items()),
+            detail=f"{len(snaps_of('m-signed'))} taken in; asked {asked}")
+    s.check("a big picture in a wordy email is shown to the sorter, and the sorter decides",
+            any("news@linge" in k and v == ["hero.jpg"] for k, v in asked.items())
+            and seen("m-hero")["outcome"] == "not_a_bill" and not snaps_of("m-hero"),
+            detail=str(asked))
+    s.check("next to no words is a phone's sign-off, or a line of the sender's own",
+            m.receipt_mail_wordless("\n\nSent from my iPhone")
+            and m.receipt_mail_wordless(
+                "Les reçus de ce matin, pour la comptabilité : merci beaucoup\n\nEnvoyé de mon iPhone")
+            and not m.receipt_mail_wordless("Découvrez nos nouvelles collections. " * 4))
+    s.check("and the sorter is told so for photographs that come with a few words",
+            "Photographs sent with a few words" in m.RECEIPT_MAIL_TRIAGE_SYSTEM)
+
+    s.section("Looking at one email again")
+    passed = [snapshot() for _ in range(2)]
+    g.add(BOX, "m-passed", "", "owner.zzinv@example.invalid", text="Sent from my iPhone",
+          files=[(f"IMG_9{i}.JPG", "image/jpeg", b) for i, b in enumerate(passed)],
+          inline=True, when="2026-12-04T10:00:00Z")
+    # As the reader before 11 Dec wrote it down: a blank email.
+    conn = db()
+    m._receipt_mail_seen(conn, BOX, g._msg(BOX, "m-passed"), "not_a_bill", "a blank email")
+    conn.commit()
+    conn.close()
+    with Inboxes(g, sorter):
+        page = oc.get("/admin/receipts/inbox").get_data(as_text=True)
+    s.check("an email passed over can be looked at again from its row",
+            'value="m-passed"' in page and "Look at it again" in page)
+    s.check("but not one taken in, which would be taken in twice, nor a guest's",
+            'value="m-iphone"' not in page and 'value="m-guest"' not in page)
+    with Inboxes(g, sorter):
+        r = oc.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-passed"}, follow_redirects=True)
+    row = seen("m-passed")
+    s.check("looked at again, its photographs are taken in",
+            row["outcome"] == "read" and row["documents"] == 2 and len(snaps_of("m-passed")) == 2
+            and any("Taken in: 2 documents" in f for f in flashes(r)),
+            detail=f"{dict(row)} {flashes(r)}")
+    with Inboxes(g, sorter):
+        r = oc.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-passed"}, follow_redirects=True)
+    s.check("and asked again, it is refused rather than taken in twice",
+            len(snaps_of("m-passed")) == 2 and any("cannot be looked at again" in f for f in flashes(r)),
+            detail=str(flashes(r)))
+    with Inboxes(g, sorter) as ib:
+        r = oc.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-guest"}, follow_redirects=True)
+    s.check("a guest's email is never looked at again, nor sent to be sorted",
+            seen("m-guest")["outcome"] == "guest" and not ib.sorted
+            and any("cannot be looked at again" in f for f in flashes(r)), detail=str(flashes(r)))
+    s.check("which is not staff's",
+            ec.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-passed"}).status_code in (302, 403))
 
     # ------------------------------------------------------------------
     s.section("Tagged green only when it is in Pennylane, then filed")
