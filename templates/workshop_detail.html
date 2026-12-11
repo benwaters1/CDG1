@@ -124,6 +124,14 @@
   </dl>
 </div></section>
 
+<!-- ============ CUISINE DU TERROIR ============ -->
+{#- 9 Dec 2026 (owner's brief, the retreats' food): after what is included at a glance and before the days, as the
+    mock-up places it, so its invitation to book leads straight down to the dates. The strip leaves out any
+    photograph the page already shows (the hero, the opening, the glance, the days and what follows them). -#}
+{%- from '_cuisine_terroir.html' import cuisine_terroir -%}
+{%- set _ct_skip = [_wh.u, RLP['open'][0], RLP['glance'][0]] + RLP['days']|map('first')|list + RLP['after_photos']|map('first')|list -%}
+{{ cuisine_terroir(skip=_ct_skip, winter=ws_kind(workshop)|trim == 'noel') }}
+
 <!-- ============ DATES — the decision ============ -->
 {#- 14 Oct (owner: "make sure the cooking workshop is really good"): Cooking rebuilt - header = the kitchen, 21 photographs
     led by the strongest food photographs. -#}
@@ -224,7 +232,8 @@
   <ul class="g-ticks">
     {% if _inc and not _basis %}{% for item in _inc.split(',') if item.strip() %}{% set _x = item.strip() %}<li>{{ _x[:1]|upper }}{{ _x[1:] }}</li>{% endfor %}
     {% else %}
-    <li>Every meal, prepared by the château’s chefs: a traditional French breakfast, luncheon, dinner and desserts, from local and seasonal produce</li>
+    {#- 9 Dec 2026 (owner's brief, the retreats' food): the meals line, the two tables by name and kind, and the lunches out. -#}
+    <li>Every meal from the château’s chefs: a French breakfast, a long luncheon, and dinners of several courses, from the kitchen garden, the markets and the farms of the Ariège</li>
     <li>A private selection of wines, sparkling wines, apéritifs and spirits with every meal, soft drinks, and the château’s own botanical syrups</li>
     <li>Your room in the château, with three bathrooms on the ground floor shared between the group</li>
     {% if _ex %}<li>The classes and the outings: the kitchen, the brocantes, morning yoga, the river or the mountains, a barbecue on the terrace and much more, all optional</li>
@@ -232,7 +241,10 @@
     <li>Everything on the itinerary, materials included</li>{% endif %}
     <li>On the last night, a banquet in the Salon de Musique, dressed for the occasion, then dancing</li>
     {#- 26 Oct: the three-night plan dines at the château every night; five and seven go out to both. -#}
-    {% set _wn = ws_nights(workshop)|trim %}{% if _wn in ['5','7'] %}<li>Dinners at Maison Beaucoup and at La Maison Lacube, in Les Cabannes</li>{% endif %}
+    {#- 9 Dec 2026: five and seven nights also lunch out in both old towns (Foix, and Ax after Lombrives); three and four
+        lunch in Foix only, so the line is theirs alone. -#}
+    {% set _wn = ws_nights(workshop)|trim %}{% if _wn in ['5','7'] %}<li>Dinner out at Maison Beaucoup, the finer table of the valley, and at La Maison Lacube, a farming family’s table recommended by Gault &amp; Millau</li>
+    <li>Lunch out at favourite tables in the old towns of Foix and Ax-les-Thermes</li>{% endif %}
     <li>A tour of the château and its restoration</li>
     {#- 23 Nov (owner): "also include wine tasting for all 3 workshops". -#}
     <li>A wine tasting</li>

@@ -288,11 +288,18 @@ m = _harness.m
 # it listed /, /book and /book/7 alone: the tapestry out of the Twin Room's card paragraph, its highlight and its
 # features, the highlight now "Two gilded double beds", and its card's plain bed line ("Two double beds") left out
 # under it. Was: "fca5a2a"
+# 10 Dec 2026: moved to 8e49946, Cuisine du Terroir (the owner's brief of 9 Dec, the retreats' food) merged with
+# main at 7a5c33b. Against de9b4a7 it listed /workshops and the four retreat pages (the section, the days naming
+# Maison Beaucoup and La Maison Lacube, several courses by candlelight, what is included), / and /events/private
+# (the included line), and /book/1 to /book/5 (Daniel's word on the breakfast), and nothing else. Was: "de9b4a7"
+# 11 Dec 2026: moved to 6680342, the merge of main at 42b4d63 into Cuisine du Terroir. Against 15eaedf it listed
+# the same pages as against de9b4a7 before the merge (/, /workshops, /events/private, /book/1 to /book/5 and the
+# four retreat pages), and nothing else, so main brought no change to the words here. Was: "15eaedf"
 # 11 Dec 2026: moved to 333ea3e, the nightly copy to OneDrive. Against 15eaedf it listed /privacy alone, at
 # Microsoft's entry: the new sentence saying it keeps each night's copy in the chateau's own OneDrive, that
 # each is deleted when it is thirty days old, and that a file deleted here leaves OneDrive within thirty days.
 # Was: "15eaedf"
-COPY_BASE = "333ea3e"
+COPY_BASE = "6680342"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {

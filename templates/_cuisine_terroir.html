@@ -1,0 +1,220 @@
+{#- =============================================================================
+    CUISINE DU TERROIR. The owner's brief of 9 Dec 2026 (third version), built to the owner's mock-up,
+    mockups/Cuisine-du-Terroir-section.html, whose words are the final copy. One section, kept compact on purpose
+    (the owner: the longer version "takes up too much space in the workshop section"): the detail lives inside the
+    same footprint -- the larder's line changes beneath it, the photographs scroll sideways, and the menu stays
+    folded until a guest opens it. It replaces "The Table" on /workshops (the owner: "i dont want it to be called
+    the table") and sits on every retreat's page before its dates.
+
+    cuisine_terroir(skip, winter)
+      skip    photographs already on the page, left out of the strip so no page shows one twice. The fixed ones
+              (the kitchen bench, the starter, the two apéritif trays) are never skipped: the page around them
+              gives way instead (_retreat_layout.html, workshops_public.html).
+      winter  Noël. No luncheon in the garden, no embers beneath the stars, no terrace: December's days have
+              none of them (test_retreat_days, NOT_IN_WINTER), so the words that describe a guest's day say so,
+              and the strip leaves out the three plates whose line is a summer meal (CT_SUMMER). The sample
+              menu stays a summer one, and says so: "One summer evening, by way of example".
+
+    Never "the house" in its own voice (test_site_review_2): "everyone gathers in Le Bar", where the mock-up had
+    "the house gathers". A guest's words are in <blockquote>, as they wrote them.
+    The French stays French on every page (translate="no"); an English line under French is a g-fr__en, which a
+    French page drops (app.py, _FR_GLOSS) rather than print the French twice. Gold text under 24px is
+    --gold-on-warn, the darker gold that passes AA; only the large is --gold-deep.
+    Styles: gudanes-pictures.css, "CUISINE DU TERROIR". Script: below, and the rise is pictures_script()'s .g-rv.
+    Checked by test_cuisine_terroir.
+    ============================================================================= -#}
+{%- from '_illus.html' import illus -%}
+
+{%- macro cuisine_terroir(skip=(), winter=False) -%}
+{%- set I = '/static/img/' -%}
+{#- The larder, in the mock-up's order: drawing, the French, its English line, and where it comes from. -#}
+{%- set CT_LARDER = [
+  ('herbs', 'Le potager', 'The kitchen garden', 'Herbs, salads and vegetables, gathered for the day’s table from the château’s own garden.'),
+  ('trout', 'La truite', 'From next door', 'Trout from the farm beside the château.' if winter else 'Trout from the farm beside the château, grilled over the embers on the terrace.'),
+  ('cheese', 'Le Bethmale', 'The Ariège’s cheese', 'Bethmale, the Ariège’s own mountain cheese, and the farmhouse cheeses of the valley.'),
+  ('coil', 'La saucisse de Toulouse', 'Over the embers', 'The South-West’s own sausage, coiled over the embers, with the saucisse de foie and charcuterie of the Ariège.'),
+  ('gateau', 'La pâtisserie', 'The pastry kitchen', 'Tarts, gâteaux and the desserts of every dinner, made by hand in the château’s own pastry kitchen.'),
+  ('berries', 'Les fruits rouges', 'Of the summer', 'Strawberries and berries at their peak, for tarts and the desserts of summer.'),
+  ('honey', 'Le miel', 'Of the mountains', 'Honey from Pyrenean hives, for the breakfast table.'),
+  ('wine', 'La cave', 'The cellar', 'Wines of the Ariège, a local crémant, and the great wines of France.')] -%}
+{#- The strip: w(ide) or n(arrow), the photograph, its alt, the French caption and its English line, and a crop.
+    The mock-up's second photograph was the roast birds, which lead Cooking in the Cuisine's page as its hero, and a
+    photograph drawn large has one home (test_site_review_2, the owner's second review, 3.3): the roast on old china,
+    from The Table this section replaces, takes its place and its caption. -#}
+{%- set CT_REEL = [
+  ('n', 'retreats/plated-spring-dish.jpg', 'A spring plate on old French china', 'L’assiette de printemps', 'Spring, from the garden', ''),
+  ('w', 'retreats/roast-on-old-china.jpg', 'Chicken, golden from the oven, on old French china beside the candlesticks', 'Volailles dorées au four', 'From the château’s ovens', '50% 66%'),
+  ('w', 'more/fish-with-herbs.jpg', 'A whole fish dressed with herbs from the garden', 'Poisson aux herbes du potager', 'Herbs from the garden', ''),
+  ('n', 'dining/creme-brulee-berries.jpg', 'Crème brûlée with summer berries', 'Crème brûlée aux fruits rouges', 'A summer dessert', ''),
+  ('n', 'xx/tomato-tart-above.jpg', 'A fine tomato tart from above', 'Tarte fine aux tomates', 'A summer luncheon', ''),
+  ('w', 'retreats/trout-on-the-grill.jpg', 'Trout from the farm next door over the embers', 'Truites sur la braise', 'From the farm next door', ''),
+  ('n', 'xx/cheese-and-salad.jpg', 'Cheeses and a salad by the window', 'Fromages de l’Ariège', 'The cheeses of the valley', ''),
+  ('n', 'xx/cake-slice-violas.jpg', 'A slice of gâteau with violas on painted china', 'Gâteau aux pensées', 'From the pastry kitchen', ''),
+  ('n', 'retreats/sorbet-pouring.jpg', 'Sparkling wine poured over sorbet in a crystal coupe', 'Sorbet au vin pétillant', 'A pour of sparkling wine', ''),
+  ('w', 'xx/fruit-tarts-garden.jpg', 'Fruit tarts on a platter in the garden', 'Tartelettes aux fruits', 'Luncheon in the garden', ''),
+  ('n', 'xx/croquembouche-garden.jpg', 'A croquembouche dressed with flowers in the garden', 'Le croquembouche', 'A French celebration', '')] -%}
+{#- The plates whose line is a summer meal, which a December guest will not sit down to: not on Noël's strip. -#}
+{%- set CT_SUMMER = ['A summer dessert', 'A summer luncheon', 'Luncheon in the garden'] -%}
+{%- set CT_MENU = [
+  ('Asperges de saison, herbes du potager', 'Asparagus of the season, herbs from the garden'),
+  ('Truite de la ferme voisine, beurre noisette', 'Trout from the farm next door, brown butter'),
+  ('Ballottine de pintade', 'Ballotine of guinea fowl'),
+  ('Fromages de l’Ariège', 'Cheeses of the Ariège'),
+  ('Crème brûlée aux fruits rouges', 'Crème brûlée with summer berries')] -%}
+<section class="g-sec g-ct" id="cuisine" aria-labelledby="ct-h"><div class="g-wrap">
+
+  <div class="g-ct__top g-rv">
+    <div class="g-ct__photos">
+      <figure class="g-ct__main">{{ pic(I ~ 'xx/the-kitchen.jpg', 'The château’s kitchen bench laid with the day’s produce: tomatoes, chard, beans and herbs', sizes='(min-width: 60rem) 36rem, 92vw', pos='50% 88%') }}</figure>
+      <figure class="g-ct__inset">{{ pic(I ~ 'retreats/plated-starter.jpg', 'A starter on old French china, the silver laid', sizes='(min-width: 60rem) 14rem, 36vw') }}<figcaption lang="fr" translate="no">L’entrée</figcaption></figure>
+      <div class="g-ct__medal" aria-hidden="true">{{ illus('cuisine') }}</div>
+    </div>
+    <div class="g-ct__words">
+      <p class="g-ct__fr" lang="fr" translate="no">Au Château de Gudanes</p>
+      <p class="g-ct__eye" lang="fr" translate="no">Gastronomie</p>
+      <h2 class="g-ct__h" id="ct-h" lang="fr" translate="no">Cuisine du Terroir</h2>
+      <p class="g-ct__sub">Gourmet French cooking from the garden, the markets and the farms of the Ariège, with every meal of it included</p>
+      <div class="g-ct__orn" aria-hidden="true"><i></i></div>
+      <p class="g-p g-ct__p">Food is one of the great pleasures of a retreat at Gudanes, and every meal at the château is cooked here, in its own kitchens, by its own chefs. They cook in the classic French way, from what the valley gives: herbs and vegetables gathered from the kitchen garden, trout from the farm beside the château, and cheeses, charcuterie and fruit from the markets of the Ariège.</p>
+      {%- if winter %}
+      <p class="g-p g-ct__p">The day opens with baguettes and croissants from the village <i lang="fr" translate="no">boulangerie</i>. As the light goes, <i lang="fr" translate="no">l’apéritif</i> by the fire; then several courses served by candlelight on old French china, with the wines of France and of the Ariège.</p>
+      {%- else %}
+      <p class="g-p g-ct__p">The day opens with baguettes and croissants from the village <i lang="fr" translate="no">boulangerie</i>, and luncheon is a long table carried out into the garden. As the light goes, <i lang="fr" translate="no">l’apéritif</i>; then, on most evenings, several courses served by candlelight on old French china, with the wines of France and of the Ariège. On others, <i lang="fr" translate="no">saucisse de Toulouse</i> turns over the embers beneath the stars, or the day ends with a supper of everything you cooked yourselves.</p>
+      {%- endif %}
+      <p class="g-ct__quote"><i lang="fr" translate="no">« Du potager à l’assiette. »</i> <span class="g-fr__en">From the garden to the plate</span></p>
+    </div>
+  </div>
+
+  {#- Four promises, in a gold-ruled ribbon: the marketing pass of 9 Dec, in place of the small "Tout est compris" frame. -#}
+  <ul class="g-ct__marks g-rv">
+    {%- for kind, fr, en in [('cuisine', 'Les chefs du château', 'Every meal at the château, cooked in its own kitchens'),
+                             ('herbs', 'Du potager', 'Herbs and vegetables from its own garden'),
+                             ('cheese', 'Du terroir', 'From the farms and markets of the Ariège'),
+                             ('laurel', 'Tout est compris', 'Every meal, every glass, every apéritif')] %}
+    <li class="g-ct__mark">{{ illus(kind, 'g-ct__mv') }}<div><p class="g-ct__mfr" lang="fr" translate="no">{{ fr }}</p><p class="g-ct__men">{{ en }}</p></div></li>
+    {%- endfor %}
+  </ul>
+
+  {#- The larder. Each item a real button (a <li role="button"> is not a list item, and a list of them is not a
+      list): it names the line beneath it with aria-controls, and says it is the one shown with aria-pressed. The
+      line starts on Le potager in the HTML itself, so it reads without the script. -#}
+  <div class="g-ct__lh g-rv"><p class="g-ct__lhp"><i lang="fr" translate="no">Le garde-manger</i> <span class="g-fr__en">The larder of the Ariège</span></p></div>
+  <ul class="g-ct__larder g-rv">
+    {%- for kind, fr, en, tip in CT_LARDER %}
+    <li class="g-ct__li"><button type="button" class="g-ct__pick{% if loop.first %} is-on{% endif %}" aria-controls="ct-desc" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ illus(kind, 'g-ct__lv') }}<b class="g-ct__ln" lang="fr" translate="no">{{ fr }}</b> <span class="g-fr__en">{{ en }}</span><small class="g-ct__tip" hidden>{{ tip }}</small></button></li>
+    {%- endfor %}
+  </ul>
+  <p class="g-ct__desc" id="ct-desc" aria-live="polite"><b lang="fr" translate="no">{{ CT_LARDER[0][1] }}</b> {{ CT_LARDER[0][3] }}</p>
+
+  {#- The plates: one row that scrolls and snaps, 270px high (230px on a tablet), wide and narrow by turns. -#}
+  <div class="g-ct__plates g-rv">
+    <button type="button" class="g-ct__arrow g-ct__arrow--l" data-ct-go="-1" aria-controls="ct-reel" aria-label="Previous photographs" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg></button>
+    <div class="g-ct__reel" id="ct-reel" tabindex="0" role="group" aria-label="Photographs from the château’s kitchen">
+      {%- for size, src, alt, fr, en, pos in CT_REEL if (I ~ src) not in skip and not (winter and en in CT_SUMMER) %}
+      <figure class="g-ct__plate g-ct__plate--{{ size }}">{{ pic(I ~ src, alt, sizes=('(min-width: 60rem) 360px, 300px' if size == 'w' else '(min-width: 60rem) 205px, 180px'), pos=pos) }}<figcaption><i lang="fr" translate="no">{{ fr }}</i> <span class="g-fr__en">{{ en }}</span></figcaption></figure>
+      {%- endfor %}
+    </div>
+    <button type="button" class="g-ct__arrow g-ct__arrow--r" data-ct-go="1" aria-controls="ct-reel" aria-label="More photographs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4 8 8-8 8"/></svg></button>
+    <p class="g-ct__dots" aria-hidden="true"><i class="is-on"></i><i></i><i></i><i></i></p>
+  </div>
+
+  {#- L'apéritif: the evening, set apart on navy. On a tablet or a phone the words go on top and the two
+      photographs sit side by side beneath them. -#}
+  <div class="g-ct__apero g-rv">
+    <figure class="g-ct__af g-ct__af--l">{{ pic(I ~ 'retreats/pink-cocktails.jpg', 'Pink cocktails on a silver tray', sizes='(min-width: 60rem) 200px, 50vw') }}</figure>
+    <div class="g-ct__at">
+      <div class="g-ct__ahead">{{ illus('cocktail', 'g-ct__av') }}<p class="g-ct__afr"><i lang="fr" translate="no">L’heure de l’apéritif</i> <span class="g-fr__en">As the light goes</span></p></div>
+      <h3 class="g-ct__ah" lang="fr" translate="no">À l’heure bleue</h3>
+      <p class="g-ct__ap">{% if winter %}As the mountains turn blue, everyone gathers in Le Bar.{% else %}As the mountains turn blue, everyone gathers in Le Bar or out on the terrace.{% endif %} A Kir Royale, a Lillet tonic, a coupe of crémant, or a cocktail shaken with the château’s own botanical syrups, and something just as lovely without alcohol for anyone not drinking.</p>
+      <ul class="g-ct__tags" lang="fr" translate="no"><li>Kir Royale</li><li>Lillet tonic</li><li>Crémant</li><li>Cocktails de la maison</li></ul>
+    </div>
+    <figure class="g-ct__af g-ct__af--r">{{ pic(I ~ 'retreats/sparkling-tray.jpg', 'Glasses of sparkling wine on a silver tray', sizes='(min-width: 60rem) 300px, 50vw') }}</figure>
+  </div>
+
+  {#- A sample menu, folded until asked for. The owner shows the dishes to the chefs before it goes live. -#}
+  <details class="g-ct__fold g-rv">
+    <summary class="g-ct__sum">{{ illus('candelabra', 'g-ct__fv') }}<b class="g-ct__sumt"><i lang="fr" translate="no">Un soir à Gudanes</i>: a sample dinner menu</b></summary>
+    <div class="g-ct__card">
+      <i class="g-ct__corner g-ct__corner--tl" aria-hidden="true"></i><i class="g-ct__corner g-ct__corner--tr" aria-hidden="true"></i>
+      <i class="g-ct__corner g-ct__corner--bl" aria-hidden="true"></i><i class="g-ct__corner g-ct__corner--br" aria-hidden="true"></i>
+      <p class="g-ct__mt" lang="fr" translate="no">Menu</p>
+      <p class="g-ct__ms" lang="fr" translate="no">Un dîner d’été, par exemple</p>
+      {%- for fr, en in CT_MENU %}
+      <p class="g-ct__course"><b lang="fr" translate="no">{{ fr }}</b> <span class="g-fr__en">{{ en }}</span></p>
+      {%- endfor %}
+      <p class="g-ct__mf">One summer evening, by way of example. The menu is the chefs’ own, and follows the day and the season.</p>
+      <p class="g-ct__mf g-ct__mf--diet">Allergies and diets are designed into the menu from the start: tell us when you register, and the chefs cook for you as carefully as for everyone else.</p>
+    </div>
+  </details>
+
+  {#- In our guests' own words: two reviews from the château's Google listing, word for word, "…" only where the
+      start is cut (settled with the owner, 9 Dec). No names on the retreat pages. -#}
+  <div class="g-ct__voices g-rv">
+    <p class="g-ct__vh"><i lang="fr" translate="no">Ce qu’en disent nos hôtes</i> <span class="g-fr__en">In our guests’ own words</span></p>
+    <div class="g-ct__vq">
+      <figure class="g-ct__v"><blockquote lang="en" translate="no">“The food is out of this world.”</blockquote><figcaption>A retreat guest</figcaption></figure>
+      <figure class="g-ct__v g-ct__v--big"><blockquote lang="en" translate="no">“…the attention to the culinary experiences, lush table settings, and wonderful entertainment and activities. No other place in our worldly travels has matched the vacation we had here!”</blockquote><figcaption>A retreat guest</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="g-ct__close g-rv">
+    <div class="g-ct__orn" aria-hidden="true"><i></i></div>
+    <p class="g-ct__cfr" lang="fr" translate="no">Venez goûter la vie de château</p>
+    <p class="g-ct__ct">Three to seven nights at Gudanes, with every meal, every glass and every apéritif included.</p>
+    <a class="g-btn g-btn--solid g-ct__btn" href="#dates">See the dates and reserve your place</a>
+  </div>
+
+</div></section>
+<script>
+(function(){
+  /* Cuisine du Terroir: the larder's line, and the strip's arrows, dots and drag. Nothing here moves on its own. */
+  var sec = document.getElementById('cuisine');
+  if(!sec) return;
+  sec.classList.add('is-live');
+  var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* The larder: the line beneath says where each thing comes from, on hover, on focus and on a tap. */
+  var picks = [].slice.call(sec.querySelectorAll('.g-ct__pick')), desc = document.getElementById('ct-desc');
+  function pick(b){
+    picks.forEach(function(x){ var on = x === b; x.classList.toggle('is-on', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    var name = document.createElement('b');
+    name.lang = 'fr'; name.setAttribute('translate', 'no');
+    name.textContent = b.querySelector('.g-ct__ln').textContent;
+    desc.textContent = '';
+    desc.appendChild(name);
+    desc.appendChild(document.createTextNode(' ' + b.querySelector('.g-ct__tip').textContent));
+  }
+  picks.forEach(function(b){
+    ['mouseenter', 'focus', 'click'].forEach(function(e){ b.addEventListener(e, function(){ if(!b.classList.contains('is-on')) pick(b); }); });
+  });
+
+  /* The plates: the arrows dim at either end, four dots say how far along, and a mouse can drag the strip. */
+  var reel = document.getElementById('ct-reel');
+  if(!reel) return;
+  var back = sec.querySelector('[data-ct-go="-1"]'), on = sec.querySelector('[data-ct-go="1"]'),
+      dots = [].slice.call(sec.querySelectorAll('.g-ct__dots i'));
+  function upd(){
+    var m = reel.scrollWidth - reel.clientWidth, f = m > 0 ? reel.scrollLeft / m : 0, k = Math.round(f * (dots.length - 1));
+    back.disabled = reel.scrollLeft < 4;
+    on.disabled = reel.scrollLeft > m - 4;
+    dots.forEach(function(d, i){ d.classList.toggle('is-on', i === k); });
+  }
+  [back, on].forEach(function(b){
+    b.addEventListener('click', function(){
+      reel.scrollBy({left: (+b.getAttribute('data-ct-go')) * Math.round(reel.clientWidth * .8), behavior: still ? 'auto' : 'smooth'});
+    });
+  });
+  reel.addEventListener('scroll', upd, {passive: true});
+  window.addEventListener('resize', upd);
+  upd();
+  var down = false, x0 = 0, s0 = 0;
+  reel.addEventListener('mousedown', function(e){
+    if(e.button !== 0) return;
+    down = true; x0 = e.pageX; s0 = reel.scrollLeft;
+    reel.classList.add('is-drag'); e.preventDefault();
+  });
+  window.addEventListener('mouseup', function(){ if(down){ down = false; reel.classList.remove('is-drag'); } });
+  window.addEventListener('mousemove', function(e){ if(down) reel.scrollLeft = s0 - (e.pageX - x0); });
+})();
+</script>
+{%- endmacro %}
