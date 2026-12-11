@@ -394,6 +394,42 @@ def run():
             s.check("tried again, it is given", r["pl_categorised_at"]
                     and r["pl_category_id"] == TRANSPORT, detail=str(dict(r)))
 
+            # Pennylane refusing the key: held, not tried, no try spent.
+            ev.pl.refuse_put = "Pennylane refused it (403): requires scope transactions:all"
+            given("99200071", day(3), -71.70, "Card transaction of 71.70 EUR issued by "
+                  "Zzautoroute Asf SEIX")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzautoroute", day(3), 71.70)
+            conn = db()
+            held = m.receipt_setting(conn, "receipts_categories_error")
+            conn.close()
+            s.check("a refusal of the house's key spends no try, and holds every line back",
+                    r and r["bank_txn_id"] == "99200071" and not r["pl_categorised_at"]
+                    and not r["pl_category_tries"] and "transactions:all" in held,
+                    detail=f"{held} {r and dict(r)}")
+            ev.pl.refuse_put = None
+            before = len(ev.pl.calls)
+            conn = db()
+            conn.execute("UPDATE receipt_snaps SET pl_category_next_at = NULL WHERE id = ?",
+                         (r["id"],))
+            conn.commit()
+            conn.close()
+            work()
+            s.check("held, nothing is asked of Pennylane about it, however often the house looks",
+                    not [c for c in ev.pl.calls[before:] if "99200071" in c[1]]
+                    and not receipt_of("Zzautoroute")["pl_categorised_at"])
+            oc.post(f"/admin/receipts/{r['id']}/retry")
+            work()
+            r = receipt_of("Zzautoroute")
+            s.check("“Try again now”, pressed once the key is right, lets them all go on",
+                    r["bank_txn_id"] == "99200071" and r["pl_categorised_at"]
+                    and r["pl_category_id"] == TRANSPORT, detail=str(dict(r)))
+            conn = db()
+            conn.execute("UPDATE receipt_snaps SET set_aside_at = ? WHERE id = ?",
+                         (m.datetime.now(m.timezone.utc).isoformat(), r["id"]))
+            conn.commit()
+            conn.close()
+
             # Switched off.
             setting("receipts_categorise", "0")
             given("99200061", day(3), -61.60, "Card transaction of 61.60 EUR issued by "

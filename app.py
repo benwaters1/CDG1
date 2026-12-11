@@ -111834,7 +111834,12 @@ def receipt_context(conn):
             "wait_days": _receipt_int_setting(conn, "receipts_wait_days", 1, 60),
             "today": house_today(), "reader_on": claude_configured(),
             "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured(),
-            "categorise_on": pennylane_configured() and receipts_categorise_on(conn)}
+            # Not while Pennylane refuses the house's key its part of it: the
+            # Receipts page says what the key needs, and no receipt spends its
+            # tries on a key nobody has changed yet. Read again with the bank
+            # lines every hour, and cleared when it is given.
+            "categorise_on": (pennylane_configured() and receipts_categorise_on(conn)
+                              and not receipt_setting(conn, "receipts_categories_error"))}
 
 
 def receipt_retake_pending(snap):
@@ -112222,8 +112227,22 @@ def receipt_category_due(snap, ctx):
 
 
 def _receipt_category_fail(snap_id, snap, why):
+    why = redact_secrets(str(why))[:300]
+    if re.search(r"\((?:401|403)\)", why):
+        # The key, not this line (Pennylane: "requires scope transactions:all"):
+        # said on the Receipts page, every line held until the bank lines are
+        # next read, and no try spent.
+        conn = get_db()
+        conn.execute("INSERT INTO app_settings (key, value) VALUES ('receipts_categories_error', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (why,))
+        conn.commit()
+        conn.close()
+        _receipt_set(snap_id, pl_category_error=why,
+                     pl_category_next_at=(datetime.now(timezone.utc)
+                                          + timedelta(hours=1)).isoformat())
+        return
     tries = (snap["pl_category_tries"] or 0) + 1
-    _receipt_set(snap_id, pl_category_error=redact_secrets(str(why))[:300],
+    _receipt_set(snap_id, pl_category_error=why,
                  pl_category_tries=tries,
                  pl_category_next_at=(datetime.now(timezone.utc)
                                       + timedelta(hours=min(12, 2 ** tries))).isoformat())
@@ -112466,9 +112485,10 @@ def receipt_category_setup(conn):
     refused = receipt_setting(conn, "receipts_categories_error")
     if refused:
         return {"name": "Categories", "ok": False,
-                "said": (f"Pennylane would not give the list of categories: {refused} Its key "
+                "said": (f"Held: Pennylane refuses the house's key this. {refused} Its key "
                          f"needs categories and transactions allowed, with writing, when it "
-                         f"is made in Pennylane.")}
+                         f"is made in Pennylane. Nothing is lost meanwhile: each payment is "
+                         f"given its category once it does.")}
     listed = conn.execute(
         "SELECT COUNT(*) FROM pennylane_categories WHERE gone_at IS NULL "
         "AND COALESCE(direction, 'cash_out') != 'cash_in'").fetchone()[0]
@@ -114768,6 +114788,9 @@ def admin_receipt_retry(snap_id):
         """UPDATE receipt_snaps SET pl_attempts = 0, pl_error = NULL, onedrive_error = NULL,
                   pl_category_tries = 0, pl_category_error = NULL, pl_category_next_at = NULL,
                   next_try_at = NULL, claimed_at = NULL WHERE id = ?""", (snap_id,))
+    # Pressed once the key is right: the categories are held no longer (the
+    # hourly read lifts the hold too). A key still refused holds them again.
+    conn.execute("UPDATE app_settings SET value = '' WHERE key = 'receipts_categories_error'")
     conn.commit()
     conn.close()
     wake_receipt_worker()
