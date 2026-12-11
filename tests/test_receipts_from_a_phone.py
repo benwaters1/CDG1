@@ -442,9 +442,18 @@ def run():
                 len(ev.mail) == 1 and row["emailed_at"], detail=str(len(ev.mail)))
         if ev.mail:
             mail = ev.mail[0]
-            s.check("named so it can be found: date, shop, total, and why",
-                    mail["subject"].startswith(f"Receipt: {day(6)} · Leroy Merlin · ")
-                    and "no bank line yet" in mail["subject"], detail=mail["subject"])
+            s.check("named so it can be found: shop, total, date, and why",
+                    mail["subject"].startswith("Receipt — Leroy Merlin, ")
+                    and m.format_date_human(day(6)) in mail["subject"]
+                    and mail["subject"].endswith(": no bank line yet"), detail=mail["subject"])
+            # The owner, 11 Dec 2026: "the email also isn't designed nicely".
+            html = mail.get("html") or ""
+            s.check("drawn as one of the house's letters, not a block of plain text",
+                    "<html" in html.lower() and "Leroy Merlin" in html, detail=html[:200])
+            s.check("with what was read as a card, and a button to its page",
+                    re.search(r">\s*Shop\s*<", html) is not None
+                    and re.search(r">\s*Open the receipt\s*<", html) is not None
+                    and f"/admin/receipts/{sid}" in html, detail=html[-400:])
             s.check("with its PDF attached, to the accounts inbox",
                     mail["attachments"][0]["mime"] == "application/pdf"
                     and mail["to"] == m.house_address_for(db(), "accounts")
@@ -464,6 +473,31 @@ def run():
         s.check("an A4 invoice is found by its transfer weeks after its date",
                 row["doc_kind"] == "invoice" and row["bank_txn_id"] == "99000103",
                 detail=f"{row['doc_kind']} {row['bank_txn_id']}")
+
+    # A card payment abroad: Pennylane holds its line in euros, and only the
+    # line's words keep what was paid. Until 11 Dec 2026 every receipt in
+    # Australian dollars found no line.
+    with Everything(reading={"receipts": [one("Anthropic", day(2), 232.73, currency="AUD")],
+                             "unreadable": False}) as ev:
+        bank_line("99000150", day(1), -143.36,
+                  "Card transaction of 232.73 USD issued by Someone Else")
+        bank_line("99000151", day(1), -143.36,
+                  "Card transaction of 232.73 AUD issued by Anthropic* Claude Team "
+                  "ANTHROPIC.COM (fee: 0.62 EUR)")
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("a receipt in another currency finds the line whose words state its sum",
+                row["bank_txn_id"] == "99000151",
+                detail=f"{row['bank_txn_id']} {row['currency']} {row['total']}")
+    s.check("the sum is read however the bank writes it",
+            m.receipt_label_states("Card transaction of 1,234.56 AUD", "AUD", (1234.56,))
+            and m.receipt_label_states("Paiement 232,73 AUD", "AUD", (232.73,))
+            and m.receipt_label_states("of 1 234,56 aud", "AUD", (1234.56,)))
+    s.check("and never a near miss, another currency, or a euro receipt",
+            not m.receipt_label_states("of 1232.73 AUD", "AUD", (232.73,))
+            and not m.receipt_label_states("of 232.73 USD", "AUD", (232.73,))
+            and not m.receipt_label_states("of 232.73 EUR", "EUR", (232.73,)))
 
     # ------------------------------------------------------------------
     s.section("Two lines that could be it: the owner picks")

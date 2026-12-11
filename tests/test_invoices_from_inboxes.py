@@ -77,6 +77,8 @@ class FakeGraph:
         self.patched = []
         self.fail_message = set()
         self.refuse_patch = False
+        self.flags = {}           # message id -> Outlook's flagStatus
+        self.flag_calls = []
         self.last_error = None
 
     def add(self, box, mid, subject, sender, *, html=None, text=None, files=(), headers=(),
@@ -149,6 +151,10 @@ class FakeGraph:
         if hit and method == "PATCH":
             if self.refuse_patch:
                 return 403, None, "Access is denied (403)"
+            if "flag" in body:
+                self.flags[hit.group(2)] = body["flag"]["flagStatus"]
+                self.flag_calls.append(hit.group(2))
+                return 200, {}, None
             self.categories[hit.group(2)] = body["categories"]
             self.patched.append(hit.group(2))
             return 200, {}, None
@@ -763,6 +769,61 @@ def run():
             refused and "Mail.ReadWrite" in refused and not seen("m-order")["tagged_at"],
             detail=str(refused))
     g.refuse_patch = False
+
+    s.section("Flagged in Outlook, never written about")
+    # The owner, 11 Dec: the invoice is already there in the inbox, so a
+    # letter about it is one email too many -- "use flags".
+    conn = db()
+    conn.execute("UPDATE receipt_snaps SET read_at = ?, vendor = NULL, total = NULL, "
+                 "spent_on = NULL, set_aside_at = NULL WHERE mail_box = ? AND mail_id = ?",
+                 (m.datetime.now(m.timezone.utc).isoformat(), BOX, "m-passed"))
+    conn.execute("UPDATE receipt_mail_seen SET flagged_at = NULL WHERE mailbox = ?", (BOX,))
+    conn.commit()
+    passed_ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM receipt_snaps WHERE mail_box = ? AND mail_id = ?", (BOX, "m-passed"))]
+    conn.close()
+    g.flags.clear()
+    g.flag_calls.clear()
+    g.flags["m-supplier"] = "flagged"      # the owner's own flag, on an email in Pennylane
+    with Inboxes(g, sorter):
+        flagged, unflagged, refused = m.receipt_mail_flags("zz-token")
+    s.check("an emailed invoice that cannot be read has its own email flagged in Outlook",
+            g.flags.get("m-passed") == "flagged" and seen("m-passed")["flagged_at"]
+            and refused is None, detail=f"{g.flags} {refused}")
+    page = oc.get(f"/admin/receipts/{passed_ids[0]}").get_data(as_text=True)
+    s.check("and its page says so", "Its email is flagged in Outlook" in page)
+    s.check("an email whose invoice is in Pennylane is not flagged, and the owner's own "
+            "flag on it is left alone",
+            "m-supplier" not in g.flag_calls and g.flags["m-supplier"] == "flagged",
+            detail=str(g.flag_calls))
+    letters, real_send = [], m.send_email
+    m.send_email = lambda *a, **k: letters.append(a) or True
+    try:
+        conn = db()
+        steps = [m.receipt_next_step(conn, conn.execute(
+            "SELECT * FROM receipt_snaps WHERE id = ?", (sid,)).fetchone()) for sid in passed_ids]
+        conn.close()
+        for sid in passed_ids:
+            m._receipt_email_step(sid)
+    finally:
+        m.send_email = real_send
+    s.check("and nothing is ever written to accounts about it",
+            not letters and not any(st in ("email", "pdf") for st in steps),
+            detail=f"{steps} {letters}")
+    before = list(g.flag_calls)
+    with Inboxes(g, sorter):
+        m.receipt_mail_flags("zz-token")
+    s.check("flagged once, not again every hour", g.flag_calls == before, detail=str(g.flag_calls))
+    conn = db()
+    conn.execute("UPDATE receipt_snaps SET set_aside_at = ? WHERE mail_box = ? AND mail_id = ?",
+                 (m.datetime.now(m.timezone.utc).isoformat(), BOX, "m-passed"))
+    conn.commit()
+    conn.close()
+    with Inboxes(g, sorter):
+        flagged, unflagged, refused = m.receipt_mail_flags("zz-token")
+    s.check("once nothing in it needs the owner, the flag comes off by itself",
+            g.flags.get("m-passed") == "notFlagged" and not seen("m-passed")["flagged_at"]
+            and unflagged >= 1, detail=f"{g.flags.get('m-passed')} {unflagged}")
 
     # ------------------------------------------------------------------
     s.section("The owner's pages")

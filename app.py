@@ -9655,6 +9655,10 @@ def init_db():
                 seen_at TEXT NOT NULL, tagged_at TEXT, filed_at TEXT, error TEXT,
                 tries INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (mailbox, message_id))"""),
+        # When the house flagged the email in Outlook because a receipt in it
+        # needs the owner; cleared when it takes the flag off again.
+        ("receipt_mail_seen_flagged_at",
+         "ALTER TABLE receipt_mail_seen ADD COLUMN flagged_at TEXT"),
         ("receipt_mail_seen_by_internet_id",
          "CREATE INDEX IF NOT EXISTS idx_receipt_mail_seen_internet "
          "ON receipt_mail_seen(internet_id)"),
@@ -109370,8 +109374,9 @@ RECEIPT_UNREADABLE_EMAIL_HOURS = 24
 # Except from these, which have no screen to say "take it again" on: a scan
 # accounts must hear about is emailed at once, while the paper is still
 # beside the scanner, rather than a day later for a retake nobody was asked
-# for (10 Dec 2026).
-RECEIPT_EMAIL_AT_ONCE_SOURCES = ("scanner",)
+# for (10 Dec 2026). An invoice from an inbox has no retake either: its
+# email is flagged at once (never emailed: receipt_mail_flags).
+RECEIPT_EMAIL_AT_ONCE_SOURCES = ("scanner", "mail")
 # An A4 invoice is paid on its terms, often by transfer weeks later, not at a
 # till: its bank line is looked for this many days after its date, and it is
 # emailed as unmatched only after this many.
@@ -110429,11 +110434,45 @@ def receipt_label_learned(learned, label):
     return any(ws and all(w in words for w in ws) for ws in learned)
 
 
+# A sum written in a bank line's words: "232.73 AUD", "1,234.56 USD",
+# "232,73 AUD". Thousands may be grouped by a comma, a stop or a space.
+_RECEIPT_LABEL_SUM = r"(?<![\d.,])(\d+(?:[ ,.]\d{3})*(?:[.,]\d{1,2})?)\s*%s\b"
+
+
+def _receipt_label_number(text):
+    text = text.replace(" ", "")
+    last = max(text.rfind(","), text.rfind("."))
+    if last >= 0 and len(text) - last - 1 in (1, 2):
+        whole, cents = text[:last], text[last + 1:]
+    else:
+        whole, cents = text, "0"
+    try:
+        return float(re.sub(r"[,.]", "", whole) + "." + cents)
+    except ValueError:
+        return None
+
+
+def receipt_label_states(label, currency, totals):
+    """Whether a bank line's own words state one of these sums in this
+    currency. A card payment abroad is held by Pennylane in euros, the
+    account's money (−€143.36), and only the label keeps what was paid: Wise
+    writes "Card transaction of 232.73 AUD issued by Anthropic". Every
+    receipt in Australian dollars found no line until 11 Dec 2026."""
+    if not currency or currency == "EUR" or not label:
+        return False
+    for found in re.finditer(_RECEIPT_LABEL_SUM % re.escape(currency), label, re.I):
+        n = _receipt_label_number(found.group(1))
+        if n is not None and any(t and abs(n - float(t)) < 0.005 for t in totals):
+            return True
+    return False
+
+
 def receipt_bank_candidates(conn, snap, *, wider=False):
     """The bank lines this receipt could be, best first.
 
     The total to the cent -- in euros, or in the receipt's own currency when
-    it is not euros -- on a day near the receipt's, not already justified in
+    it is not euros, as Pennylane holds it or as the line's words state it
+    (receipt_label_states) -- on a day near the receipt's, not already justified in
     Pennylane, not taken by another receipt, and not money coming in from a
     customer. `wider` doubles the days either side, for the owner choosing by
     hand.
@@ -110453,18 +110492,25 @@ def receipt_bank_candidates(conn, snap, *, wider=False):
         before, after = before * 2 + 3, after * 2 + 3
     currency = (snap["currency"] or "EUR").upper()
     column = "amount" if currency == "EUR" else "currency_amount"
+    totals = (float(total), float(snap["amount_due"] or total))
     rows = conn.execute(
         f"""SELECT t.* FROM pennylane_transactions t
              WHERE t.gone_at IS NULL AND t.customer_id IS NULL
                AND t.txn_date BETWEEN ? AND ?
-               AND (ABS(ABS(t.{column}) - ?) < 0.005 OR ABS(ABS(t.{column}) - ?) < 0.005)
-               AND (? = 'EUR' OR UPPER(COALESCE(t.currency, 'EUR')) = ?)
+               AND (((ABS(ABS(t.{column}) - ?) < 0.005 OR ABS(ABS(t.{column}) - ?) < 0.005)
+                     AND (? = 'EUR' OR UPPER(COALESCE(t.currency, 'EUR')) = ?))
+                    OR (? != 'EUR' AND UPPER(COALESCE(t.label, '')) LIKE ?))
                AND COALESCE(t.matched_count, 0) = 0
                AND NOT EXISTS (SELECT 1 FROM receipt_snaps s WHERE s.bank_txn_id = t.id
                                  AND s.id != ? AND s.set_aside_at IS NULL)""",
         ((day - timedelta(days=before)).isoformat(), (day + timedelta(days=after)).isoformat(),
-         float(total), float(snap["amount_due"] or total), currency, currency,
+         *totals, currency, currency, currency, f"%{currency}%",
          snap["id"])).fetchall()
+    # The words were only asked to name the currency: the sum is read here.
+    rows = [t for t in rows
+            if ((currency == "EUR" or (t["currency"] or "EUR").upper() == currency)
+                and any(abs(abs(t[column] or 0) - x) < 0.005 for x in totals))
+            or receipt_label_states(t["label"], currency, totals)]
     out = []
     # Read once: how the owner's picks say this shop appears on the bank.
     learned = receipt_bank_names_for(conn, snap) if rows else []
@@ -110504,12 +110550,16 @@ def receipt_bank_choice(conn, snap, candidates=None):
         day = parse_date(snap["spent_on"])
         currency = (snap["currency"] or "EUR").upper()
         column = "amount" if currency == "EUR" else "currency_amount"
-        alike = conn.execute(
-            f"""SELECT COUNT(*) FROM pennylane_transactions
-                 WHERE gone_at IS NULL AND ABS(ABS({column}) - ?) < 0.005
-                   AND txn_date BETWEEN ? AND ?""",
-            (float(snap["total"]), (day - timedelta(days=30)).isoformat(),
-             (day + timedelta(days=30)).isoformat())).fetchone()[0]
+        near = conn.execute(
+            f"""SELECT {column} AS sum, label FROM pennylane_transactions
+                 WHERE gone_at IS NULL AND txn_date BETWEEN ? AND ?
+                   AND (ABS(ABS({column}) - ?) < 0.005
+                        OR (? != 'EUR' AND UPPER(COALESCE(label, '')) LIKE ?))""",
+            ((day - timedelta(days=30)).isoformat(), (day + timedelta(days=30)).isoformat(),
+             float(snap["total"]), currency, f"%{currency}%")).fetchall()
+        alike = sum(1 for t in near
+                    if abs(abs(t["sum"] or 0) - float(snap["total"])) < 0.005
+                    or receipt_label_states(t["label"], currency, (snap["total"],)))
         if alike == 1:
             return only, len(candidates)
     named = [c for c in wanting if c["named"]]
@@ -111413,17 +111463,22 @@ def receipt_email_reason(snap, ctx):
 
 
 def receipt_email(conn, snap, reason):
-    """(subject, body) for the email to accounts about a receipt that did not
-    go to Pennylane. Plain, like every notice the house sends itself: it is
-    read in Outlook as work."""
+    """(subject, body) for the email to accounts about a photographed receipt
+    that did not go to Pennylane. Written to be drawn as one of the house's
+    letters (letter_html): the reason, a card of what was read, and a button
+    to its page. The owner, 11 Dec 2026: "the email also isn't designed
+    nicely, do it properly". Only ever for a photograph or a scan: an invoice
+    that came by email is never written about, its email is flagged."""
     link = conn.execute("SELECT label FROM receipt_links WHERE id = ?",
                         (snap["link_id"],)).fetchone() if snap["link_id"] else None
     total = receipt_total_words(snap) or "—"
     tail, said = RECEIPT_EMAIL_WHY[reason]
-    subject = "Receipt: " + " · ".join(
-        b for b in (snap["spent_on"], snap["vendor"], total) if b and b != "—")
+    day = parse_date(snap["spent_on"] or "")
+    subject = "Receipt — " + ", ".join(
+        b for b in (snap["vendor"], total if total != "—" else None,
+                    format_date_human(snap["spent_on"]) if day else None) if b)
     if tail:
-        subject += f" — {tail}"
+        subject += f": {tail}"
     # How it came, in the words of the way it came: "photographed on the
     # phone" was said of every one, scans and emails included.
     came, off = {
@@ -111432,21 +111487,26 @@ def receipt_email(conn, snap, reason):
         "upload": ("Dropped on the receipts page", "the file"),
     }.get(snap["source"], (f"Photographed on {link['label'] if link else 'the phone'}",
                            "the photograph"))
-    day = parse_date(snap["spent_on"] or "")
     lines = [said.format(off=off, days=(house_today() - day).days if day else "",
                          choices=snap["bank_choices"] or "Several",
                          tries=snap["pl_attempts"] or 0,
                          error=snap["pl_error"] or "nothing useful",
                          doubt=(snap["read_doubt"] or "").rstrip(".")), ""]
-    lines.append(f"Shop:   {snap['vendor'] or 'not read'}")
-    lines.append(f"Date:   {format_date_human(snap['spent_on']) if snap['spent_on'] else 'not read'}")
-    lines.append(f"Total:  {total}" + (f" (VAT {money(snap['tax'])})" if snap["tax"] else ""))
+    # One "Label: value" a line, each a row of the letter's card: a value
+    # with a full stop inside it would read as a sentence and break the card.
+    def fact(label, value):
+        value = " ".join(str(value).split()).replace(". ", "; ").rstrip(".")
+        lines.append(f"{label}: {value[:1].upper()}{value[1:]}")
+    fact("Shop", snap["vendor"] or "Not read")
+    fact("Date", format_date_human(snap["spent_on"]) if day else "Not read")
+    fact("Total", total + (f" (VAT {money(snap['tax'])})" if snap["tax"] else ""))
     if snap["description"]:
-        lines.append(f"What:   {snap['description']}")
+        fact("What", snap["description"])
+    fact("How it came", f"{came}, {local_datetime_str(snap['received_at'])}")
     if snap["onedrive_path"]:
-        lines.append(f"OneDrive:  {snap['onedrive_path']}")
-    lines += ["", f"{came} {local_datetime_str(snap['received_at'])}, and read off {off}, "
-                  "not typed. Its page:",
+        fact("OneDrive", snap["onedrive_path"])
+    lines += ["", f"Every figure here was read off {off}, not typed.", "",
+              "Open the receipt:",
               house_url_for("admin_receipt", snap_id=snap["id"], _external=True)]
     return subject[:200], "\n".join(lines)
 
@@ -111458,12 +111518,20 @@ def _receipt_email_step(snap_id):
     if not reason:
         conn.close()
         return
+    if snap["source"] == "mail":
+        # Never a letter about an invoice that is itself an email: it is
+        # flagged where it already is (receipt_mail_flags).
+        conn.close()
+        return
     to = receipts_email_to(conn)
     subject, body = receipt_email(conn, snap, reason)
     conn.close()
     report = {}
+    # Drawn as one of the house's letters, though it goes to the house: the
+    # owner reads these, and a plain block of text was not good enough.
     went = send_email(
-        to, subject, body, area="accounts", keep=True, report=report,
+        to, subject, body, html=letter_html(subject, body) or None, area="accounts",
+        keep=True, report=report,
         attachments=[{"filename": receipt_file_name(snap),
                       "path": os.path.join(UPLOAD_DIR, snap["pdf_filename"]),
                       "mime": "application/pdf"}])
@@ -111488,8 +111556,10 @@ def receipt_next_step(conn, snap, *, ctx=None):
     if not receipt_ready(snap) or receipt_doubtful(snap):
         # Not filed under a name it does not have, or under figures that do
         # not add up. Emailed, with its PDF, once its day for a retake is up
-        # (receipt_email_reason).
-        if not snap["emailed_at"] and receipt_email_reason(snap, ctx):
+        # (receipt_email_reason) -- a photograph's; an emailed invoice's own
+        # email is flagged instead.
+        if snap["source"] != "mail" and not snap["emailed_at"] \
+                and receipt_email_reason(snap, ctx):
             return "email" if snap["pdf_filename"] else "pdf"
         return None
     if not snap["settled_at"]:
@@ -111515,7 +111585,10 @@ def receipt_next_step(conn, snap, *, ctx=None):
             return "match"
     if ctx["onedrive_on"] and not snap["onedrive_at"]:
         return "onedrive"
-    if not snap["emailed_at"] and receipt_email_reason(snap, ctx):
+    # The owner, 11 Dec 2026: "the emails should be from if a receipt photo is
+    # taken, not from the emails ... use flags". An invoice that came by
+    # email is never written about: its email is flagged in Outlook.
+    if snap["source"] != "mail" and not snap["emailed_at"] and receipt_email_reason(snap, ctx):
         return "email"
     return None
 
@@ -112446,6 +112519,11 @@ def run_receipt_mail_job(conn):
         said.append(f"{tagged} tagged {RECEIPT_MAIL_TAG}, {filed} filed")
     if tag_error:
         failed.append(tag_error)
+    flagged, unflagged, flag_error = receipt_mail_flags(token)
+    if flagged or unflagged:
+        said.append(f"{flagged} flagged, {unflagged} flag(s) taken off")
+    if flag_error:
+        failed.append(flag_error)
     wake_receipt_worker()
     if failed:
         raise JobFailed("; ".join(said + failed))
@@ -112564,6 +112642,58 @@ def _receipt_mail_folder(token, mailbox, name, year, cache):
     inner, err = child(f"/users/{mailbox}/mailFolders/{top}/childFolders", str(year))
     cache[key] = (inner, err)
     return inner, err
+
+
+def receipt_mail_needs_you(conn, mailbox, message_id, ctx):
+    """Whether any receipt taken from this email needs the owner: what a
+    photograph's would be emailed about (receipt_email_reason) -- not read,
+    figures that do not add up, no bank line by now, Pennylane refusing."""
+    return any(receipt_email_reason(d, ctx) for d in conn.execute(
+        "SELECT * FROM receipt_snaps WHERE mail_box = ? AND mail_id = ? "
+        "AND split_count IS NULL", (mailbox, message_id)).fetchall())
+
+
+def receipt_mail_flags(token):
+    """Each email with a receipt in it that needs the owner, flagged in
+    Outlook; the flag taken off again once none does. The owner, 11 Dec 2026:
+    the invoice is already there in the inbox, so a letter about it is one
+    email too many -- "use flags". Only a flag the house put on is ever taken
+    off: one the owner put on is theirs. (flagged, taken off, the first
+    refusal in words, or None)."""
+    conn = get_db()
+    ctx = receipt_context(conn)
+    rows = conn.execute(
+        "SELECT mailbox, message_id, flagged_at FROM receipt_mail_seen "
+        "WHERE outcome = 'read' AND documents > 0").fetchall()
+    todo = []
+    for r in rows:
+        needs = receipt_mail_needs_you(conn, r["mailbox"], r["message_id"], ctx)
+        if needs and not r["flagged_at"]:
+            todo.append((r["mailbox"], r["message_id"], "flagged"))
+        elif r["flagged_at"] and not needs:
+            todo.append((r["mailbox"], r["message_id"], "notFlagged"))
+    conn.close()
+    flagged = unflagged = 0
+    refused = None
+    for mailbox, mid, status in todo:
+        code, _body, err = graph_mailbox_write(
+            "PATCH", f"/users/{mailbox}/messages/{mid}", token,
+            {"flag": {"flagStatus": status}}, headers=RECEIPT_MAIL_PREFER)
+        if code not in (200, 204):
+            refused = refused or f"{mailbox}: flagging was refused ({err})"
+            continue
+        conn = get_db()
+        conn.execute("UPDATE receipt_mail_seen SET flagged_at = ? WHERE mailbox = ? "
+                     "AND message_id = ?",
+                     (datetime.now(timezone.utc).isoformat() if status == "flagged" else None,
+                      mailbox, mid))
+        conn.commit()
+        conn.close()
+        if status == "flagged":
+            flagged += 1
+        else:
+            unflagged += 1
+    return flagged, unflagged, refused
 
 
 def receipt_mail_follow_up(token):
@@ -112867,11 +112997,12 @@ def receipt_setup(conn):
                  "ANTHROPIC_API_KEY is not set, so nothing is read: each receipt waits for "
                  "you to type the shop, date and total."},
         {"name": "Email", "ok": True,
-         "said": (f"Only a receipt that did not go to Pennylane is emailed, to "
-                  f"{receipts_email_to(conn)} with the PDF: no bank line "
+         "said": (f"Only a photographed or scanned receipt that did not go to Pennylane is "
+                  f"emailed, to {receipts_email_to(conn)} with the PDF: no bank line "
                   f"{_receipt_int_setting(conn, 'receipts_wait_days', 1, 60)} days after its "
-                  f"date, paid in cash, or not readable. One that went to Pennylane is only "
-                  f"filed on OneDrive.")},
+                  f"date, paid in cash, or not readable. An invoice from the inboxes is never "
+                  f"emailed: its own email is flagged in Outlook, and the flag comes off once "
+                  f"nothing in it needs you.")},
         {"name": "OneDrive", "ok": onedrive_configured() and not od_fail,
          "said": (f"Filed in {receipts_onedrive_user(conn)}'s OneDrive, under "
                   f"{receipt_setting(conn, 'receipts_onedrive_folder')}/year/month."
@@ -113403,8 +113534,13 @@ def admin_receipt(snap_id):
     parts = conn.execute(
         "SELECT id, vendor, spent_on, total, currency FROM receipt_snaps WHERE parent_id = ? "
         "ORDER BY id", (snap_id,)).fetchall()
+    mail_seen = conn.execute(
+        "SELECT flagged_at, tagged_at FROM receipt_mail_seen WHERE mailbox = ? "
+        "AND message_id = ?", (row["mail_box"], row["mail_id"])).fetchone() \
+        if row["mail_id"] else None
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
+                           mail_seen=mail_seen,
                            next_id=next_id, reading=reading, parts=parts,
                            phone_note=receipt_phone_check_words(row),
                            is_pdf=row["filename"].lower().endswith(".pdf"),

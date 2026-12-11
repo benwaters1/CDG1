@@ -141,11 +141,19 @@
         <span>{% if snap.onedrive_at %}{{ snap.onedrive_path }}{% elif snap.onedrive_error %}{{ snap.onedrive_error }}{% else %}Not filed yet.{% endif %}</span>
       </div>
       <div class="mail-health__row">
+        {% if snap.source == 'mail' %}
+        <span class="mini-status status-{{ 'overdue' if mail_seen and mail_seen.flagged_at else 'confirmed' }}">Outlook</span>
+        <span>{% if mail_seen and mail_seen.flagged_at %}Its email is flagged in Outlook, since {{ local_datetime_str(mail_seen.flagged_at) }}: something here needs you. The flag comes off by itself once nothing does.
+          {% elif mail_seen and mail_seen.tagged_at %}Its email is tagged &ldquo;On Pennylane&rdquo; in Outlook.
+          {% else %}Never emailed about: it came by email, so its email is flagged in Outlook if it needs you.{% endif %}
+          {% if snap.pdf_filename %}<a href="{{ url_for('admin_receipt_photo', snap_id=snap.id, pdf=1) }}">The PDF</a>{% endif %}</span>
+        {% else %}
         <span class="mini-status status-{{ 'confirmed' if (snap.emailed_at and not snap.email_error) or snap.pl_sent_at or snap.bank_txn_id else 'pending' }}">Email</span>
         <span>{% if snap.emailed_at %}{{ 'Sent' if not snap.email_error else 'Held in the outbox (' ~ snap.email_error ~ ')' }} {{ local_datetime_str(snap.emailed_at) }}.
           {% elif snap.pl_sent_at or snap.bank_txn_id %}Not emailed: it went to Pennylane.
           {% else %}Not emailed yet. Only if it does not go to Pennylane.{% endif %}
           {% if snap.pdf_filename %}<a href="{{ url_for('admin_receipt_photo', snap_id=snap.id, pdf=1) }}">The PDF</a>{% endif %}</span>
+        {% endif %}
       </div>
       {% if snap.pl_error or snap.onedrive_error %}
       <form method="post" action="{{ url_for('admin_receipt_retry', snap_id=snap.id) }}">
