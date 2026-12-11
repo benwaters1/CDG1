@@ -25,28 +25,34 @@ def _readiness(conn):
     return None
 
 
-def _set_backup(conn, hours_ago=None, enabled=True, interval="24"):
-    conn.execute("DELETE FROM audit_log WHERE action IN ('backup_downloaded', 'backup_auto_sent')")
+def _set_backup(conn, hours_ago=None, enabled=True, interval="24", onedrive=False,
+                kind="backup_auto_sent"):
+    """The email backup's switch and schedule, the OneDrive copy's switch, and
+    one backup of `kind` that long ago. The OneDrive copy is off unless asked
+    for: most of these checks are about the email, and the nightly copy sets
+    its own pace whenever it is on."""
+    conn.execute(f"DELETE FROM audit_log WHERE {_harness.BACKUP_RECORD}")
     for key, value in (("automation_backup_email_enabled", "1" if enabled else "0"),
-                       ("automation_backup_interval_hours", interval)):
+                       ("automation_backup_interval_hours", interval),
+                       ("automation_backup_onedrive_enabled", "1" if onedrive else "0")):
         conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
     if hours_ago is not None:
         stamp = (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat()
         conn.execute("INSERT INTO audit_log (actor_user_id, action, target, created_at) "
-                     "VALUES (NULL, 'backup_auto_sent', 'test', ?)", (stamp,))
+                     "VALUES (NULL, ?, 'test', ?)", (kind, stamp))
     conn.commit()
 
 
-def _set_last_run(conn, status=None, message="", fails=0):
+def _set_last_run(conn, status=None, message="", fails=0, job="backup_email"):
     """What the scheduled job recorded about its own last attempt."""
-    conn.execute("DELETE FROM automation_runs WHERE job_name = 'backup_email'")
+    conn.execute("DELETE FROM automation_runs WHERE job_name = ?", (job,))
     if status is not None:
         now = datetime.now(timezone.utc).isoformat()
         conn.execute(
             """INSERT INTO automation_runs (job_name, last_ran_at, last_status,
                  last_message, consecutive_failures)
-               VALUES ('backup_email', ?, ?, ?, ?)""", (now, status, message, fails))
+               VALUES (?, ?, ?, ?, ?)""", (job, now, status, message, fails))
     conn.commit()
 
 
@@ -59,10 +65,12 @@ def run():
     # did not happen to wipe the record in between.
     put_back = [
         _harness.keep_rows(conn, "audit_log", _harness.BACKUP_RECORD),
-        _harness.keep_rows(conn, "automation_runs", "job_name = 'backup_email'"),
+        _harness.keep_rows(conn, "automation_runs",
+                           "job_name IN ('backup_email', 'backup_onedrive')"),
         _harness.keep_rows(conn, "app_settings",
                            "key IN ('automation_backup_email_enabled', "
-                           "'automation_backup_interval_hours')"),
+                           "'automation_backup_interval_hours', "
+                           "'automation_backup_onedrive_enabled')"),
     ]
     try:
         _checks(s, conn)
@@ -141,6 +149,32 @@ def _checks(s, conn):
     s.check("a weekly schedule tolerates 80h", _readiness(conn)["ok"] is True)
     _set_backup(conn, hours_ago=400, interval="168")
     s.check("a weekly schedule still catches 400h", _readiness(conn)["ok"] is False)
+
+    # The nightly copy to OneDrive (11 Dec 2026) is a backup as much as the
+    # email is: with it on, the email switched off is not "nothing is being
+    # copied", and a copy it made is a backup that arrived.
+    _set_backup(conn, hours_ago=2, enabled=False, onedrive=True, kind="backup_onedrive")
+    nightly = _readiness(conn)
+    s.check("a OneDrive copy 2h ago is a backup arriving, with the email off",
+            nightly["ok"] is True, detail=nightly["detail"][:150])
+    _set_backup(conn, hours_ago=2, enabled=False, onedrive=False, kind="backup_onedrive")
+    s.check("and with both off, it is switched off",
+            "switched off" in _readiness(conn)["detail"])
+    # Nightly sets the pace, whatever the email's own schedule.
+    _set_backup(conn, hours_ago=80, interval="168", onedrive=True, kind="backup_onedrive")
+    s.check("with the nightly copy on, 80h without one is flagged even on a weekly email",
+            _readiness(conn)["ok"] is False)
+    _set_last_run(conn, "failed", "the database copy did not go up: Microsoft answered 507",
+                  2, job="backup_onedrive")
+    told = _readiness(conn)["detail"]
+    s.check("and the OneDrive job's own failure is quoted", "answered 507" in told,
+            detail=told[:150])
+    _set_last_run(conn, "idle", "OneDrive is not connected (DEPLOY.md, Receipts to OneDrive)",
+                  job="backup_onedrive")
+    told = _readiness(conn)["detail"]
+    s.check("a OneDrive job that cannot run says why, not that it failed",
+            "could not run" in told and "not connected" in told, detail=told[:150])
+    _set_last_run(conn, None, job="backup_onedrive")
 
 
 if __name__ == "__main__":

@@ -1059,7 +1059,8 @@ def write_guest_text(conn, kind, words="Bonjour {guest_name}. {manage_url}"):
 
 
 # The rows that say a backup left the building, as backup_age_hours() reads them.
-BACKUP_RECORD = "action IN ('backup_downloaded', 'backup_auto_sent')"
+# The app's own list, so a new kind of backup is cleared here too.
+BACKUP_RECORD = m.BACKUP_TAKEN_SQL
 
 
 # ---------------------------------------------------------------------------
