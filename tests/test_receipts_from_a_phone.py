@@ -479,8 +479,10 @@ def run():
     # Australian dollars found no line.
     with Everything(reading={"receipts": [one("Anthropic", day(2), 232.73, currency="AUD")],
                              "unreadable": False}) as ev:
+        # The same sum, paid in dollars, to a shop whose name holds "AUD":
+        # only the words beside the sum may name the currency.
         bank_line("99000150", day(1), -143.36,
-                  "Card transaction of 232.73 USD issued by Someone Else")
+                  "Card transaction of 232.73 USD issued by AUDIBLE.CO.UK")
         bank_line("99000151", day(1), -143.36,
                   "Card transaction of 232.73 AUD issued by Anthropic* Claude Team "
                   "ANTHROPIC.COM (fee: 0.62 EUR)")
@@ -490,6 +492,16 @@ def run():
         s.check("a receipt in another currency finds the line whose words state its sum",
                 row["bank_txn_id"] == "99000151",
                 detail=f"{row['bank_txn_id']} {row['currency']} {row['total']}")
+        # Asked as it stood before the match: the line it went on is matched
+        # now, and a matched line is never offered. Rolled back, not kept.
+        conn = db()
+        conn.execute("UPDATE pennylane_transactions SET matched_count = 0 "
+                     "WHERE id IN ('99000150', '99000151')")
+        found = [c["id"] for c in m.receipt_bank_candidates(conn, snap(sid))]
+        conn.rollback()
+        conn.close()
+        s.check("and only that line: the dollars paid to AUDIBLE are never a candidate",
+                found == ["99000151"], detail=str(found))
     s.check("the sum is read however the bank writes it",
             m.receipt_label_states("Card transaction of 1,234.56 AUD", "AUD", (1234.56,))
             and m.receipt_label_states("Paiement 232,73 AUD", "AUD", (232.73,))
