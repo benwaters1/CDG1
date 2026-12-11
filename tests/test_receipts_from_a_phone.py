@@ -512,6 +512,103 @@ def run():
             and not m.receipt_label_states("of 232.73 EUR", "EUR", (232.73,)))
 
     # ------------------------------------------------------------------
+    s.section("A bank line Pennylane already has a document on")
+
+    def covered(tid):
+        conn = db()
+        conn.execute("UPDATE pennylane_transactions SET matched_count = 1 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+
+    # Anthropic, 11 Dec 2026: its invoice was already on every payment in
+    # Pennylane, so the copy from the inbox waited for a line it could never
+    # have, and was flagged as having none.
+    with Everything(reading={"receipts": [one("Anthropic", day(3), 21.67, kind="invoice",
+                                              payment_state="to_pay", due_date=day(3))],
+                             "unreadable": False}) as ev:
+        bank_line("99000170", day(3), -21.67, "Card transaction of 21.67 EUR issued by Anthropic")
+        covered("99000170")
+        imports = len(ev.pl.asked("POST", r"/supplier_invoices/import"))
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("a receipt whose own line is already justified in Pennylane is set aside, "
+                "saying which line",
+                row["set_aside_at"] and row["pl_covered_txn_id"] == "99000170"
+                and (row["set_aside_why"] or "").startswith("already in Pennylane")
+                and "issued by Anthropic" in row["set_aside_why"],
+                detail=f"{row['set_aside_at']} {row['pl_covered_txn_id']} {row['set_aside_why']}")
+        s.check("and nothing of it goes to Pennylane",
+                len(ev.pl.asked("POST", r"/supplier_invoices/import")) == imports
+                and not row["pl_sent_at"] and not row["bank_txn_id"])
+        conn = db()
+        bill = conn.execute("SELECT paid_at, status FROM expenses WHERE receipt_snap_id = ?",
+                            (sid,)).fetchone()
+        ctx = m.receipt_context(conn)
+        conn.close()
+        s.check("the bill it put on the list of what is owed is marked paid: its line shows it was",
+                bill is not None and bill["paid_at"] and bill["status"] == "paid",
+                detail=str(dict(bill) if bill else None))
+        s.check("and it is never emailed or flagged as having no bank line",
+                m.receipt_email_reason(snap(sid), ctx) is None and not ev.mail)
+        conn = db()
+        conn.execute("UPDATE receipt_snaps SET mail_box = 'box.zzcov@example.invalid', "
+                     "mail_id = 'm-covered' WHERE id = ?", (sid,))
+        conn.commit()
+        s.check("an emailed invoice set aside so counts as in Pennylane, so its email is tagged",
+                m.receipt_mail_on_pennylane(conn, "box.zzcov@example.invalid", "m-covered"))
+        conn.execute("UPDATE receipt_snaps SET mail_box = NULL, mail_id = NULL WHERE id = ?", (sid,))
+        conn.commit()
+        conn.close()
+        r = oc.post(f"/admin/receipts/{sid}/set-aside")
+        synced_now()
+        work()
+        row = snap(sid)
+        s.check("put back by the owner, it stays back, however often the lines are read",
+                r.status_code in (302, 303) and not row["set_aside_at"]
+                and row["pl_covered_txn_id"] == "99000170",
+                detail=f"{r.status_code} {row['set_aside_at']} {row['set_aside_why']}")
+
+    # The same sum on the same day, on a line that names another shop: not it.
+    with Everything(reading={"receipts": [one("Boulangerie Martin", day(3), 21.67)],
+                             "unreadable": False}) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("a justified line that does not name the shop is never taken for its own",
+                not row["set_aside_at"] and not row["pl_covered_txn_id"],
+                detail=f"{row['set_aside_why']}")
+
+    # A refund from the shop, the same size and justified: money in, not it.
+    with Everything(reading={"receipts": [one("Decathlon", day(6), 44.44)],
+                             "unreadable": False}) as ev:
+        bank_line("99000174", day(6), 44.44, "REMBOURSEMENT DECATHLON FOIX")
+        covered("99000174")
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        s.check("nor a justified refund from the same shop",
+                not row["set_aside_at"] and not row["pl_covered_txn_id"],
+                detail=f"{row['set_aside_why']}")
+
+    # Two purchases the same size at the same shop: the first went on its line
+    # from here; the second's line has not come yet. Not a copy of the first.
+    with Everything(reading={"receipts": [one("Castorama", day(5), 33.33)],
+                             "unreadable": False}) as ev:
+        bank_line("99000172", day(5), -33.33, "CB CASTORAMA PAMIERS")
+        first = send(anon, token, photo()).get_json()["id"]
+        work()
+    with Everything(reading={"receipts": [one("Castorama", day(4), 33.33)],
+                             "unreadable": False}) as ev:
+        second = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(second)
+        s.check("a line one of the house's own receipts went on never sets another aside",
+                snap(first)["bank_txn_id"] == "99000172"
+                and not row["set_aside_at"] and not row["pl_covered_txn_id"],
+                detail=f"{snap(first)['bank_txn_id']} {row['set_aside_why']}")
+
+    # ------------------------------------------------------------------
     s.section("Two lines that could be it: the owner picks")
     bank_line("99000104", day(1), -25.00, "CB SUPER U")
     bank_line("99000105", day(2), -25.00, "CB TABAC")

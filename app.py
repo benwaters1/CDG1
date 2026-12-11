@@ -9600,6 +9600,11 @@ def init_db():
         ("receipt_snaps_settled_at", "ALTER TABLE receipt_snaps ADD COLUMN settled_at TEXT"),
         ("receipt_snaps_duplicate_of",
          "ALTER TABLE receipt_snaps ADD COLUMN duplicate_of INTEGER"),
+        # The bank line a receipt was found to be, already covered in
+        # Pennylane by a document from elsewhere (receipt_covered_line). Kept
+        # after the owner puts the receipt back, so it is never set aside twice.
+        ("receipt_snaps_pl_covered_txn_id",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_covered_txn_id TEXT"),
         # Sent to Pennylane before its bank line (a bill), and still to match.
         ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
         ("receipt_snaps_pl_paid_checked",
@@ -110507,7 +110512,19 @@ def receipt_label_states(label, currency, totals):
     return False
 
 
-def receipt_bank_candidates(conn, snap, *, wider=False):
+# A bank line a receipt may still go on: nothing matched to it in
+# Pennylane, and no other receipt here waiting to go on it.
+_RECEIPT_LINE_OPEN = """COALESCE(t.matched_count, 0) = 0
+               AND NOT EXISTS (SELECT 1 FROM receipt_snaps s WHERE s.bank_txn_id = t.id
+                                 AND s.id != ? AND s.set_aside_at IS NULL)"""
+# One Pennylane has already justified, with a document that did not go from
+# here: no receipt of the house's, set aside or not, was ever put on it.
+_RECEIPT_LINE_COVERED = """COALESCE(t.matched_count, 0) > 0
+               AND NOT EXISTS (SELECT 1 FROM receipt_snaps s WHERE s.bank_txn_id = t.id
+                                 AND s.id != ?)"""
+
+
+def receipt_bank_candidates(conn, snap, *, wider=False, covered=False):
     """The bank lines this receipt could be, best first.
 
     The total to the cent -- in euros, or in the receipt's own currency when
@@ -110516,6 +110533,13 @@ def receipt_bank_candidates(conn, snap, *, wider=False):
     Pennylane, not taken by another receipt, and not money coming in from a
     customer. `wider` doubles the days either side, for the owner choosing by
     hand.
+
+    `covered` asks the other way round: the lines it could be that Pennylane
+    has ALREADY justified, with a document that did not go from here -- one
+    the accountant attached, or a supplier's own feed. A line one of the
+    house's receipts went on is never among them: a second receipt the same
+    size at the same shop is another purchase, not a copy (receipt_twin is
+    what finds copies).
     """
     total, day = snap["total"], parse_date(snap["spent_on"] or "")
     if not total or not day:
@@ -110540,9 +110564,7 @@ def receipt_bank_candidates(conn, snap, *, wider=False):
                AND (((ABS(ABS(t.{column}) - ?) < 0.005 OR ABS(ABS(t.{column}) - ?) < 0.005)
                      AND (? = 'EUR' OR UPPER(COALESCE(t.currency, 'EUR')) = ?))
                     OR (? != 'EUR' AND UPPER(COALESCE(t.label, '')) LIKE ?))
-               AND COALESCE(t.matched_count, 0) = 0
-               AND NOT EXISTS (SELECT 1 FROM receipt_snaps s WHERE s.bank_txn_id = t.id
-                                 AND s.id != ? AND s.set_aside_at IS NULL)""",
+               AND {_RECEIPT_LINE_COVERED if covered else _RECEIPT_LINE_OPEN}""",
         ((day - timedelta(days=before)).isoformat(), (day + timedelta(days=after)).isoformat(),
          *totals, currency, currency, currency, f"%{currency}%",
          snap["id"])).fetchall()
@@ -110569,6 +110591,23 @@ def receipt_bank_candidates(conn, snap, *, wider=False):
     out.sort(key=lambda c: (not c["needs"], not c["named"], not c["outgoing"],
                             abs(c["days"]), c["date"] or ""))
     return out
+
+
+def receipt_covered_line(conn, snap):
+    """The bank line this receipt is, already justified in Pennylane by a
+    document from elsewhere, or None.
+
+    Found the way a line to match is found -- the total to the cent, near its
+    date, in its currency -- but only a payment out whose words name the shop
+    (or that the owner has taught the house to read as it): a coincidence of
+    total and day alone is not enough to decide a receipt is not needed.
+    Anthropic, 11 Dec 2026: every payment to it already carried its invoice in
+    Pennylane, so the same invoice read from the inbox waited for a line it
+    could never have, and was flagged to the owner as having none."""
+    for c in receipt_bank_candidates(conn, snap, covered=True):
+        if c["named"] and c["outgoing"]:
+            return c["row"]
+    return None
 
 
 def receipt_bank_choice(conn, snap, candidates=None):
@@ -110625,6 +110664,27 @@ def _receipt_match_step(snap_id):
         conn = get_db()
     choice, n = receipt_bank_choice(conn, snap)
     now = datetime.now(timezone.utc).isoformat()
+    # No line it could go on, but its own line is there, already justified in
+    # Pennylane by a document from elsewhere: there is nothing for it to add.
+    # Set aside, saying which line, rather than waiting for a line it can
+    # never have and then being flagged or emailed as having none. Once only:
+    # put back by the owner, it stays back.
+    line = (receipt_covered_line(conn, snap)
+            if not choice and not n and not snap["pl_covered_txn_id"]
+            and not snap["pl_invoice_id"] else None)
+    if line is not None:
+        why = (f"already in Pennylane: its bank line, “{(line['label'] or '').strip()[:90]}” "
+               f"of {format_date_human(line['txn_date'])}, has a document on it from elsewhere")
+        conn.execute(
+            """UPDATE receipt_snaps SET set_aside_at = ?, set_aside_why = ?,
+                      pl_covered_txn_id = ?, bank_looked_at = ?, bank_choices = 0
+                WHERE id = ?""", (now, why, line["id"], now, snap_id))
+        # A bill still to pay that its bank line shows was paid.
+        receipt_bill_settled(conn, snap_id, f"bank line {line['id']}, already in Pennylane")
+        log_audit(conn, "receipt_set_aside", f"receipt #{snap_id}", why, actor=None)
+        conn.commit()
+        conn.close()
+        return
     if choice and not receipts_auto_pennylane(conn):
         # Sending by itself is off: the line is offered, not taken.
         choice, n = None, max(n, 1)
@@ -112646,6 +112706,10 @@ def receipt_mail_on_pennylane(conn, mailbox, message_id):
         return False
     for d in docs:
         if d["pl_sent_at"] or d["pl_matched_at"]:
+            continue
+        if d["set_aside_at"] and d["pl_covered_txn_id"]:
+            # Its bank line was already justified in Pennylane: there is all
+            # it would have been.
             continue
         if d["set_aside_at"] and d["duplicate_of"]:
             twin = conn.execute("SELECT pl_sent_at FROM receipt_snaps WHERE id = ?",
