@@ -295,11 +295,12 @@ m = _harness.m
 # 11 Dec 2026: moved to 6680342, the merge of main at 42b4d63 into Cuisine du Terroir. Against 15eaedf it listed
 # the same pages as against de9b4a7 before the merge (/, /workshops, /events/private, /book/1 to /book/5 and the
 # four retreat pages), and nothing else, so main brought no change to the words here. Was: "15eaedf"
-# 11 Dec 2026: moved to 333ea3e, the nightly copy to OneDrive. Against 15eaedf it listed /privacy alone, at
-# Microsoft's entry: the new sentence saying it keeps each night's copy in the chateau's own OneDrive, that
-# each is deleted when it is thirty days old, and that a file deleted here leaves OneDrive within thirty days.
-# Was: "15eaedf"
-COPY_BASE = "6680342"
+# 11 Dec 2026: the nightly copy to OneDrive (333ea3e) added a sentence to /privacy, at Microsoft's entry: it
+# keeps each night's copy in the chateau's own OneDrive, each is deleted when it is thirty days old, and a
+# file deleted here leaves OneDrive within thirty days. Against 15eaedf that listed /privacy alone. Then
+# moved to 3496f2a, the merge of that with main at 7fa8f16, the first commit holding both it and Cuisine du
+# Terroir above. Was: "6680342"
+COPY_BASE = "3496f2a"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
