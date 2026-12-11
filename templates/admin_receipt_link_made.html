@@ -18,8 +18,11 @@
   <h2 class="section-heading">On the iPhone it goes to</h2>
   <ol class="upload-hint">
     <li>Open the link in Safari.</li>
-    <li>Tap the Share button (the square with an arrow), then <em>Add to Home Screen</em>, then <em>Add</em>.</li>
-    <li>An icon called Receipts appears. Tap it, tap the big button, and the camera opens.</li>
+    <li>Allow the camera once: tap <em>aA</em> beside the address (on iOS 26, the &hellip; button), then
+      <em>Website Settings</em>, <em>Camera</em>, <em>Allow</em>. Then it never asks again.</li>
+    <li>To keep it one tap away: the Share button (the square with an arrow), then <em>Add to Home Screen</em>,
+      with <em>Open as Web App</em> switched off. Opened as an app, an iPhone asks for the camera every time.</li>
+    <li>Tap the big button, and the camera opens.</li>
   </ol>
   <p class="upload-hint">It needs nothing else: no app, no password. Each photograph is read, filed on OneDrive
     and put on its bank line in Pennylane by itself, and the page underneath the button says when each is done.
@@ -40,7 +43,7 @@
   var share = document.getElementById("receipt-link-share");
   if (!navigator.share) { share.hidden = true; return; }
   share.addEventListener("click", function () {
-    navigator.share({ title: "Receipts", text: "Open this on your iPhone, then Share, then Add to Home Screen:", url: url })
+    navigator.share({ title: "Receipts", text: "Open this on your iPhone, in Safari:", url: url })
       .catch(function () {});
   });
 })();

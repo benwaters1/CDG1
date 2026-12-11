@@ -114161,10 +114161,13 @@ def receipt_camera_manifest(token):
     if not link:
         abort(404)
     start = url_for("receipt_camera", token=token)
+    # "browser", not "standalone" (11 Dec 2026): opened as an app from the
+    # Home Screen, an iPhone asks for the camera every time and cannot be told
+    # to remember (WebKit bug 215884). In Safari it is allowed once.
     body = json.dumps({
         "name": "Gudanes Receipts", "short_name": "Receipts",
         "start_url": start, "scope": start, "id": start,
-        "display": "standalone", "orientation": "portrait",
+        "display": "browser", "orientation": "portrait",
         "background_color": "#f6f1e7", "theme_color": "#2f3b2f",
         "icons": [
             {"src": url_for("static", filename="receipts-icon-192.png"),
