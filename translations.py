@@ -64,6 +64,8 @@ FR = {
     'Nothing in this period is VAT to declare.': "Rien dans cette période n'est à déclarer à la TVA.",
     'The house is registered for VAT from {day}. Before then it charges none, so there is no working to show.': "La maison est assujettie à la TVA à partir du {day}. Avant cette date elle n'en facture pas, il n'y a donc rien à montrer.",
     'Change the date': 'Modifier la date',
+    'The house is not registered for VAT, so its bills carry none and there is no working to show.': "La maison n'est pas assujettie à la TVA : ses factures n'en portent pas, il n'y a donc rien à montrer.",
+    'Registered since? Say so on the rates page': 'Assujettie depuis ? Indiquez-le sur la page des taux',
     'Counted from {day}, when the house is registered for VAT.': "Compté à partir du {day}, date d'assujettissement de la maison à la TVA.",
     'The days before it are not in these figures: there was no VAT to declare on them.': "Les jours précédents ne sont pas dans ces chiffres : il n'y avait pas de TVA à déclarer.",
     '{n} Booking.com stays are not in the figures yet.': '{n} séjours Booking.com ne sont pas encore dans les chiffres.',
@@ -189,6 +191,8 @@ FR = {
     "Password": "Mot de passe",
     "Change sign-in address": "Changer l'adresse de connexion",
     "Log out": "Déconnexion",
+    # Beside the logo in the staff header.
+    "Staff": "Équipe",
     # The back control in the staff header, shown only in the home-screen app.
     "Go back": "Retour",
     "Back to the home screen": "Retour à l'écran d'accueil",
@@ -1185,6 +1189,8 @@ ES = {
     'Nothing in this period is VAT to declare.': 'Nada en este periodo es IVA que declarar.',
     'The house is registered for VAT from {day}. Before then it charges none, so there is no working to show.': 'La casa está registrada para el IVA desde el {day}. Antes no lo cobra, así que no hay nada que mostrar.',
     'Change the date': 'Cambiar la fecha',
+    'The house is not registered for VAT, so its bills carry none and there is no working to show.': 'La casa no está registrada para el IVA: sus facturas no lo llevan, así que no hay nada que mostrar.',
+    'Registered since? Say so on the rates page': '¿Registrada ya? Indíquelo en la página de tipos',
     'Counted from {day}, when the house is registered for VAT.': 'Contado desde el {day}, cuando la casa queda registrada para el IVA.',
     'The days before it are not in these figures: there was no VAT to declare on them.': 'Los días anteriores no están en estas cifras: no había IVA que declarar.',
     '{n} Booking.com stays are not in the figures yet.': '{n} estancias de Booking.com aún no están en las cifras.',
@@ -1305,6 +1311,8 @@ ES = {
     "Password": "Contraseña",
     "Change sign-in address": "Cambiar la dirección de acceso",
     "Log out": "Cerrar sesión",
+    # Beside the logo in the staff header.
+    "Staff": "Equipo",
     # The back control in the staff header, shown only in the home-screen app.
     "Go back": "Volver",
     "Back to the home screen": "Volver a la pantalla de inicio",

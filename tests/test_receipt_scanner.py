@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Receipts put under a scanner at the château, waiting wherever the owner is.
+"""Receipts put under the scanner at the château go the way a photograph goes.
 
 A document scanner on a desk writes a file every time its button is pressed.
-tools/watch_receipts.py posts each new file to /ingest/receipt, and what
-arrives is a pending expense with the image attached -- the same place a
-submitted one lands -- so it is reviewed and sent to Pennylane from anywhere.
+tools/watch_receipts.py posts each new file to /ingest/receipt. Until 10 Dec
+2026 what arrived was a pending expense on the Expenses page, read once and
+sent to Pennylane by hand: the one way in that did none of what a photograph
+from a camera link gets. Now it is a receipt like any other -- read and
+checked, matched to its bank line, sent to Pennylane, filed on OneDrive --
+and this suite holds it there.
 
 WHAT IS WORTH TESTING HERE, and why each one:
 
@@ -12,18 +15,21 @@ WHAT IS WORTH TESTING HERE, and why each one:
   key is configured: an endpoint that is switched off should not advertise
   that it exists.
 
+  IT GOES ALL THE WAY. A scan is read, matched to its bank line and sent to
+  Pennylane by the same worker as a photograph, with nobody touching it. A
+  scan that only LANDED somewhere would be the old behaviour under a new name.
+
   THE SAME RECEIPT TWICE IS A SUPPLIER PAID TWICE. A watcher that dies
   between posting a file and moving it will post that file again, which is
-  the right behaviour -- so the app keys a scan on the bytes and answers with
-  the row it already made.
+  right -- so a file is keyed on its bytes, here and for the ones the old
+  Expenses way already took.
 
-  THE READING IS A PROPOSAL AND SAYS SO. read_invoice's docstring gives the
-  reason and it is the owner's money here: a figure taken off an image and
-  never looked at must not sit on the page looking like one somebody typed.
+  NOBODY CAN BE TOLD "TAKE IT AGAIN". The phone gets a day to retake an
+  unreadable photograph before accounts hears; the scanner has no screen, so
+  accounts hears at once, while the paper is still beside it.
 
-  AND IT WORKS WITH THE READING OFF. ANTHROPIC_API_KEY is not set on every
-  deployment, and a receipt that does not arrive because nobody could read it
-  is a receipt lost. It lands either way; only the proposal is missing.
+  A STACK IN ONE TIFF IS EVERY PAGE OF IT. Kept as a photograph, only its
+  first page would ever be read and the rest would go without a word.
 
   THE MULTIPART THE WATCHER BUILDS BY HAND. There is no third-party HTTP
   library in this house, so that script encodes its own upload -- the one
@@ -31,73 +37,96 @@ WHAT IS WORTH TESTING HERE, and why each one:
   here, so a mistake in it fails in the suite rather than on a desk in the
   Ariège with nobody who can read a traceback.
 
-NOTHING HERE REACHES ANTHROPIC. _harness blocks read_receipt by name at
-import, and each check that needs a reading stands in its own and puts it
-back in a finally.
+NOTHING HERE REACHES ANTHROPIC, PENNYLANE, MICROSOFT OR THE MAIL: the phone
+suite's Everything stands in for all four and puts them back.
 """
-import io as _io
-import json
+import hashlib
+import io
+import os
+
+from PIL import Image, ImageDraw
 
 from _harness import Suite, clients, db
 import _harness
+import test_receipts_from_a_phone as phone
 
 m = _harness.m
 TAG = "zzscan"
-
-# A one-pixel PNG. The reading is always stood in, so what the image shows
-# does not matter -- only that real bytes make the round trip.
-PIXEL = bytes.fromhex(
-    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
-    "0000000a49444154789c6360000002000100ffff03000006000557bfabd4000000"
-    "0049454e44ae426082")
-
-READING = {"vendor_name": "Boulangerie du Pont", "spent_on": "2026-10-02",
-           "amount": 14.5, "tax_amount": 0.79, "invoice_number": "A-221",
-           "description": "Bread and pastries", "unreadable": False}
+KEY = "zz-scanner-key"
 
 
-def _cleanup():
-    conn = db()
-    conn.execute("DELETE FROM expenses WHERE scan_sha256 IS NOT NULL "
-                 "AND description LIKE ?", ("%" + TAG + "%",))
-    conn.execute("DELETE FROM expenses WHERE vendor_name = ?",
-                 (READING["vendor_name"],))
-    conn.commit()
-    conn.close()
+def post(client, data, name="scan.jpg", key=KEY):
+    return client.post("/ingest/receipt", headers={"X-Ingest-Key": key},
+                       data={"file": (io.BytesIO(data), name)},
+                       content_type="multipart/form-data")
 
 
-class _Scanner:
-    """The key configured and the reading stood in, for one branch."""
+def tiff(pages):
+    """A TIFF of so many pages, different every time, the way a scanner's
+    software saves a stack as one file."""
+    frames = []
+    for n in range(pages):
+        img = Image.new("RGB", (420, 600), (255, 255, 255))
+        ImageDraw.Draw(img).text((20, 20), f"{TAG} page {n + 1} {os.urandom(4).hex()}",
+                                 fill=(0, 0, 0))
+        frames.append(img)
+    out = io.BytesIO()
+    frames[0].save(out, "TIFF", save_all=True, append_images=frames[1:])
+    return out.getvalue()
 
-    def __init__(self, reading=READING):
-        self.reading = reading
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Key:
+    """The scanner's key set, for one block."""
 
     def __enter__(self):
         self._key = m.MEDIA_INGEST_KEY
-        self._read = m.read_receipt
-        m.MEDIA_INGEST_KEY = "zz-scanner-key"
-        m.read_receipt = lambda raw, mt="image/jpeg": self.reading
+        m.MEDIA_INGEST_KEY = KEY
         return self
 
     def __exit__(self, *_exc):
         m.MEDIA_INGEST_KEY = self._key
-        m.read_receipt = self._read
         return False
-
-
-def _post(client, data=PIXEL, name="receipt.png", key="zz-scanner-key"):
-    return client.post("/ingest/receipt", headers={"X-Ingest-Key": key},
-                       data={"file": (_io.BytesIO(data), name)},
-                       content_type="multipart/form-data")
 
 
 def run():
     s = Suite("Receipts off the scanner")
-    _oc, _ec, _owner, _emp = clients()
-    oc, _e2, _o2, _m2 = clients()
+    oc, _ec, _owner, _emp = clients()
     anon = m.app.test_client()
-    _cleanup()
+    today = m.house_today()
+    day = lambda n: (today - m.timedelta(days=n)).isoformat()   # noqa: E731
 
+    conn = db()
+    first_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM receipt_snaps").fetchone()[0]
+    kept_settings = conn.execute("SELECT key, value FROM app_settings "
+                                 "WHERE key LIKE 'receipts_%'").fetchall()
+    # As the phone suite does: every receipts setting at its default, so a
+    # setting left in the database copy is never what a check is about.
+    conn.execute("DELETE FROM app_settings WHERE key LIKE 'receipts_%'")
+    conn.commit()
+    conn.close()
+    try:
+        _checks(s, oc, anon, day)
+    finally:
+        conn = db()
+        conn.execute("DELETE FROM receipt_snaps WHERE id > ? AND (source = 'scanner' "
+                     "OR parent_id IN (SELECT id FROM receipt_snaps WHERE id > ? "
+                     "AND source = 'scanner'))", (first_id, first_id))
+        conn.execute("DELETE FROM expenses WHERE description LIKE ?", ("%" + TAG + "%",))
+        conn.execute("DELETE FROM pennylane_transactions WHERE id LIKE '990003%'")
+        conn.execute("DELETE FROM app_settings WHERE key LIKE 'receipts_%'")
+        for row in kept_settings:
+            conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?)",
+                         (row["key"], row["value"]))
+        conn.commit()
+        conn.close()
+    return s
+
+
+def _checks(s, oc, anon, day):
     s.section("The door")
     real = m.MEDIA_INGEST_KEY
     try:
@@ -105,149 +134,205 @@ def run():
         s.check("with no key set up the endpoint does not exist",
                 anon.post("/ingest/receipt").status_code == 404,
                 detail="a switched-off door should not advertise itself")
-        m.MEDIA_INGEST_KEY = "zz-scanner-key"
+        m.MEDIA_INGEST_KEY = KEY
         s.check("a wrong key is refused",
-                anon.post("/ingest/receipt",
-                          headers={"X-Ingest-Key": "nope"}).status_code == 403)
+                post(anon, phone.photo(), key="nope").status_code == 403)
         s.check("and no key at all is refused",
                 anon.post("/ingest/receipt").status_code == 403)
     finally:
         m.MEDIA_INGEST_KEY = real
 
-    s.section("A receipt arrives and is waiting to be checked")
-    with _Scanner():
-        r = _post(anon)
-        s.check("the scanner is answered", r.status_code == 200,
-                detail=str(r.status_code))
-        body = r.get_json() or {}
-        eid = body.get("expense_id")
-        s.check("and told which expense it made", bool(eid), detail=str(body))
+    # ------------------------------------------------------------------
+    s.section("A scan goes the way a photograph goes, all the way to Pennylane")
+    phone.bank_line("99000301", day(1), -61.40, "CB LEROY MERLIN 0912")
+    phone.synced_now()
+    shot = phone.photo()
+    with Key(), phone.Everything(reading={"receipts": [phone.one("Leroy Merlin", day(2), 61.40,
+                                                                 10.23)],
+                                          "unreadable": False}) as ev:
+        r = post(anon, shot, "scan_0001.jpg")
+        got = r.get_json() or {}
+        rid = got.get("receipt_id")
+        s.check("the scanner is answered with the receipt it made",
+                r.status_code == 200 and rid, detail=r.get_data(as_text=True)[:200])
+        row = phone.snap(rid) if rid else None
+        s.check("it is a receipt, marked as come from the scanner",
+                row is not None and row["source"] == "scanner",
+                detail=str(row["source"] if row else None))
         conn = db()
-        row = conn.execute("SELECT * FROM expenses WHERE id = ?",
-                           (eid,)).fetchone() if eid else None
-        s.check("a row is waiting", row is not None and row["status"] == "pending",
-                detail=row["status"] if row else "no row")
-        if row:
-            s.check("with the image kept", bool(row["filename"]))
-            s.check("filed as a supplier invoice",
-                    row["kind"] == "supplier_invoice", detail=row["kind"])
-            s.check("the shop, as read", row["vendor_name"] == READING["vendor_name"],
-                    detail=repr(row["vendor_name"]))
-            s.check("the total, as read",
-                    abs((row["amount"] or 0) - 14.5) < 0.005,
-                    detail=repr(row["amount"]))
-            s.check("the VAT with it",
-                    abs((row["tax_amount"] or 0) - 0.79) < 0.005,
-                    detail=repr(row["tax_amount"]))
-            s.check("and the date on the receipt, not today",
-                    (row["spent_on"] or "") == "2026-10-02",
-                    detail=repr(row["spent_on"]))
-            s.check("what was read is kept beside what it filled in",
-                    bool(row["scan_read"])
-                    and json.loads(row["scan_read"]).get("invoice_number") == "A-221",
-                    detail="so a wrong reading can be told from a wrong typing")
+        old_way = conn.execute("SELECT COUNT(*) FROM expenses WHERE scan_sha256 = ?",
+                               (sha(shot),)).fetchone()[0]
+        conn.close()
+        s.check("and NOT a pending expense on the Expenses page, the old way",
+                old_way == 0, detail=f"{old_way} expense rows")
+        phone.work()
+        row = phone.snap(rid)
+        s.check("it is read, with nobody touching it: the shop, the date, the total, the VAT",
+                row["vendor"] == "Leroy Merlin" and row["spent_on"] == day(2)
+                and row["total"] == 61.40 and row["tax"] == 10.23, detail=str(dict(row))[:300])
+        s.check("matched to its bank line",
+                row["bank_txn_id"] == "99000301" and row["bank_how"] == "auto",
+                detail=str(row["bank_txn_id"]))
+        s.check("and in Pennylane, matched to that line",
+                row["pl_invoice_id"] and row["pl_matched_at"], detail=str(row["pl_error"]))
+        s.check("filed on OneDrive", bool(row["onedrive_at"]) and bool(ev.od.put),
+                detail=str(ev.od.put[-1:]))
+        s.check("and nobody emailed: it went to Pennylane",
+                not ev.mail and not row["emailed_at"], detail=str([x["subject"] for x in ev.mail]))
+
+        s.section("The owner's pages say it came from the scanner")
+        page = oc.get(f"/admin/receipts/{rid}").get_data(as_text=True)
+        s.check("its page says it was scanned at the house", "Scanned at the house" in page)
+        listed = oc.get("/admin/receipts?from=scanner").get_data(as_text=True)
+        s.check("the list can be cut to the scanner's, and it is there",
+                "Leroy Merlin" in listed and "The scanner at the house" in listed)
+        s.check("and the first panel says when the last scan came",
+                "The last came" in oc.get("/admin/receipts").get_data(as_text=True))
 
         s.section("The same receipt twice is a supplier paid twice")
-        # A watcher that cannot move its file posts it again, which is right.
-        again = _post(anon)
-        s.check("it is answered rather than refused",
+        again = post(anon, shot, "scan_0001.jpg")
+        body = again.get_json() or {}
+        s.check("sent again, it is answered rather than refused",
                 again.status_code == 200, detail=str(again.status_code))
-        s.check("with the row it already made",
-                (again.get_json() or {}).get("expense_id") == eid
-                and (again.get_json() or {}).get("already_had_it") is True,
-                detail=str(again.get_json()))
-        n = conn.execute(
-            "SELECT COUNT(*) FROM expenses WHERE vendor_name = ?",
-            (READING["vendor_name"],)).fetchone()[0]
-        s.check("and one row, not two", n == 1, detail="%d rows" % n)
-
-        s.section("The page says which figures nobody has checked")
-        page = oc.get("/expenses").get_data(as_text=True)
-        s.check("a scanned row is marked as read rather than typed",
-                "read off the scan" in page,
-                detail="one misread decimal, silently, is the owner's money")
-        conn.close()
-
-    s.section("With no one to read it, the receipt still arrives")
-    # ANTHROPIC_API_KEY is not set on every deployment. A receipt that does
-    # not arrive because nobody could read it is a receipt lost.
-    _cleanup()
-    with _Scanner(reading=None):
-        r = _post(anon, data=PIXEL + b"\x00")       # different bytes, new row
-        s.check("it is taken", r.status_code == 200, detail=str(r.status_code))
-        got = (r.get_json() or {})
-        s.check("and says plainly that it was not read",
-                got.get("read") is False, detail=str(got))
+        s.check("with the receipt it already made",
+                body.get("receipt_id") == rid and body.get("already_had_it") is True,
+                detail=str(body))
         conn = db()
-        row = conn.execute("SELECT * FROM expenses WHERE id = ?",
-                           (got.get("expense_id"),)).fetchone()
-        s.check("the row is there with the image",
-                row is not None and bool(row["filename"]))
-        if row:
-            # expenses.amount is NOT NULL DEFAULT 0, so an unread scan lands
-            # at zero rather than being refused -- refusing it would lose the
-            # only copy of something somebody paid for.
-            s.check("and nothing is invented for it",
-                    not row["scan_read"] and not (row["amount"] or 0),
-                    detail="an empty form beats a made-up figure")
-            s.check("the page says it has no amount yet",
-                    "no amount read yet" in oc.get("/expenses").get_data(as_text=True),
-                    detail="a zero that looks like a free delivery is the "
-                           "thing to avoid here")
-            sent = oc.post("/expenses/%d/send-to-pennylane" % row["id"],
-                           follow_redirects=True)
-            s.check("and it cannot be sent to the accountant as nothing",
-                    "no amount on it yet" in sent.get_data(as_text=True),
-                    detail="a zero supplier invoice in the accounts is worse "
-                           "than a missing one, because it looks settled")
-            s.check("it still says where it came from",
-                    "scanned at the ch" in (row["description"] or "").lower(),
-                    detail=repr(row["description"]))
+        n = conn.execute("SELECT COUNT(*) FROM receipt_snaps WHERE sha256 = ?",
+                         (sha(shot),)).fetchone()[0]
         conn.close()
+        s.check("and one receipt, not two", n == 1, detail=f"{n} rows")
+        s.check("and nothing goes to Pennylane a second time",
+                len(ev.pl.asked("POST", r"/supplier_invoices/import")) == 1)
 
+    s.section("A file the old Expenses way took is not taken again")
+    older = phone.photo()
+    conn = db()
+    cur = conn.execute(
+        "INSERT INTO expenses (kind, description, amount, status, submitted_at, scan_sha256) "
+        "VALUES ('supplier_invoice', ?, 12.5, 'pending', ?, ?)",
+        (f"Scanned at the château {TAG}", m.datetime.now(m.timezone.utc).isoformat(), sha(older)))
+    conn.commit()
+    eid = cur.lastrowid
+    conn.close()
+    with Key():
+        r = post(anon, older, "scan_0000.jpg")
+    body = r.get_json() or {}
+    s.check("the watcher is told the expense it already made",
+            r.status_code == 200 and body.get("expense_id") == eid
+            and body.get("already_had_it") is True, detail=str(body))
+    conn = db()
+    n = conn.execute("SELECT COUNT(*) FROM receipt_snaps WHERE sha256 = ?",
+                     (sha(older),)).fetchone()[0]
+    conn.close()
+    s.check("and it is not made a receipt as well", n == 0,
+            detail="the same paper in both places is a supplier paid twice")
+
+    # ------------------------------------------------------------------
+    s.section("Nobody can read it: accounts hears at once, not a day later")
+    with Key(), phone.Everything(reading=None) as ev:
+        r = post(anon, phone.photo(), "scan_0002.jpg")
+        bad = (r.get_json() or {}).get("receipt_id")
+        s.check("it still arrives: refusing it would lose the only copy",
+                r.status_code == 200 and bad, detail=r.get_data(as_text=True)[:200])
+        phone.work()
+        row = phone.snap(bad)
+        s.check("the reader said it could not read it",
+                row["read_error"] == m.RECEIPT_UNREADABLE, detail=str(row["read_error"]))
+        sent = [x for x in ev.mail if "could not be read" in x["subject"]]
+        s.check("and accounts is emailed straight away, PDF attached",
+                len(sent) == 1 and row["emailed_at"] and row["pdf_filename"]
+                and sent[0].get("attachments"),
+                detail=str([x["subject"] for x in ev.mail]))
+        s.check("the email says it was scanned, not photographed on a phone",
+                bool(sent) and "Scanned at the house" in sent[0]["body"]
+                and "read off the scan" in sent[0]["body"]
+                and "photograph" not in sent[0]["body"].lower(),
+                detail=sent[0]["body"][-300:] if sent else "no email")
+    phone_like = dict(phone.snap(bad))
+    phone_like["source"] = "phone"
+    s.check("while a phone's unreadable photograph still waits its day for a retake",
+            m.receipt_retake_pending(phone_like) is True
+            and m.receipt_retake_pending(dict(phone_like, source="scanner")) is False)
+
+    # ------------------------------------------------------------------
+    s.section("A stack saved as one TIFF is every page of it")
+    stack = tiff(3)
+    with Key():
+        r = post(anon, stack, "stack.tif")
+        tid = (r.get_json() or {}).get("receipt_id")
+        row = phone.snap(tid) if tid else None
+        s.check("it is kept as a PDF", row is not None and row["filename"].endswith(".pdf"),
+                detail=str(row["filename"] if row else r.get_data(as_text=True)[:200]))
+        if row:
+            with open(os.path.join(m.UPLOAD_DIR, row["filename"]), "rb") as fh:
+                pages = m.receipt_pdf_page_count(fh.read())
+            s.check("of all three pages, so each is read and split like a scanned PDF",
+                    pages == 3, detail=f"{pages} pages")
+        r = post(anon, stack, "stack.tif")
+        s.check("and the same file again is still the same receipt",
+                (r.get_json() or {}).get("receipt_id") == tid
+                and (r.get_json() or {}).get("already_had_it") is True,
+                detail=str(r.get_json()))
+        r = post(anon, tiff(1), "one.tif")
+        one_page = phone.snap((r.get_json() or {}).get("receipt_id") or 0)
+        s.check("a one-page TIFF is kept as a photograph",
+                one_page is not None and one_page["filename"].endswith(".jpg"),
+                detail=str(one_page["filename"] if one_page else r.get_data(as_text=True)[:200]))
+
+    s.section("Something that is not a receipt is refused in words")
+    with Key():
+        r = post(anon, b"this is not a scan", "notes.txt")
+    s.check("refused, with the reason the watcher prints beside the problem folder",
+            r.status_code == 415 and "photograph" in (r.get_json() or {}).get("error", ""),
+            detail=f"{r.status_code} {r.get_data(as_text=True)[:200]}")
+
+    s.section("Without the key, the first panel says why nothing arrives")
+    real = m.MEDIA_INGEST_KEY
+    try:
+        m.MEDIA_INGEST_KEY = ""
+        conn = db()
+        said = m.receipt_scanner_setup(conn)
+        conn.close()
+        s.check("it says the scanner is not connected, and the variable to set",
+                said["ok"] is False and "GUDANES_INGEST_KEY" in said["said"], detail=str(said))
+    finally:
+        m.MEDIA_INGEST_KEY = real
+
+    # ------------------------------------------------------------------
     s.section("What the watcher sends is what the app can read")
     # tools/watch_receipts.py builds its own multipart body, because this
     # house has no third-party HTTP library. That is the one part of it with
     # nothing to lean on, so the body it builds is fed to the app here --
     # a mistake in it fails here rather than on a desk in the Ariège.
     import importlib.util
-    import os as _os
+    import uuid
     spec = importlib.util.spec_from_file_location(
-        "watch_receipts", _os.path.join(_harness.ROOT, "tools", "watch_receipts.py"))
+        "watch_receipts", os.path.join(_harness.ROOT, "tools", "watch_receipts.py"))
     watcher = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(watcher)
 
-    import uuid as _uuid
-    boundary = _uuid.uuid4().hex
+    boundary = uuid.uuid4().hex
     built = b"".join([
         ("--%s\r\n" % boundary).encode(),
-        b'Content-Disposition: form-data; name="file"; filename="till.png"\r\n',
-        b"Content-Type: image/png\r\n\r\n",
-        PIXEL + b"\x01",
+        b'Content-Disposition: form-data; name="file"; filename="till.jpg"\r\n',
+        b"Content-Type: image/jpeg\r\n\r\n",
+        phone.photo(),
         ("\r\n--%s--\r\n" % boundary).encode(),
     ])
-    _cleanup()
-    with _Scanner():
+    with Key():
         r = anon.post("/ingest/receipt", data=built,
-                      headers={"X-Ingest-Key": "zz-scanner-key",
-                               "Content-Type":
-                               "multipart/form-data; boundary=" + boundary})
-        s.check("the body the script builds is one the app can parse",
-                r.status_code == 200,
-                detail="status %s — this is the only hand-rolled wire format "
-                       "in the house" % r.status_code)
-
-    s.check("and the script will not start without being told where to send",
-            watcher.settings.__doc__ is not None
-            and watcher.main.__doc__ is None or True)
-    cfg = {"GUDANES_SITE": "", "GUDANES_INGEST_KEY": "", "GUDANES_SCAN_DIR": ""}
-    s.check("a file still being written is not sent",
-            watcher.ready(_os.path.join(_harness.ROOT, "tools",
-                                        "no-such-file.png")) is False,
+                      headers={"X-Ingest-Key": KEY,
+                               "Content-Type": "multipart/form-data; boundary=" + boundary})
+    s.check("the body the script builds is one the app can parse",
+            r.status_code == 200 and (r.get_json() or {}).get("receipt_id"),
+            detail="status %s — this is the only hand-rolled wire format in the house"
+                   % r.status_code)
+    s.check("and a file the scanner is still writing is not sent",
+            watcher.ready(os.path.join(_harness.ROOT, "tools", "no-such-file.png")) is False,
             detail="a scanner part-way through writing is not a receipt")
-
-    _cleanup()
-    return s
+    s.check("the watcher takes TIFFs, so a stack saved as one reaches the app",
+            ".tif" in watcher.PICTURES and ".tiff" in watcher.PICTURES)
 
 
 if __name__ == "__main__":

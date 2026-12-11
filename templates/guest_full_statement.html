@@ -161,7 +161,8 @@
 </div>
 
 <p class="pay-disclaimer">
-  Figures are gross, VAT included, as on each booking's own bill. A booking
+  {% if vat_note %}Figures are what was charged, as on each booking's own bill. {{ vat_note }}.
+  {% else %}Figures are gross, VAT included, as on each booking's own bill.{% endif %} A booking
   declined or cancelled costs nothing and is left off, unless money moved on
   it: then what was paid and what went back are here, so money still held
   shows as credit. A dinner is settled at the table; only its deposit is here.

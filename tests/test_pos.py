@@ -44,7 +44,7 @@ def _menu(conn, now):
     return ids
 
 
-def run():
+def _suite():
     s = Suite("Restaurant POS")
     oc, _ec, _owner, _emp = clients()
     conn = db()
@@ -425,3 +425,16 @@ def run():
     _cleanup(conn)
     conn.close()
     return s
+
+
+def run():
+    # About what a bill registered for VAT shows: the house taken as
+    # registered (as_registered_for_vat), as it is from the day the owner
+    # ticks it. Left alone it is not, and its bills carry no VAT at all.
+    conn = db()
+    put_back = _harness.as_registered_for_vat(conn)
+    try:
+        return _suite()
+    finally:
+        put_back()
+        conn.close()

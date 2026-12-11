@@ -280,11 +280,21 @@ m = _harness.m
 # sentence added to what Anthropic reads: "Claude also reads the invoices our suppliers send to our accounts inbox",
 # and that a guest's email to it is left alone. The notice is a set of claims about the code (test_privacy), and
 # the code now reads that inbox. Was: "41b81e6"
+# 10 Dec 2026, later: moved to fca5a2a, the Twin Room's tapestry without "old" (owner: "an old tapestry doesnt sound
+# very good"). Against de9b4a7 it listed /, /book and /book/7 alone, each at the tapestry: "beneath a tapestry" in
+# the card paragraph and the room's words, "Tapestry above the beds" on the card, "A tapestry hung above them" on
+# the room's page. Was: "de9b4a7"
+# 10 Dec 2026, evening: moved to 15eaedf (owner: "dont say tapestry anywhere its hardly a feature"). Against fca5a2a
+# it listed /, /book and /book/7 alone: the tapestry out of the Twin Room's card paragraph, its highlight and its
+# features, the highlight now "Two gilded double beds", and its card's plain bed line ("Two double beds") left out
+# under it. Was: "fca5a2a"
 # 10 Dec 2026: moved to 8e49946, Cuisine du Terroir (the owner's brief of 9 Dec, the retreats' food) merged with
 # main at 7a5c33b. Against de9b4a7 it listed /workshops and the four retreat pages (the section, the days naming
 # Maison Beaucoup and La Maison Lacube, several courses by candlelight, what is included), / and /events/private
 # (the included line), and /book/1 to /book/5 (Daniel's word on the breakfast), and nothing else. Was: "de9b4a7"
-COPY_BASE = "8e49946"
+# 11 Dec 2026: held at 15eaedf through the merge of main into Cuisine du Terroir; the next commit moves it
+# to that merge. Was: "8e49946" on the branch
+COPY_BASE = "15eaedf"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {

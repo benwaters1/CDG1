@@ -21,7 +21,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600&family=Inter+Tight:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
-<meta name="theme-color" content="#FFFFFF">
+<meta name="theme-color" content="#14213D">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
 <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" sizes="16x16 32x32 48x48">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -121,16 +121,26 @@
     <button type="button" class="sidebar-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="app-sidebar" onclick="toggleSidebar()">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg>
     </button>
-    <div class="brand">
+    {# THE HOUSE'S OWN LOGO, the one on the letters (static/email/logo-white.png,
+       in git -- not the Squarespace copy the public header still points at).
+       Drawn as a mask, so the stylesheet decides its colour; on a phone the
+       crest alone stands in for it, narrower than the words it replaced. The
+       name stays in the markup for a screen reader and for a page without
+       the stylesheet. #}
+    <a href="{{ url_for('admin_home') }}" class="brand" aria-label="Château de Gudanes — {{ t('Staff') }}">
+      <span class="brand-logo" aria-hidden="true"></span>
+      <span class="brand-crest" aria-hidden="true"></span>
       <span class="crest"><span class="crest-lead">Château de </span>Gudanes</span>
-      <span class="app-name">Staff</span>
-    </div>
+      <span class="app-name">{{ t('Staff') }}</span>
+    </a>
     {% if user['role'] == 'owner' %}
-    <form method="get" action="{{ url_for('search') }}" class="topbar-search" autocomplete="off">
-      <input type="text" name="q" id="topbar-search-input" placeholder="Search or jump to… ( / )"
+    <form method="get" action="{{ url_for('search') }}" class="topbar-search" autocomplete="off" role="search">
+      <svg class="topbar-search__icon" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4 4"/></svg>
+      <input type="search" name="q" id="topbar-search-input" placeholder="Search guests, bookings, pages"
              aria-label="Search the château, or jump to a page"
              value="{{ request.args.get('q', '') if request.endpoint == 'search' else '' }}"
              role="combobox" aria-expanded="false" aria-controls="palette-results">
+      <kbd class="topbar-search__key" aria-hidden="true">/</kbd>
       <div id="palette-results" class="palette-results" role="listbox" hidden></div>
     </form>
     {% endif %}
@@ -143,7 +153,9 @@
           {{ icon('bell', 18) }}
           {% if unread_notifications_count %}<span class="bell-badge" id="bell-badge">{{ unread_notifications_count }}</span>{% endif %}
         </a>
-        <span class="who"><span class="who-name">{{ user['name'] }}</span> <span class="role-badge role-{{ user['role'] }}">{{ user['role'] }}</span></span>
+        {# The role only when the name does not already say it: an account
+           called "Owner" read "Owner OWNER". #}
+        <span class="who"><span class="who-name">{{ user['name'] }}</span>{% if (user['name'] or '')|trim|lower != user['role'] %} <span class="role-badge role-{{ user['role'] }}">{{ user['role'] }}</span>{% endif %}</span>
       </div>
       <div class="topbar-account">
         {% if user['role'] == 'owner' %}
@@ -556,8 +568,9 @@ document.addEventListener('keydown', function(ev) {
   function render() {
     if (!items.length) { close(); return; }
     panel.innerHTML = items.map(function (r, i) {
-      return '<a class="palette-item' + (i === active ? ' is-active' : '') + '" href="' + r.url + '">' +
-             '<span class="palette-kind">' + r.kind + '</span>' +
+      return '<a class="palette-item' + (r.all ? ' palette-item--all' : '') +
+             (i === active ? ' is-active' : '') + '" href="' + r.url + '" role="option">' +
+             (r.all ? '' : '<span class="palette-kind">' + r.kind + '</span>') +
              '<span class="palette-label"></span>' +
              (r.sub ? '<span class="palette-sub"></span>' : '') + '</a>';
     }).join('');
@@ -579,11 +592,26 @@ document.addEventListener('keydown', function(ev) {
       .then(function (d) {
         if (mine !== seq) return;          // a later keystroke already won
         items = d.results || []; fullUrl = d.full_url || null;
+        // The way to everything, last: the box shows a few of each kind, and
+        // the search page shows them all. It is also what says "nothing
+        // found" when nothing is, rather than the box just not opening --
+        // which is how the owner came to think it did not work.
+        if (fullUrl) {
+          items.push({all: true, kind: '', url: fullUrl, sub: '',
+                      label: items.length ? 'See everything for “' + q + '”'
+                                          : 'Nothing in the house matches “' + q + '”'});
+        }
         active = items.length ? 0 : -1;
         render();
       })
       .catch(close);
   }
+  // A click starts with the mouse going down, which takes the focus out of
+  // the box, and the box closes 150ms after it loses focus. Any click held
+  // longer than that -- most deliberate ones -- let go over an empty space,
+  // and the result clicked did nothing (10 Dec 2026). Pressing inside the
+  // list leaves the focus where it is, so the list stays until the click.
+  panel.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
   input.addEventListener('input', function () {
     clearTimeout(timer); timer = setTimeout(fetchResults, 120);
   });

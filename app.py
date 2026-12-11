@@ -9600,6 +9600,12 @@ def init_db():
         ("receipt_snaps_source", "ALTER TABLE receipt_snaps ADD COLUMN source TEXT"),
         ("receipt_snaps_mail_box", "ALTER TABLE receipt_snaps ADD COLUMN mail_box TEXT"),
         ("receipt_snaps_mail_id", "ALTER TABLE receipt_snaps ADD COLUMN mail_id TEXT"),
+        # What the phone measured before sending (10 Dec 2026): how sharp, how
+        # even, how light, what it made of that, and whether she was warned
+        # and sent it anyway. JSON. Kept so the phone's lines can be moved by
+        # what real photographs do.
+        ("receipt_snaps_phone_check",
+         "ALTER TABLE receipt_snaps ADD COLUMN phone_check TEXT"),
         ("receipt_snaps_by_mail",
          "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_mail ON receipt_snaps(mail_box, mail_id)"),
         # A bill read from the receipts is an expense, so every page that
@@ -11615,7 +11621,8 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipt_retry", "admin_receipt_set_aside", "admin_receipts_upload",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
-                 "admin_receipts_mail_now", "admin_receipts_inbox")
+                 "admin_receipts_mail_now", "admin_receipts_inbox",
+                 "admin_receipts_microsoft_check")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
@@ -27028,6 +27035,12 @@ def pos_bill(conn, order_id):
         "package_unit_price": round(package_charge / package_units, 2) if package_charge else 0.0,
         "vat_by_rate": dict(sorted(by_rate.items())),
         "vat_total": round(sum(b["vat"] for b in by_rate.values()), 2),
+        # What the guest's copy says in place of the rates above, while the
+        # house is not registered on the bill's service day. The split itself
+        # is kept: the till seals it into the day's closure either way, and
+        # it is what the bill carries from the day the house registers.
+        "vat_note": bill_vat_note(conn, order["service_date"]
+                                  or service_day_iso(order["closed_at"] or order["opened_at"])),
         "total": total, "paid": paid, "outstanding": round(total - paid, 2),
         "unsent": [l for l in live if l["state"] == "new"],
         "covers": order["covers"] or 1,
@@ -44872,7 +44885,9 @@ def owner_home_next_up(conn, today, day_rows):
     # arriving tomorrow, for a stay on 12 November (the owner spotted it).
     # Tomorrow only when it is; otherwise the day itself.
     arriving = parse_date(nxt["arrival_date"])
-    return {"time": nxt["estimated_arrival_time"] or "—",
+    # No time given sends nothing: a "—" in the 30px time slot drew as a
+    # white bar in front of the guest's name (10 Dec 2026).
+    return {"time": nxt["estimated_arrival_time"] or "",
             "title": f"{nxt['guest_name']} arriving",
             "room": f"{nxt['room_name']} · party of {nxt['party_size']}",
             "note": "", "countdown": format_date_human(nxt["arrival_date"]),
@@ -45742,6 +45757,14 @@ def _search_sources():
     ]
 
 
+def search_fold(text):
+    """Text as search compares it: no accents, no case. None reads as ''."""
+    if text is None:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", str(text))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
 def search_house(conn, q, limit=20):
     """Everything in the house that mentions this, grouped by what it is.
 
@@ -45757,18 +45780,32 @@ def search_house(conn, q, limit=20):
     q = (q or "").strip()
     if not q:
         return []
-    needle = f"%{q}%"
+    # Accents and case both fold away, on the row and on what was typed:
+    # SQLite's LIKE ignores case for A-Z only, so "fonte" never found Annabelle
+    # Fonté, and "élodie" never found an Elodie typed without one -- in a
+    # French house, where half the names carry an accent and half the people
+    # typing them leave it off (10 Dec 2026).
+    #
+    # The fold is Python, so SQLite asks it only of text that holds something
+    # beyond plain ASCII; everything else is matched by LIKE in C, against
+    # the folded needle. The header's box asks this on every keystroke, and
+    # one worker serves the whole house.
+    conn.create_function("house_fold", 1, search_fold, deterministic=True)
+    needle = f"%{search_fold(q)}%"
     out = []
     for source in _search_sources():
         fields = source["fields"]
-        where = " OR ".join(f"COALESCE({f}, '') LIKE ?" for f in fields)
+        where = " OR ".join(
+            f"(COALESCE({f}, '') LIKE ? OR "
+            f"(COALESCE({f}, '') GLOB '*[^ -~]*' AND house_fold({f}) LIKE ?))"
+            for f in fields)
         sql = source["sql"]
         joiner = " AND " if " WHERE " in sql.upper() else " WHERE "
         # One more than the limit, so "there are more" is known rather than
         # assumed from a full page.
         sql = f"{sql}{joiner}({where}) ORDER BY {source['order']} LIMIT {limit + 1}"
         try:
-            rows = conn.execute(sql, (needle,) * len(fields)).fetchall()
+            rows = conn.execute(sql, (needle, needle) * len(fields)).fetchall()
         except sqlite3.OperationalError:
             # A column that has not been migrated yet on some copy of the
             # database. One source failing must not take the whole box down.
@@ -45801,8 +45838,13 @@ def search():
     conn = get_db()
     groups = search_house(conn, q)
     conn.close()
-    total = sum(len(g["hits"]) for g in groups)
-    return render_template("search_results.html", q=q, groups=groups, total=total)
+    # The pages too. Enter in the header's box comes here, and before 10 Dec
+    # 2026 "calendar" typed and entered quickly said nothing in the house
+    # mentioned it: the box knew the pages, this page did not.
+    pages = palette_pages(q, True) if q else []
+    total = sum(len(g["hits"]) for g in groups) + len(pages)
+    return render_template("search_results.html", q=q, groups=groups, total=total,
+                           pages=pages)
 
 
 # ---------------------------------------------------------------------------
@@ -49559,9 +49601,11 @@ def pos_receipt_email_context(conn, bill):
         totals.append(f"  Service    \u20ac{bill['service']:,.2f}")
     if bill["deposit"]:
         totals.append(f"  Deposit already paid   -\u20ac{bill['deposit']:,.2f}")
-    for rate, band in (bill["vat_by_rate"] or {}).items():
+    for rate, band in ({} if bill["vat_note"] else bill["vat_by_rate"] or {}).items():
         totals.append(f"  VAT at {rate}%   \u20ac{band['vat']:,.2f}")
     totals.append(f"  TOTAL   \u20ac{bill['total']:,.2f}")
+    if bill["vat_note"]:
+        totals.append(f"  {bill['vat_note']}")
 
     outstanding = bill["outstanding"]
     if outstanding > 0.005:
@@ -51323,6 +51367,76 @@ PALETTE_PAGES = [
     ("Events", "admin_events", "weddings enquiries"),
 ]
 
+# What one hit is called in the box under the search, by its search source.
+PALETTE_KINDS = {
+    "bookings": "Stay", "guests": "Guest", "restaurant_bookings": "Dinner",
+    "workshop_bookings": "Atelier", "event_inquiries": "Enquiry",
+    "expenses": "Invoice", "vendors": "Supplier", "employees": "Staff",
+    "tasks": "Task", "rooms": "Room", "waitlist": "Waiting", "recurring_costs": "Cost",
+    "vehicles": "Vehicle", "promo_codes": "Code", "social_posts": "Post",
+    "company_info": "Company", "companies": "Company",
+}
+
+# The pages an employee can open, so the box never offers one that 403s.
+PALETTE_STAFF_PAGES = (
+    "dashboard", "ops_calendar", "guests", "room_issues", "breakfast",
+    "directory", "announcements", "manual", "contacts", "shopping_list",
+    "all_transfers",
+)
+
+
+def palette_pages(q, is_owner):
+    """The pages whose name or keywords hold every word typed, best first.
+
+    Every word, anywhere in the label or its keywords -- not the phrase as
+    typed. "photo mirror" found nothing when it was matched whole, because no
+    entry holds those two words side by side, and people type two words far
+    more often than they type the label. One function for the box and for the
+    search page, so a page found in one is found in the other.
+    """
+    words = search_fold(q).split()
+    if not words:
+        return []
+    out = []
+    for label, endpoint, keywords in PALETTE_PAGES:
+        if not is_owner and endpoint not in PALETTE_STAFF_PAGES:
+            continue
+        hay = search_fold(f"{label} {keywords}")
+        if all(word in hay for word in words):
+            try:
+                url = url_for(endpoint)
+            except Exception:
+                continue
+            out.append({"kind": "Page", "label": label, "sub": "", "url": url,
+                        "score": palette_score(q, label, keywords)})
+    out.sort(key=lambda x: (x["score"], x["label"]))
+    return out
+
+
+def palette_score(q, label, extra=""):
+    """How well a result answers what was typed: lower is better.
+
+    0  the name starts with it                        "king" -> King Room
+    1  every word typed starts a word of the name     "suite king"
+    2  ... starts a word somewhere else on the line   a stay in the King Suite
+    3  found only inside a word                       boo-KING
+    Ranked across pages and records alike, so "king" opens on the King Room
+    and not on five pages that hold the word "booking" (10 Dec 2026).
+    """
+    typed = search_fold(q).strip()
+    name = search_fold(label)
+    if typed and name.startswith(typed):
+        return 0
+    words = typed.split()
+    starts = lambda text: set(re.findall(r"\w+", text))
+    name_words = starts(name)
+    if all(any(w.startswith(t) for w in name_words) for t in words):
+        return 1
+    line_words = name_words | starts(search_fold(extra))
+    if all(any(w.startswith(t) for w in line_words) for t in words):
+        return 2
+    return 3
+
 
 @app.route("/api/palette")
 @login_required
@@ -51338,59 +51452,31 @@ def api_palette():
     is_owner = user["role"] == "owner"
     if len(q) < 2:
         return jsonify(results=[])
-    needle = f"%{q}%"
-    low = q.lower()
-    out = []
+    out = palette_pages(q, is_owner)[:6]
 
-    for label, endpoint, keywords in PALETTE_PAGES:
-        # Employees only get the handful of pages they can actually open;
-        # offering a page that 403s is worse than not offering it.
-        if not is_owner and endpoint not in (
-            "dashboard", "ops_calendar", "guests", "room_issues", "breakfast",
-            "directory", "announcements", "manual", "contacts", "shopping_list",
-            "all_transfers",
-        ):
-            continue
-        # Every word typed, anywhere in the label or its keywords -- not the
-        # phrase as typed. "photo mirror" found nothing when it was matched
-        # whole, because no entry holds those two words side by side, and
-        # people type two words far more often than they type the label.
-        hay = f"{label} {keywords}".lower()
-        if all(word in hay for word in low.split()):
-            try:
-                out.append({"kind": "Page", "label": label, "sub": "",
-                            "url": url_for(endpoint),
-                            "score": 0 if label.lower().startswith(low) else 1})
-            except Exception:
-                pass
-
+    # THE RECORDS ARE THE SEARCH PAGE'S. This box ran three LIKEs of its own
+    # -- guests, stays, staff -- while the page Enter leads to looked through
+    # seventeen kinds of record, so a room, an atelier, a supplier or an
+    # enquiry was in one and not the other, and the box looked broken
+    # (10 Dec 2026). Now both ask search_house; three of each kind is plenty
+    # for a list under a search box, and the last line opens the rest.
     if is_owner:
         conn = get_db()
-        for r in conn.execute(
-            """SELECT id, name, email FROM guests
-               WHERE name LIKE ? OR email LIKE ? ORDER BY name LIMIT 6""",
-            (needle, needle),
-        ).fetchall():
-            out.append({"kind": "Guest", "label": r["name"], "sub": r["email"] or "",
-                        "url": url_for("edit_guest", guest_id=r["id"]), "score": 2})
-        for r in conn.execute(
-            """SELECT id, reference_code, guest_name, arrival_date FROM bookings
-               WHERE reference_code LIKE ? OR guest_name LIKE ?
-               ORDER BY arrival_date DESC LIMIT 6""", (needle, needle),
-        ).fetchall():
-            out.append({"kind": "Booking", "label": f"{r['guest_name']} — {r['reference_code']}",
-                        "sub": f"arrives {r['arrival_date']}",
-                        "url": url_for("admin_booking", booking_id=r["id"]), "score": 2})
-        for r in conn.execute(
-            """SELECT id, name, job_role FROM users
-               WHERE role = 'employee' AND name LIKE ? ORDER BY name LIMIT 5""", (needle,),
-        ).fetchall():
-            out.append({"kind": "Staff", "label": r["name"], "sub": r["job_role"] or "",
-                        "url": url_for("profile", user_id=r["id"]), "score": 2})
-        conn.close()
-
-    out.sort(key=lambda x: (x["score"], x["label"]))
-    return jsonify(results=out[:14], full_url=url_for("search", q=q))
+        try:
+            groups = search_house(conn, q, limit=3)
+        finally:
+            conn.close()
+        for g in groups:
+            kind = PALETTE_KINDS.get(g["key"], g["label"])
+            for hit in g["hits"]:
+                out.append({"kind": kind, "label": hit["name"] or "",
+                            "sub": hit["line"] or "", "url": hit["href"],
+                            "score": palette_score(q, hit["name"] or "", hit["line"] or "")})
+    # Stable, so within one score the pages stay first and the records keep
+    # the search page's order: stays, then guests, then the rest.
+    out.sort(key=lambda x: x["score"])
+    return jsonify(results=out[:14],
+                   full_url=url_for("search", q=q) if is_owner else None)
 
 
 @app.route("/admin/assets")
@@ -62588,11 +62674,14 @@ def send_room_statement(conn, booking):
     if view and view["stands"]:
         for band in statement["vat"]:
             lines.append(f"  of which VAT at {band['rate']}%   €{band['vat']:,.2f}")
+        if statement["vat_note"]:
+            lines.append(f"  {statement['vat_note']}")
 
     # Drawn, the statement is the statement: the table the page draws, its VAT
     # beneath it, and a button to pay what is owed -- not the plain lines
     # above set as paragraphs, with the sums trailing off the end of each.
-    drawn = dict(view, vat=statement["vat"] if view["stands"] else []) if view else None
+    drawn = dict(view, vat=statement["vat"] if view["stands"] else [],
+                 vat_note=statement["vat_note"] if view["stands"] else "") if view else None
     owes = bool(view and view["owed"] > 0.005
                 and booking["status"] not in ("cancelled", "declined"))
     subject, body, letter = render_email_template(conn, "room_statement", {
@@ -62966,8 +63055,10 @@ def export_vat_csv():
               f"{counted(working['days_not_closed'], 'day')} in this period never closed off"
               + (f"; {counted(len(unreadable), 'closed day')} unreadable and not in "
                  f"the till figures ({', '.join(unreadable)})" if unreadable else "")
-              + (f"; not registered for VAT before {registered.isoformat()}, nothing "
-                 f"to declare" if working["not_registered"] else "")
+              + ((f"; not registered for VAT before {registered.isoformat()}, nothing "
+                  f"to declare" if registered else
+                  "; not registered for VAT (franchise en base), nothing to declare")
+                 if working["not_registered"] else "")
               + (f"; counted from {registered.isoformat()}, the day the house is "
                  f"registered for VAT" if working["counted_from_registration"] else "")
               + (f"; {counted(len(waiting), 'Booking.com stay')} not counted, no "
@@ -62990,19 +63081,31 @@ def admin_tax():
     figure is charged to every guest until somebody notices."""
     conn = get_db()
     if request.method == "POST":
+        if (request.form.get("vat_registered") == "1"
+                and not parse_date(request.form.get("vat_registered_from", ""))):
+            conn.close()
+            flash("Nothing was saved. Say the day the house is registered for VAT from: "
+                  "bills dated from it carry VAT, and bills before it do not.", "error")
+            return redirect(url_for("admin_tax"))
+        was = vat_registered_from(conn)
         for key in TAX_DEFAULTS:
             conn.execute(
                 """INSERT INTO app_settings (key, value) VALUES (?, ?)
                    ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
                 (f"tax_{key}", (request.form.get(key, "") or "").strip()))
+        now = vat_registered_from(conn)
         log_audit(conn, "tax_settings_changed", None,
-                  f"city tax {request.form.get('city_tax_per_adult_per_night')}/night")
+                  f"city tax {request.form.get('city_tax_per_adult_per_night')}/night"
+                  + ("" if now == was else
+                     "; VAT: not registered" if now is None else
+                     f"; VAT: registered from {now.isoformat()}"))
         conn.commit()
         conn.close()
         flash("Tax settings saved.", "success")
         return redirect(url_for("admin_tax"))
 
     current = {k: tax_setting(conn, k) for k in TAX_DEFAULTS}
+    vat_since = vat_registered_from(conn)
     # What has been collected this year, so the sum owed to the commune is
     # visible now rather than discovered at year end.
     today = house_today()
@@ -63024,9 +63127,15 @@ def admin_tax():
         overview_cell("Collected this year", euro(owed), hint="owed to the commune"),
         overview_cell("Stays counted", len(stays),
                       sub=(f"{uncharged} with no tax charged" if uncharged else None)),
+        overview_cell("VAT", "Not registered" if vat_since is None else "Registered",
+                      sub=(None if vat_since in (None, date.min)
+                           else f"from {format_date_human(vat_since.isoformat())}"),
+                      hint=("bills say TVA non applicable" if vat_since is None
+                            else "bills dated from then carry VAT")),
     ]
     return render_template("admin_tax.html", current=current, overview=overview,
-                           accounts=accounts, owed=owed)
+                           accounts=accounts, owed=owed, vat_since=vat_since,
+                           vat_note=VAT_EXEMPT_NOTE)
 
 
 @app.route("/admin/terms", methods=["GET", "POST"])
@@ -63835,11 +63944,12 @@ def guest_full_statement(guest_id):
     date_from, date_to = statement_period(request.args)
     statement = guest_account_statement(conn, guest_id, date_from, date_to)
     company = operating_company(conn)
+    vat_note = bill_vat_note(conn, house_today())
     conn.close()
     if not statement:
         abort(404)
     return render_template("guest_full_statement.html", st=statement, company=company,
-                           today=house_today_iso(),
+                           today=house_today_iso(), vat_note=vat_note,
                            query=request.query_string.decode("utf-8", "replace"))
 
 
@@ -107153,14 +107263,24 @@ def ingest_receipt():
 
     Nobody at the château opens the app for this: a receipt goes under the
     scanner, the button is pressed, and the file its software writes is
-    posted here by tools/watch_receipts.py. What arrives is a pending expense
-    with the image attached -- the same place a submitted one lands -- so the
-    owner reviews it from wherever they are and sends it on to Pennylane.
+    posted here by tools/watch_receipts.py.
 
-    The reading is a PROPOSAL and is marked as one. read_invoice's docstring
-    gives the reason and it is the owner's money here: a figure read off an
-    image and never looked at must not reach the accounts wearing the clothes
-    of one somebody typed.
+    It goes the way a photograph from a camera link goes (10 Dec 2026):
+    receive_receipt_photo keeps it, and the receipts worker reads it, checks
+    the figures, splits a page holding several, matches each to its bank
+    line, sends it to Pennylane, files it on OneDrive, and emails accounts
+    only about one that did not go. It used to land on the Expenses page as
+    a pending expense, read once and sent by hand: the one way in that did
+    none of that, and the way the owner's mother was going to use.
+
+    Nothing here waits on the reading. A receipt that cannot be read still
+    arrives, and the worker says so to accounts -- refusing it would lose
+    the only copy of something somebody paid for.
+
+    A file the Expenses way already took is still known by its bytes
+    (expenses.scan_sha256), so a watcher sending it again is told the row it
+    made rather than making it a receipt as well: a receipt entered twice is
+    a supplier paid twice.
     """
     if not MEDIA_INGEST_KEY:
         abort(404)
@@ -107172,61 +107292,21 @@ def ingest_receipt():
     raw = upload.read()
     if not raw:
         return {"error": "empty file"}, 400
-    if len(raw) > 12 * 1024 * 1024:
-        return {"error": "over 12MB"}, 413
-    digest = hashlib.sha256(raw).hexdigest()
-
+    if len(raw) > RECEIPT_MAX_BYTES:
+        return {"error": f"over {RECEIPT_MAX_BYTES // (1024 * 1024)}MB"}, 413
     conn = get_db()
-    seen = conn.execute(
-        "SELECT id FROM expenses WHERE scan_sha256 = ?", (digest,)).fetchone()
-    if seen:
-        conn.close()
-        # Not an error. A watcher that could not move its file will send it
-        # again, and the right answer is the row it already made.
-        return {"expense_id": seen["id"], "already_had_it": True}
-
-    if not allowed_file(upload.filename):
-        conn.close()
-        return {"error": "file type not allowed"}, 415
-    stored_name = f"expense_{secrets.token_hex(6)}_{secure_filename(upload.filename)}"
-    with open(os.path.join(UPLOAD_DIR, stored_name), "wb") as fh:
-        fh.write(raw)
-
-    read = read_receipt(raw, upload.mimetype or "image/jpeg")
-    spent_on = parse_date((read or {}).get("spent_on") or "")
-    amount = (read or {}).get("amount")
-    try:
-        amount = round(float(amount), 2) if amount is not None else 0.0
-    except (TypeError, ValueError):
-        amount = 0.0
-    # ZERO, NOT NULL. expenses.amount is NOT NULL DEFAULT 0, which is this
-    # schema's own way of saying "not known yet". A receipt nobody could read
-    # still has to arrive -- refusing it would lose the only copy of
-    # something somebody paid for -- and send-to-pennylane refuses to pass a
-    # zero on, so it cannot reach the accounts looking settled.
-    tax = (read or {}).get("tax_amount")
-    try:
-        tax = round(float(tax), 2) if tax is not None else None
-    except (TypeError, ValueError):
-        tax = None
-
-    now = datetime.now(timezone.utc).isoformat()
-    cur = conn.execute(
-        """INSERT INTO expenses
-           (kind, vendor_name, description, amount, tax_amount, invoice_number,
-            filename, status, spent_on, doc_type, submitted_at,
-            scan_read, scanned_at, scan_sha256)
-           VALUES ('supplier_invoice', ?, ?, ?, ?, ?, ?, 'pending', ?, 'invoice',
-                   ?, ?, ?, ?)""",
-        ((read or {}).get("vendor_name") or None,
-         (read or {}).get("description") or "Scanned at the château",
-         amount, tax, (read or {}).get("invoice_number") or None,
-         stored_name, spent_on.isoformat() if spent_on else None,
-         now, json.dumps(read) if read else None, now, digest))
-    conn.commit()
-    new_id = cur.lastrowid
+    before = conn.execute("SELECT id FROM expenses WHERE scan_sha256 = ?",
+                          (hashlib.sha256(raw).hexdigest(),)).fetchone()
     conn.close()
-    return {"expense_id": new_id, "read": bool(read)}
+    if before:
+        # Not an error. A watcher that could not move its file sends it
+        # again, and the right answer is the row it already made.
+        return {"expense_id": before["id"], "already_had_it": True}
+    try:
+        snap_id, had = receive_receipt_photo(raw, source="scanner")
+    except ValueError as e:
+        return {"error": str(e)}, 415
+    return {"receipt_id": snap_id, "already_had_it": had}
 
 
 @app.route("/ingest/media", methods=["POST"])
@@ -109222,6 +109302,11 @@ RECEIPT_CROP_PAD = 0.03
 # A photograph the reader could not read is emailed only after this long, so
 # the phone's "take it again" has had its chance: the retake replaces it.
 RECEIPT_UNREADABLE_EMAIL_HOURS = 24
+# Except from these, which have no screen to say "take it again" on: a scan
+# accounts must hear about is emailed at once, while the paper is still
+# beside the scanner, rather than a day later for a retake nobody was asked
+# for (10 Dec 2026).
+RECEIPT_EMAIL_AT_ONCE_SOURCES = ("scanner",)
 # An A4 invoice is paid on its terms, often by transfer weeks later, not at a
 # till: its bank line is looked for this many days after its date, and it is
 # emailed as unmatched only after this many.
@@ -111125,9 +111210,9 @@ RECEIPT_EMAIL_WHY = {
              "its page."),
     "doubt": ("check its figures",
               "It was read twice and its figures still do not add up: {doubt}. Check them "
-              "against the photograph on its page; once saved, it carries on by itself."),
+              "against {off} on its page; once saved, it carries on by itself."),
     "unreadable": ("could not be read",
-                   "The shop, the date or the total could not be read off the photograph. Type "
+                   "The shop, the date or the total could not be read off {off}. Type "
                    "them on its page and it carries on by itself."),
     "pennylane_refused": ("Pennylane refused it",
                           "Pennylane refused it {tries} times, the last time saying: {error}. Try "
@@ -111147,6 +111232,16 @@ def receipt_context(conn):
             "bills_early": receipt_setting(conn, "receipts_bills_early") != "0"}
 
 
+def receipt_retake_pending(snap):
+    """Whether this receipt's day for a retake is still running: a day from
+    its arrival, and none at all for one from the scanner
+    (RECEIPT_EMAIL_AT_ONCE_SOURCES)."""
+    if snap["source"] in RECEIPT_EMAIL_AT_ONCE_SOURCES:
+        return False
+    received = datetime.fromisoformat(snap["received_at"])
+    return datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS)
+
+
 def receipt_email_reason(snap, ctx):
     """Why accounts should hear about this receipt, as a RECEIPT_EMAIL_WHY key,
     or None. None for every receipt that went to Pennylane or is on its way."""
@@ -111159,13 +111254,11 @@ def receipt_email_reason(snap, ctx):
         if (ctx["reader_on"] and not snap["read_at"] and not snap["read_error"]
                 and not snap["checked_at"]):
             return None
-        received = datetime.fromisoformat(snap["received_at"])
-        if datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS):
+        if receipt_retake_pending(snap):
             return None
         return "unreadable"
     if receipt_doubtful(snap):
-        received = datetime.fromisoformat(snap["received_at"])
-        if datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS):
+        if receipt_retake_pending(snap):
             return None
         return "doubt"
     if not ctx["pennylane_on"]:
@@ -111198,8 +111291,16 @@ def receipt_email(conn, snap, reason):
         b for b in (snap["spent_on"], snap["vendor"], total) if b and b != "—")
     if tail:
         subject += f" — {tail}"
+    # How it came, in the words of the way it came: "photographed on the
+    # phone" was said of every one, scans and emails included.
+    came, off = {
+        "scanner": ("Scanned at the house", "the scan"),
+        "mail": (f"Came by email to {snap['mail_box'] or 'an inbox'}", "the invoice"),
+        "upload": ("Dropped on the receipts page", "the file"),
+    }.get(snap["source"], (f"Photographed on {link['label'] if link else 'the phone'}",
+                           "the photograph"))
     day = parse_date(snap["spent_on"] or "")
-    lines = [said.format(days=(house_today() - day).days if day else "",
+    lines = [said.format(off=off, days=(house_today() - day).days if day else "",
                          choices=snap["bank_choices"] or "Several",
                          tries=snap["pl_attempts"] or 0,
                          error=snap["pl_error"] or "nothing useful",
@@ -111211,8 +111312,7 @@ def receipt_email(conn, snap, reason):
         lines.append(f"What:   {snap['description']}")
     if snap["onedrive_path"]:
         lines.append(f"OneDrive:  {snap['onedrive_path']}")
-    lines += ["", f"Photographed on {link['label'] if link else 'the phone'} "
-                  f"{local_datetime_str(snap['received_at'])}, and read off the photograph, "
+    lines += ["", f"{came} {local_datetime_str(snap['received_at'])}, and read off {off}, "
                   "not typed. Its page:",
               house_url_for("admin_receipt", snap_id=snap["id"], _external=True)]
     return subject[:200], "\n".join(lines)
@@ -112373,6 +112473,141 @@ def receipt_mail_setup(conn):
     return {"name": "Inboxes", "ok": not refused, "said": said}
 
 
+# What the receipts need Microsoft to have granted, and what each is for.
+# DEPLOY.md, "Invoices from the inboxes" and "Receipts to OneDrive".
+RECEIPT_MAIL_NEEDS = (
+    ("Mail.ReadWrite", "read whole emails and their attachments, and tag and move them"),
+    ("MailboxSettings.ReadWrite", "make the green “On Pennylane” category in each inbox"),
+)
+RECEIPT_FILES_NEED = ("Files.ReadWrite.All", "file each receipt in OneDrive")
+RECEIPT_GRANT_STEPS = (
+    "portal.azure.com → App registrations → {app} → API permissions → Add a permission → "
+    "Microsoft Graph → Application permissions → {role} → Add permissions, then Grant "
+    "admin consent.")
+RECEIPT_MAIL_POLICY_STEP = (
+    'In Exchange Online PowerShell: Add-DistributionGroupMember -Identity '
+    '"GudanesInboxScanMailboxes" -Member {box}')
+
+
+def graph_token_roles(token):
+    """The application permissions Microsoft put in this token (its "roles"
+    claim), sorted -- or None when the token cannot be read.
+
+    Read only to SAY which are granted. Microsoft checks the token itself on
+    every call, so nothing here is trusted for access; and Microsoft does not
+    promise its tokens stay readable, so an unreadable one is "cannot tell",
+    never "not granted"."""
+    try:
+        claims = json.loads(_b64url_bytes((token or "").split(".")[1]).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(claims, dict):
+        return None
+    return sorted(r for r in (claims.get("roles") or []) if isinstance(r, str))
+
+
+def _receipt_role_rows(roles, needs, app):
+    if roles is None:
+        return [{"what": role, "ok": False,
+                 "said": f"Could not tell: Microsoft's token could not be read. It is needed "
+                         f"to {why}; if it is not granted, "
+                         + RECEIPT_GRANT_STEPS.format(app=app, role=role)}
+                for role, why in needs]
+    return [{"what": role, "ok": True, "said": f"Granted: to {why}."} if role in roles else
+            {"what": role, "ok": False,
+             "said": f"Not granted yet. It is needed to {why}. "
+                     + RECEIPT_GRANT_STEPS.format(app=app, role=role)}
+            for role, why in needs]
+
+
+def receipt_microsoft_check():
+    """Asked of Microsoft now, for the receipts page: whether reading the
+    inboxes for invoices and filing to OneDrive would work. Which permissions
+    each app registration holds, whether each inbox opens, whether the
+    OneDrive does. A list of {what, ok, said}; each that is not ok says the
+    one step that makes it so.
+
+    NEW tokens first. One in hand was issued up to an hour ago with the
+    permissions of then, so a permission granted a minute ago would still
+    read as missing -- and the moment the owner checks is the moment after
+    they granted it. Only reads: an inbox or a drive is opened, nothing in
+    it is touched."""
+    found = []
+    conn = get_db()
+    boxes = receipt_mail_boxes(conn)
+    od_user = receipts_onedrive_user(conn)
+    conn.close()
+
+    if graph_enabled():
+        _graph_token_cache.update(token=None, expires_at=0.0)
+        token = get_graph_token()
+        if not token:
+            found.append({"what": "The mail app", "ok": False,
+                          "said": "Microsoft would not give it a token, so nothing else about "
+                                  "the inboxes could be asked. Its client secret may have "
+                                  "expired: Management → Readiness says when it does."})
+        else:
+            found += _receipt_role_rows(graph_token_roles(token), RECEIPT_MAIL_NEEDS,
+                                        "the mail app")
+            for box in boxes:
+                if graph_get(f"/users/{box}/mailFolders/inbox", token,
+                             params={"$select": "id"}) is not None:
+                    found.append({"what": box, "ok": True,
+                                  "said": "Microsoft lets the app open it."})
+                else:
+                    found.append({"what": box, "ok": False,
+                                  "said": f"Microsoft would not open it "
+                                          f"({graph_last_error() or 'no answer'}). If it is not "
+                                          f"in the group the app is held to: "
+                                          + RECEIPT_MAIL_POLICY_STEP.format(box=box)})
+    else:
+        found.append({"what": "The mail app", "ok": False,
+                      "said": "Microsoft 365 is not connected (MS_GRAPH_TENANT_ID, "
+                              "MS_GRAPH_CLIENT_ID and MS_GRAPH_CLIENT_SECRET), so no inbox "
+                              "can be read. DEPLOY.md, “Inbox flags”, sets it up."})
+
+    if not onedrive_configured():
+        found.append({"what": "OneDrive", "ok": False,
+                      "said": "Not connected. DEPLOY.md, “Receipts to OneDrive”, gives two ways."})
+        return found
+    own_app = bool(MS_FILES_CLIENT_ID)
+    app_name = "the files app" if own_app else "the mail app"
+    _onedrive_token_cache.update(token=None, expires_at=0.0)
+    token = onedrive_token()
+    if not token:
+        found.append({"what": "OneDrive", "ok": False,
+                      "said": f"Microsoft would not give {app_name} a token "
+                              f"({_onedrive_token_cache.get('error') or 'no answer'})."})
+        return found
+    found += _receipt_role_rows(graph_token_roles(token), (RECEIPT_FILES_NEED,), app_name)
+    ok, why = onedrive_request(
+        "GET", f"{GRAPH_BASE_URL}/users/{od_user}/drive?$select=id", token=token)
+    found.append({"what": f"{od_user}'s OneDrive", "ok": ok,
+                  "said": "Microsoft lets the app open it." if ok else
+                          f"Microsoft would not open it ({why}). The address must be a "
+                          f"Microsoft 365 user with a OneDrive: it is set under the "
+                          f"settings below."})
+    return found
+
+
+def receipt_scanner_setup(conn):
+    """The scanner at the house, for the first panel: whether it can send,
+    and when it last did. From afar, the last scan's date is the one way to
+    tell that the receipts going under it are reaching the app."""
+    last = conn.execute("SELECT MAX(received_at) FROM receipt_snaps "
+                        "WHERE source = 'scanner'").fetchone()[0]
+    if not MEDIA_INGEST_KEY:
+        said = ("Not connected: GUDANES_INGEST_KEY is not set, so the scanner's watcher "
+                "is refused. DEPLOY.md, “The scanner at the house”, says what to set.")
+    elif last:
+        said = (f"Each scan goes the way a photograph does. The last came "
+                f"{local_datetime_str(last)}.")
+    else:
+        said = ("Ready: each scan will go the way a photograph does. Nothing has come from "
+                "it yet; tools/watch_receipts.py has to be running on the PC beside it.")
+    return {"name": "Scanner", "ok": bool(MEDIA_INGEST_KEY), "said": said}
+
+
 def receipt_setup(conn):
     """What is connected, for the page's first panel: each part, whether it
     works, and if not, the one thing that would make it."""
@@ -112408,13 +112643,52 @@ def receipt_setup(conn):
 
 # --- taking a photograph in --------------------------------------------------
 
+# The ways a receipt comes in, as the owner's pages say them.
+RECEIPT_SOURCE_WORDS = {"phone": "A camera link", "upload": "Dropped on the page",
+                        "mail": "An email", "scanner": "The scanner at the house"}
+RECEIPT_SOURCE_ORDER = ["phone", "scanner", "mail", "upload"]
+
+# A scanner's stack saved as one TIFF, past which it is refused in words.
+RECEIPT_TIFF_MAX_PAGES = 200
+
+
+def receipt_tiff_pages_as_pdf(data):
+    """A TIFF of more than one page -- a scanner's stack saved as one file --
+    as a PDF of the same pages, so it is read and split a receipt to a page
+    the way a scanned PDF is. Kept as a photograph, only its first page
+    would ever be read, and the rest of the stack would be lost without a
+    word. None for anything else, a one-page TIFF included. Raises
+    ValueError when there are more pages than anybody scans at once."""
+    if data[:4] not in (b"II*\x00", b"MM\x00*"):
+        return None
+    from PIL import Image, ImageOps, ImageSequence
+    try:
+        img = Image.open(io.BytesIO(data))
+        count = getattr(img, "n_frames", 1)
+    except Exception:
+        return None
+    if count < 2:
+        return None
+    if count > RECEIPT_TIFF_MAX_PAGES:
+        raise ValueError(f"That file holds {count} pages. Send it in parts of "
+                         f"{RECEIPT_TIFF_MAX_PAGES} or fewer.")
+    pages = []
+    for frame in ImageSequence.Iterator(img):
+        page = (ImageOps.exif_transpose(frame) or frame).convert("RGB")
+        page.thumbnail((RECEIPT_KEEP_MAX_SIDE, RECEIPT_KEEP_MAX_SIDE))
+        pages.append(page)
+    out = io.BytesIO()
+    pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=200)
+    return out.getvalue()
+
+
 def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_box=None,
                           mail_id=None):
     """Keep one photograph of a receipt. (receipt id, already had it).
 
-    `source` is where it came from -- 'phone', 'upload' or 'mail' -- and an
-    email's document carries the inbox and the message, so the email can be
-    tagged once it is in Pennylane.
+    `source` is where it came from -- 'phone', 'upload', 'mail' or 'scanner'
+    (RECEIPT_SOURCE_WORDS) -- and an email's document carries the inbox and
+    the message, so the email can be tagged once it is in Pennylane.
 
     Raises ValueError, in words for the phone, when it is not a photograph.
     The same bytes twice -- a phone retrying after the answer was lost on a
@@ -112437,10 +112711,15 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
     conn.close()
     if seen:
         return seen["id"], True
+    stack = None if raw[:5] == b"%PDF-" else receipt_tiff_pages_as_pdf(raw)
     if raw[:5] == b"%PDF-":
         # An invoice that arrived as a PDF, dropped on the page from a
         # computer: kept as it is, and filed as it is.
         body, stored = raw, f"receipt_{secrets.token_hex(8)}.pdf"
+    elif stack:
+        # Several pages in one TIFF: kept as a PDF of them, keyed on the
+        # bytes that came, so the same file sent again is still this one.
+        body, stored = stack, f"receipt_{secrets.token_hex(8)}.pdf"
     else:
         body, stored = receipt_image_normalise(raw), f"receipt_{secrets.token_hex(8)}.jpg"
     path = os.path.join(UPLOAD_DIR, stored)
@@ -112535,6 +112814,105 @@ def receipt_camera_manifest(token):
 receipt_camera_manifest.staff_only = True
 
 
+# How long the phone's list looks back, and the size of the picture beside
+# each line: shown at 48px in the list and about 150px on the could-not-read
+# card, so this is enough for a phone's double-density screen.
+RECEIPT_PHONE_DAYS = 3
+RECEIPT_THUMB_SIDE = 320
+
+
+def receipt_thumb_bytes(path, side=RECEIPT_THUMB_SIDE):
+    """A small JPEG of a kept receipt (a photograph, or a PDF's first page),
+    or None when it cannot be drawn. JPEGs are decoded at a fraction of their
+    size (draft), so sixty of them cost what one would at full size."""
+    from PIL import Image
+    try:
+        if path.lower().endswith(".pdf"):
+            if not pdf_library():
+                return None
+            with open(path, "rb") as fh:
+                img = receipt_pdf_page_image(fh.read(), 1, max_side=side * 2)
+        else:
+            img = Image.open(path)
+            img.draft("RGB", (side * 2, side * 2))
+            img.load()
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        img.thumbnail((side, side))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=80)
+        return out.getvalue()
+    except Exception as e:
+        log_line(f"[receipts] picture of {os.path.basename(path)} failed: {e}")
+        return None
+
+
+@app.route("/r/<token>/thumb/<int:snap_id>")
+def receipt_camera_thumb(token, snap_id):
+    """The small picture of one of this link's own photographs, for its list.
+
+    Only this link's, and only as far back as the list looks: the link is a
+    key to sending receipts and to seeing what became of the ones it sent,
+    never to anybody else's. A picture is the person's own photograph handed
+    back, so it shows nothing they did not already have."""
+    conn = get_db()
+    link = receipt_link_for(conn, token)
+    since = (datetime.now(timezone.utc) - timedelta(days=RECEIPT_PHONE_DAYS)).isoformat()
+    row = conn.execute(
+        "SELECT filename FROM receipt_snaps WHERE id = ? AND link_id = ? AND received_at > ?",
+        (snap_id, link["id"], since)).fetchone() if link else None
+    conn.close()
+    body = receipt_thumb_bytes(os.path.join(UPLOAD_DIR, row["filename"])) if row else None
+    if not body:
+        return receipt_link_page("", 404)
+    resp = receipt_link_page(body)
+    resp.mimetype = "image/jpeg"
+    # The same photograph never changes, so the phone keeps it -- privately.
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+receipt_camera_thumb.staff_only = True
+
+RECEIPT_PHONE_VERDICTS = ("blurred", "shaken", "dark")
+
+
+def receipt_phone_check(raw):
+    """What the phone said it measured, kept only as numbers and one of its
+    own words -- it comes from outside, so nothing else of it is kept. None
+    when there is nothing usable."""
+    try:
+        got = json.loads(raw or "null")
+    except ValueError:
+        return None
+    if not isinstance(got, dict):
+        return None
+    kept = {}
+    for key in ("sharp", "even", "light"):
+        v = got.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100000:
+            kept[key] = int(v)
+    if got.get("verdict") in RECEIPT_PHONE_VERDICTS:
+        kept["verdict"] = got["verdict"]
+        kept["sent_anyway"] = got.get("sent_anyway") is True
+    return kept or None
+
+
+def receipt_phone_check_words(row):
+    """For the owner's page: the phone's doubt about a photograph it was told
+    to send anyway, in a sentence. None when the phone had none."""
+    try:
+        check = json.loads(row["phone_check"] or "null") or {}
+    except (ValueError, IndexError, KeyError):
+        return None
+    verdict = check.get("verdict")
+    if not verdict:
+        return None
+    looked = {"blurred": "blurred", "shaken": "shaken", "dark": "too dark"}[verdict]
+    return (f"The phone thought it looked {looked}, and it was sent anyway."
+            if check.get("sent_anyway") else f"The phone thought it looked {looked}.")
+
+
 @app.route("/r/<token>/photo", methods=["POST"])
 @csrf.exempt
 def receipt_camera_photo(token):
@@ -112562,6 +112940,13 @@ def receipt_camera_photo(token):
                                              link_id=link["id"])
     except ValueError as e:
         return jsonify(error=str(e)), 400
+    check = receipt_phone_check(request.form.get("check"))
+    if check and not had:
+        conn = get_db()
+        conn.execute("UPDATE receipt_snaps SET phone_check = ? WHERE id = ?",
+                     (json.dumps(check), snap_id))
+        conn.commit()
+        conn.close()
     replaced = receipt_replace(link["id"], request.form.get("replaces"), snap_id)
     return jsonify(id=snap_id, already_had_it=had, replaced=replaced)
 
@@ -112602,15 +112987,22 @@ def receipt_camera_recent(token):
     if not link:
         conn.close()
         return jsonify(error="This link has been switched off."), 404
-    since = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    since = (datetime.now(timezone.utc) - timedelta(days=RECEIPT_PHONE_DAYS)).isoformat()
     rows = conn.execute(
         "SELECT * FROM receipt_snaps WHERE link_id = ? AND received_at > ? "
         "ORDER BY received_at DESC, id LIMIT 60", (link["id"], since)).fetchall()
     conn.close()
+    pdf_pictures = bool(pdf_library())
     out = []
     for r in rows:
         state, words = receipt_phone_words(r, link["made_by"])
-        out.append({"id": r["id"], "state": state, "words": words})
+        # Each with its own picture, so "could not read this one" shows
+        # WHICH -- a split piece shows the piece, not the whole photograph.
+        pictured = pdf_pictures or not r["filename"].lower().endswith(".pdf")
+        out.append({"id": r["id"], "state": state, "words": words,
+                    "taken": local_time_str(r["received_at"], unknown=""),
+                    "thumb": url_for("receipt_camera_thumb", token=token, snap_id=r["id"])
+                    if pictured else None})
     resp = jsonify(items=out)
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -112649,6 +113041,8 @@ def receipts_list_view(rows, args):
             facet("stage", "Where it is", lambda r: r["stage"],
                   order=RECEIPT_STAGE_ORDER, labels=RECEIPT_STAGE_WORDS),
             facet("month", "Month", lambda r: (r["spent_on"] or "")[:7] or None, limit=14),
+            facet("from", "Came from", lambda r: r["source"] or None,
+                  order=RECEIPT_SOURCE_ORDER, labels=RECEIPT_SOURCE_WORDS),
         ),
         sorts=(
             sort_option("received", "Newest photograph", lambda r: r["received_at"] or "",
@@ -112688,12 +113082,19 @@ def admin_receipts():
                       hint=None if missing is not None else "Read the bank lines to count them"),
     ]
     settings = {k: receipt_setting(conn, k) for k in RECEIPT_SETTING_DEFAULTS}
-    setup = receipt_setup(conn) + [receipt_mail_setup(conn)]
+    setup = receipt_setup(conn) + [receipt_mail_setup(conn), receipt_scanner_setup(conn)]
+    try:
+        ms_check = json.loads(receipt_setting(conn, "receipts_ms_check") or "[]")
+    except ValueError:
+        ms_check = []
+    ms_checked_at = receipt_setting(conn, "receipts_ms_checked_at")
     email_default = house_address_for(conn, "accounts")
     conn.close()
     return render_template(
         "admin_receipts.html", lv=lv, rows=lv["rows"], links=links, overview=overview,
         setup=setup, settings=settings, graph_on=graph_enabled(),
+        source_words=RECEIPT_SOURCE_WORDS, ms_check=ms_check, ms_checked_at=ms_checked_at,
+        ms_on=graph_enabled() or onedrive_configured(),
         email_default=email_default, pennylane_on=pennylane_configured(),
         since_default=date(house_today().year - 1, 1, 1).isoformat())
 
@@ -112725,6 +113126,7 @@ def admin_receipt(snap_id):
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
                            next_id=next_id, reading=reading, parts=parts,
+                           phone_note=receipt_phone_check_words(row),
                            is_pdf=row["filename"].lower().endswith(".pdf"),
                            pdf_preview=bool(pdf_library()),
                            file_name=receipt_file_name(row) if receipt_ready(row) else None,
@@ -113120,6 +113522,34 @@ def admin_receipts_settings():
     wake_receipt_worker()
     flash("Saved.", "success")
     return redirect(url_for("admin_receipts") + "#settings")
+
+
+@app.route("/admin/receipts/microsoft-check", methods=["POST"])
+@owner_required
+def admin_receipts_microsoft_check():
+    """Ask Microsoft now whether the inbox reader and OneDrive have what they
+    need: the button under "What is connected". The answer is kept, with
+    when it was asked, so the page shows it until it is asked again. Only
+    reads."""
+    if not (graph_enabled() or onedrive_configured()):
+        flash("Microsoft 365 is not connected, so there is nothing to ask it.", "error")
+        return redirect(url_for("admin_receipts"))
+    found = receipt_microsoft_check()
+    conn = get_db()
+    for key, value in (("receipts_ms_check", json.dumps(found)),
+                       ("receipts_ms_checked_at", datetime.now(timezone.utc).isoformat())):
+        conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+    conn.commit()
+    conn.close()
+    missing = [f["what"] for f in found if not f["ok"]]
+    if missing:
+        flash(f"Still to do: {', '.join(missing)}. Each says how, under What is connected.",
+              "error")
+    else:
+        flash("Microsoft has granted everything the receipts need, and every inbox and the "
+              "OneDrive open.", "success")
+    return redirect(url_for("admin_receipts") + "#connected")
 
 
 @app.route("/admin/receipts/mail-now", methods=["POST"])
@@ -142755,11 +143185,17 @@ TAX_DEFAULTS = {
     "vat_extras": "20",
     "vat_events": "20",
     "city_tax_account": "",          # where the collected tax is parked
-    # The day the house is registered for VAT from. Before it there is no VAT
-    # to declare, and the VAT working says so rather than offering figures
-    # that look like a return. 1 January 2027 on the owner's word (23 Nov
-    # 2026); a date on the rates page, so it changes without a deploy.
-    "vat_registered_from": "2027-01-01",
+    # Whether the house is registered for VAT, and from which day. Until the
+    # switch is on it is under the franchise en base: its bills carry no VAT
+    # and say why (VAT_EXEMPT_NOTE), and the VAT working has nothing to
+    # declare. Registration comes when turnover passes the threshold, not on a
+    # set day (owner, 9 Dec 2026: Pennylane "will automatically switch over";
+    # 10 Dec: "we will register soonish"), so the owner ticks the switch and
+    # types the day when it happens, on the rates page, without a deploy.
+    # The date used to default to 1 January 2027 on its own; see
+    # vat_registered_from() for why a date alone no longer counts.
+    "vat_registered": "",
+    "vat_registered_from": "",
 }
 
 # Where each kind of income lands. Revenue is class 7 in the plan comptable,
@@ -143192,7 +143628,10 @@ def vat_working(conn, start, end, today=None):
     """
     registered_from = vat_registered_from(conn)
     asked_from = start
-    if registered_from and start < registered_from:
+    if registered_from is None:
+        # Not registered at all: nothing in any period is VAT to declare.
+        start = end
+    elif start < registered_from:
         start = min(registered_from, end)
     s_iso, e_iso = start.isoformat(), end.isoformat()
     lines = []
@@ -143369,7 +143808,7 @@ def vat_working(conn, start, end, today=None):
         "start": start, "end": end, "lines": lines, "total_vat": total_vat,
         "registered_from": registered_from,
         # Every day of the period is before registration: nothing to declare.
-        "not_registered": bool(registered_from and end <= registered_from),
+        "not_registered": registered_from is None or end <= registered_from,
         # Some of it is: the figures start on registered_from.
         "counted_from_registration": bool(registered_from
                                           and asked_from < registered_from < end),
@@ -143388,13 +143827,50 @@ def tax_setting(conn, key):
     return ((row["value"] if row else "") or "") or TAX_DEFAULTS.get(key, "")
 
 
-def vat_registered_from(conn):
-    """The day the house is registered for VAT from, or None if no date is set.
+# What a bill says instead of its VAT while the house is under the franchise
+# en base. A French bill from a business not registered for VAT has to carry
+# this mention, and must not show VAT it does not charge: a guest's company
+# would reclaim it, and the house would owe it for having printed it.
+VAT_EXEMPT_NOTE = "TVA non applicable, art. 293 B du CGI"
 
-    None means the app does not know, and the VAT working counts every day as
-    it always has rather than guessing either way.
+
+def vat_registered_from(conn):
+    """The day the house is registered for VAT from, or None while it is not.
+
+    TWO settings, the switch and the day, because the day on its own was a
+    guess that could not be taken back. It defaulted to 1 January 2027, and
+    the rates page saves every field it shows, so any save since 23 November
+    2026 stored that date -- and on that morning every bill would have started
+    printing VAT the house was not registered to charge. A day saved without
+    the switch now means nothing. The rates page will not save the switch
+    without a day; one set some other way counts from always, which is what a
+    registered house with no date can only mean.
     """
-    return parse_date(tax_setting(conn, "vat_registered_from"))
+    if tax_setting(conn, "vat_registered") != "1":
+        return None
+    return parse_date(tax_setting(conn, "vat_registered_from")) or date.min
+
+
+def house_charges_vat(conn, day):
+    """Whether a bill for `day` (a date or an ISO date) carries VAT.
+
+    A bill goes by the day of what it is for, as the VAT working counts it: a
+    stay by its arrival, a dinner by its service day. So a stay before the
+    house registered never grows VAT on a reprint afterwards, and one after
+    it always shows it.
+    """
+    since = vat_registered_from(conn)
+    if since is None:
+        return False
+    if isinstance(day, str):
+        day = parse_date(day[:10])
+    return (day or house_today()) >= since
+
+
+def bill_vat_note(conn, day):
+    """The mention a bill for `day` carries in place of VAT, or "" if it
+    carries VAT."""
+    return "" if house_charges_vat(conn, day) else VAT_EXEMPT_NOTE
 
 
 def tax_rate(conn, key):
@@ -144235,7 +144711,10 @@ def guest_statement(conn, booking):
         """SELECT COALESCE(SUM(reduces_bill), 0) AS t FROM refunds
            WHERE category = 'room' AND booking_id = ?""", (booking["id"],)).fetchone()["t"] or 0.0
     taken_off = round(min(taken_off, max(accommodation, 0.0)), 2)
-    vat = vat_breakdown(
+    # None at all while the house is not registered on the stay's day: the
+    # bill says so instead (VAT_EXEMPT_NOTE).
+    vat_note = bill_vat_note(conn, booking["arrival_date"])
+    vat = [] if vat_note else vat_breakdown(
         [(round(accommodation - taken_off, 2), tax_rate(conn, "vat_accommodation"))]
         # Each line at its own rate, and a board's wine at the wine's.
         + [piece for e in extras
@@ -144250,7 +144729,7 @@ def guest_statement(conn, booking):
         "accommodation": accommodation, "extras": extras, "extras_total": extras_gross,
         "city_tax": city_tax,
         "city_tax_rate": tax_rate(conn, "city_tax_per_adult_per_night"),
-        "vat": vat, "total": total, "paid": paid,
+        "vat": vat, "vat_note": vat_note, "total": total, "paid": paid,
         "received": received, "refunded": round(given_back, 2),
         "balance": round(total - paid, 2),
     }

@@ -64,7 +64,7 @@ def _old_split(by_rate, charged):
             for rate, net in nets.items()}
 
 
-def run():
+def _suite():
     s = Suite("The till bill's VAT rows add up to the bill")
     oc, _ec, _owner, _emp = clients()
     conn = db()
@@ -414,3 +414,16 @@ def run():
 
 if __name__ == "__main__":
     print(run().report())
+
+
+def run():
+    # About the figures, not the switch: the house taken as registered for
+    # VAT (as_registered_for_vat), as it is from the day the owner ticks it.
+    # Left alone it is not registered, and every band here would be empty.
+    conn = db()
+    put_back = _harness.as_registered_for_vat(conn)
+    try:
+        return _suite()
+    finally:
+        put_back()
+        conn.close()

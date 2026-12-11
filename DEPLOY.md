@@ -1099,7 +1099,8 @@ or several to a page). Each file can be up to fifteen megabytes.
   house's mailboxes does not apply to files. That is why the first way is the
   cleaner one: the inbox reader stays mail-only, and the file key does one job.
   On the receipts page, under *Where they go*, say whose OneDrive (the accounts
-  address by default) and the folder.
+  address by default) and the folder. **Check with Microsoft** on the same page
+  then says whether Files.ReadWrite.All is granted and that OneDrive opens.
 
 Nothing is needed for the bank lines themselves: they are read from Pennylane
 every hour (Management → Automation, "Read the bank lines from Pennylane"),
@@ -1126,6 +1127,38 @@ the receipts page reads them now.
 The link is the key, so give each phone its own. If a phone goes astray,
 switch its link off on the receipts page; photographs not yet sent stay on
 the phone.
+
+### The scanner at the house
+
+A receipt put under the document scanner on the château PC goes exactly the
+way a photograph from a camera link goes: read, matched to its bank line,
+into Pennylane, onto OneDrive, and an email to accounts only if it did not
+go. A page holding several receipts is split; so is a stack saved as one PDF
+or one multi-page TIFF. On the receipts page each one says *Scanned at the
+house*, the list can be cut to *The scanner at the house*, and the first
+panel says when the last scan came, which is the way to tell from afar that
+the scanning is reaching the app. (Until 10 Dec 2026 a scan landed on the
+Expenses page to be checked and sent by hand; those stay there, and a file
+the old way took is not taken again.)
+
+What it needs, once:
+
+1. `GUDANES_INGEST_KEY` set on Railway (the camera-roll uploader uses the
+   same key).
+2. On the château PC, a file called `receipts.ini` beside
+   `tools/watch_receipts.py`, with three lines:
+   ```
+   GUDANES_SITE=https://cdg1-production-9186.up.railway.app
+   GUDANES_INGEST_KEY=the same value as on Railway
+   GUDANES_SCAN_DIR=the folder the scanner's software saves into
+   ```
+3. Run `python tools/watch_receipts.py` and leave the window open, or make it
+   a scheduled task that starts with the PC. It refuses to start, and says
+   what is missing, if any of the three is not set.
+
+Each file sent is moved into `sent` beside the scans; one the app would not
+take goes into `problem`, with the reason printed in the window. Nothing is
+ever deleted.
 
 ### Invoices from the inboxes
 
@@ -1170,6 +1203,12 @@ the app's own, or from a guest.
    ```powershell
    Add-DistributionGroupMember -Identity "GudanesInboxScanMailboxes" -Member accounts@chateaugudanes.com
    ```
+
+**Then check it took.** On the Receipts page, under *What is connected*,
+press **Check with Microsoft**. It asks Microsoft there and then, with a new
+token so a grant made a minute ago counts, whether each permission is granted
+and each inbox opens, and says the step for anything that is not. It only
+reads. Then tick the reader on under the settings.
 
 If tagging is refused, the inbox page and Management → Automation say so,
 and name the permission that is missing. The invoices are still taken in.

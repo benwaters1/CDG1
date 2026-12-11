@@ -18,7 +18,7 @@
 
 {% with cells = overview %}{% include "_overview_band.html" %}{% endwith %}
 
-<div class="detail-card">
+<div class="detail-card" id="connected">
   <h2 class="section-heading">What is connected</h2>
   {% for part in setup %}
   <div class="mail-health__row">
@@ -39,6 +39,22 @@
     <button type="submit" class="btn-mini">Read the inboxes now</button>
     <a href="{{ url_for('admin_receipts_inbox') }}" class="small-link">Every email it has looked at</a>
   </form>
+  {% endif %}
+  {% if ms_on %}
+  <form method="post" action="{{ url_for('admin_receipts_microsoft_check') }}" class="filter-bar">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn-mini">Check with Microsoft</button>
+    <span class="upload-hint">Whether reading the inboxes and filing to OneDrive have what they need, asked now. It only reads.</span>
+  </form>
+  {% if ms_check %}
+  <h3 class="section-heading">What Microsoft said{% if ms_checked_at %}, {{ local_datetime_str(ms_checked_at) }}{% endif %}</h3>
+  {% for c in ms_check %}
+  <div class="mail-health__row">
+    <span class="mini-status status-{{ 'confirmed' if c.ok else 'overdue' }}">{{ 'Done' if c.ok else 'To do' }}</span>
+    <span><strong>{{ c.what }}</strong>: {{ c.said }}</span>
+  </div>
+  {% endfor %}
+  {% endif %}
   {% endif %}
 </div>
 
@@ -68,7 +84,9 @@
           {% if r.bank_label and r.stage in ('in_pennylane', 'sending') %}<div class="upload-hint">{{ r.bank_label }}</div>{% endif %}
           {% if r.problem %}<div class="upload-hint">{{ r.problem }}</div>{% endif %}</td>
         <td>{{ local_datetime_str(r.received_at) }}
-          {% if r.link_label %}<div class="upload-hint">{{ r.link_label }}</div>{% endif %}</td>
+          {% if r.link_label %}<div class="upload-hint">{{ r.link_label }}</div>
+          {% elif r.source == 'mail' %}<div class="upload-hint">{{ r.mail_box }}</div>
+          {% elif r.source in source_words %}<div class="upload-hint">{{ source_words[r.source] }}</div>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

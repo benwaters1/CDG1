@@ -36,8 +36,13 @@
   {# Before the house is registered there is no VAT to declare, and figures
      laid out like a return get filed like one. #}
   <strong>{{ t('Nothing in this period is VAT to declare.') }}</strong>
+  {% if working.registered_from %}
   {{ t('The house is registered for VAT from {day}. Before then it charges none, so there is no working to show.', day=working.registered_from|date_short) }}
   <a href="{{ url_for('admin_tax') }}">{{ t('Change the date') }}</a>
+  {% else %}
+  {{ t('The house is not registered for VAT, so its bills carry none and there is no working to show.') }}
+  <a href="{{ url_for('admin_tax') }}">{{ t('Registered since? Say so on the rates page') }}</a>
+  {% endif %}
 </div>
 {% elif working.counted_from_registration %}
 <div class="alert-band">

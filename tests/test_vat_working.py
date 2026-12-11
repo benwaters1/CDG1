@@ -121,7 +121,7 @@ def _working_on(start, end, today):
         conn.close()
 
 
-def run():
+def _suite():
     s = Suite("VAT working paper")
     _cleanup()
     oc, ec, owner, emp = clients()
@@ -376,3 +376,16 @@ def run():
 
     _cleanup()
     return s
+
+
+def run():
+    # About the figures, not the switch: the house taken as registered for
+    # VAT (as_registered_for_vat), as it is from the day the owner ticks it.
+    # Left alone it is not registered, and every band here would be empty.
+    conn = db()
+    put_back = _harness.as_registered_for_vat(conn)
+    try:
+        return _suite()
+    finally:
+        put_back()
+        conn.close()

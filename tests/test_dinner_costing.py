@@ -82,7 +82,7 @@ def _cleanup(conn):
     conn.commit()
 
 
-def run():
+def _suite():
     s = Suite("Dinner at Gudanes, complete: the costing, proved end to end")
     oc, _ec, owner, _emp = clients()
     conn = db()
@@ -318,3 +318,16 @@ def _run(s, oc, conn):
     s.check("and none on the night's sheet", not any(t["booking_id"] == stay["id"] for t in sheet["tables"]))
     s.check("nothing refunded by the cancellation itself", conn.execute(
         "SELECT COUNT(*) AS n FROM refunds WHERE booking_id = ?", (stay["id"],)).fetchone()["n"] == refunds)
+
+
+def run():
+    # About what a bill registered for VAT shows: the house taken as
+    # registered (as_registered_for_vat), as it is from the day the owner
+    # ticks it. Left alone it is not, and its bills carry no VAT at all.
+    conn = db()
+    put_back = _harness.as_registered_for_vat(conn)
+    try:
+        return _suite()
+    finally:
+        put_back()
+        conn.close()

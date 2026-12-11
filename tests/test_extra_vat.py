@@ -46,7 +46,7 @@ def _extra(name):
         conn.close()
 
 
-def run():
+def _suite():
     s = Suite("VAT by the extra")
     _cleanup()
     oc, _ec, _owner, _emp = clients()
@@ -125,9 +125,8 @@ def run():
                 - (statement["accommodation"] + statement["extras_total"])) < 0.01)
 
     s.section("On the VAT working, and to Pennylane")
-    # Today is before the house is registered for VAT (1 Jan 2027), and
-    # before that the working has nothing to declare. This is about the
-    # rates, so the house is taken as registered for the one call.
+    # The suite takes the house as registered (run); said again here, as this
+    # read is the one that needs it most.
     put_back = _harness.as_registered_for_vat(conn)
     lines = m.vat_working(conn, today, today + timedelta(days=1))["lines"]
     put_back()
@@ -151,3 +150,16 @@ def run():
 
 if __name__ == "__main__":
     print(run().report())
+
+
+def run():
+    # About the figures, not the switch: the house taken as registered for
+    # VAT (as_registered_for_vat), as it is from the day the owner ticks it.
+    # Left alone it is not registered, and every band here would be empty.
+    conn = db()
+    put_back = _harness.as_registered_for_vat(conn)
+    try:
+        return _suite()
+    finally:
+        put_back()
+        conn.close()
