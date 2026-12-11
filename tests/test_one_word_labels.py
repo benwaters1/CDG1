@@ -165,8 +165,34 @@ def _read_the_pages(s, conn, anon, form):
         m.translation_memory(force=True)
 
 
+def _view_heading(s):
+    """The comparison table's "View" is the view from the room, not "to see".
+
+    Found the day one-word labels went live (11 Dec 2026): the hand-written list
+    turns a lone "View" into "Voir" / "Ver" for the buttons on a guest's account
+    page, and the table's heading is the same word, so the French table read
+    "Lits, Couchages, Superficie, Salle de bain, Voir"."""
+    s.section("The rooms side by side: 'View' is the view from the room")
+    anon = m.app.test_client()
+    want = {"": "View", "/fr": "Vue", "/es": "Vistas"}
+    for prefix, word in want.items():
+        page = anon.get(prefix + "/book").get_data(as_text=True)
+        table = re.search(r'<table class="g-rcmp">(.*?)</table>', page, re.S)
+        body = table.group(1) if table else ""
+        heads = [h.strip() for h in re.findall(r'<th scope="col"[^>]*>([^<]*)</th>', body)]
+        labels = set(re.findall(r'<span class="g-rc__k"[^>]*>([^<]*)</span>', body))
+        s.check("%s/book: the heading says %s" % (prefix, word), word in heads, detail=str(heads))
+        s.check("%s/book: and so does each room's label on a phone" % prefix,
+                word in labels and not {"Voir", "Ver"} & labels if prefix else word in labels,
+                detail=str(sorted(labels)))
+    s.check("the buttons keep their word: a lone 'View' is still 'Voir' and 'Ver'",
+            m.translations.TABLES["fr"].get("View") == "Voir"
+            and m.translations.TABLES["es"].get("View") == "Ver")
+
+
 def run():
     s = Suite("French and Spanish: a label of one word is translated too")
     _rules(s)
     _on_the_pages(s)
+    _view_heading(s)
     return s

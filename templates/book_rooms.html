@@ -420,13 +420,19 @@
     the cards are: anything a room has not been given says nothing rather than guess. On a phone each room is a card and
     each figure carries its heading (.g-rc__k). -#}
 {%- set _cmp = rooms|list %}
+{#- 11 Dec 2026 (owner: fix the "View" heading). "View" here is the view from the room, and the house's word list
+    already turns a lone "View" into "Voir" / "Ver" for the buttons on a guest's account page, so this heading read
+    "to see" in French and Spanish. The list goes by the words alone and cannot tell the two apart, so the heading
+    says its own word in each language, as the column under it does ("Vue sur la montagne", "Vistas a la montaña"),
+    and translate="no" keeps the list's word off it. test_one_word_labels holds it. -#}
+{%- set _view_word = {'fr': 'Vue', 'es': 'Vistas'}.get(lang, 'View') %}
 {% if _cmp|length > 1 %}
 <section class="g-sec g-sec--tight" id="compare" aria-labelledby="compare-h"><div class="g-wrap">
   <p class="g-fr">Les chambres <span class="g-fr__en">The rooms</span></p>
   <h2 id="compare-h" class="g-place">The Rooms Side by Side</h2>
   <div class="table-wrap">
   <table class="g-rcmp">
-    <thead><tr><th scope="col">Room</th><th scope="col">Beds</th><th scope="col">Sleeps</th><th scope="col">Size</th><th scope="col">Bathroom</th><th scope="col">View</th><th scope="col">From, a night</th></tr></thead>
+    <thead><tr><th scope="col">Room</th><th scope="col">Beds</th><th scope="col">Sleeps</th><th scope="col">Size</th><th scope="col">Bathroom</th><th scope="col" translate="no">{{ _view_word }}</th><th scope="col">From, a night</th></tr></thead>
     <tbody>
     {%- for r in _cmp %}
       {%- set _rn = room_name(r['name'])|trim %}
@@ -436,7 +442,7 @@
         <td><span class="g-rc__k">Sleeps</span> {% if 'Family' in r['name'] and (r['max_children'] or 0)|int > 0 %}{{ r['max_adults'] }} adults, {{ r['max_children'] }} children{% elif r['max_adults'] or r['max_occupancy'] %}{{ room_sleeps(r) }}{% endif %}</td>
         <td><span class="g-rc__k">Size</span> {% if r['size_sqm'] %}{{ r['size_sqm']|int }} m²{% endif %}</td>
         <td><span class="g-rc__k">Bathroom</span> {% if (r['bathroom'] or '')|lower == 'private' %}Private, {{ room_bath_where(_rn) }}{% elif r['bathroom'] %}{{ r['bathroom']|capitalize }}{% endif %}</td>
-        <td><span class="g-rc__k">View</span> {% if r['outlook'] %}{% if _rn in ['The Marquis Suite', 'The Family Suite'] %}Mountains and the front{% else %}{{ r['outlook']|capitalize }}{% endif %}{% endif %}</td>
+        <td><span class="g-rc__k" translate="no">{{ _view_word }}</span> {% if r['outlook'] %}{% if _rn in ['The Marquis Suite', 'The Family Suite'] %}Mountains and the front{% else %}{{ r['outlook']|capitalize }}{% endif %}{% endif %}</td>
         <td><span class="g-rc__k">From, a night</span> {% if r['price_per_night'] %}€{{ '{:,.0f}'.format(r['price_per_night']) }}{% endif %}</td>
       </tr>
     {%- endfor %}
