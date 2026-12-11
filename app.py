@@ -110733,6 +110733,35 @@ def receipt_covered_line(conn, snap):
     return None
 
 
+def receipt_line_nearer_another(conn, snap, line):
+    """Whether the bank line is another receipt's: one still waiting for its
+    line, for the same total in the same currency, from a shop the line also
+    names, and dated nearer the line than this one.
+
+    A subscription is the same sum every month, and an invoice may be matched
+    to a payment up to two months on, so next month's payment fits this
+    month's invoice too. Anthropic, 11 Dec 2026: October's invoice took
+    November's payment, and November's invoice, dated that very day, was left
+    with nothing to go on."""
+    line_day = parse_date(line["date"] or "")
+    day = parse_date(snap["spent_on"] or "")
+    if not line_day or not day or line_day == day:
+        return False
+    mine = abs((line_day - day).days)
+    currency = (snap["currency"] or "EUR").upper()
+    others = conn.execute(
+        """SELECT vendor FROM receipt_snaps
+            WHERE id != ? AND set_aside_at IS NULL AND bank_txn_id IS NULL
+              AND COALESCE(split_count, 0) = 0 AND COALESCE(paid_cash, 0) = 0
+              AND COALESCE(pl_no_bank, 0) = 0
+              AND ABS(total - ?) < 0.005 AND UPPER(COALESCE(currency, 'EUR')) = ?
+              AND spent_on BETWEEN ? AND ?""",
+        (snap["id"], float(snap["total"]), currency,
+         (line_day - timedelta(days=mine - 1)).isoformat(),
+         (line_day + timedelta(days=mine - 1)).isoformat())).fetchall()
+    return any(receipt_name_matches(o["vendor"], line["label"]) for o in others)
+
+
 def receipt_bank_choice(conn, snap, candidates=None):
     """(the bank line to match by itself, or None; how many lines it could be).
 
@@ -110744,7 +110773,10 @@ def receipt_bank_choice(conn, snap, candidates=None):
     Anything else is the owner's to pick.
     """
     candidates = receipt_bank_candidates(conn, snap) if candidates is None else candidates
-    wanting = [c for c in candidates if c["needs"] and c["outgoing"]]
+    # Never one that is another receipt's, nearer it (a subscription's next
+    # month): that is left to the owner, who sees both.
+    wanting = [c for c in candidates if c["needs"] and c["outgoing"]
+               and not receipt_line_nearer_another(conn, snap, c)]
     if len(wanting) == 1:
         only = wanting[0]
         if only["named"]:

@@ -667,6 +667,47 @@ def run():
                 and len(ev.pl.asked("GET", r"/transactions/99000178/matched_invoices")) == 1,
                 detail=f"{row['set_aside_why']} {len(ev.pl.asked('GET', r'/transactions/99000178/matched_invoices'))}")
 
+    # A subscription is the same sum every month. Anthropic, 11 Dec 2026:
+    # October's invoice took November's payment, a month after its date and
+    # well inside an invoice's two months, and November's -- dated that very
+    # day -- was left with nothing.
+    with Everything(reading={"receipts": [
+            one("Anthropic", day(40), 77.77, kind="invoice", payment_state="to_pay",
+                due_date=day(40), invoice_number="ZZSUB-0011"),
+            one("Anthropic", day(9), 77.77, kind="invoice", payment_state="to_pay",
+                due_date=day(9), invoice_number="ZZSUB-0012")],
+            "unreadable": False}) as ev:
+        bank_line("99000180", day(9), -77.77, "Card transaction of 77.77 EUR issued by Anthropic")
+        parent = send(anon, token, photo()).get_json()["id"]
+        for _n in range(4):
+            work()
+        conn = db()
+        kids = {r["spent_on"]: r for r in conn.execute(
+            "SELECT * FROM receipt_snaps WHERE parent_id = ?", (parent,)).fetchall()}
+        conn.close()
+        older, newer = kids.get(day(40)), kids.get(day(9))
+        s.check("a month's invoice never takes next month's payment from the invoice dated on it",
+                older is not None and newer is not None
+                and not older["bank_txn_id"] and newer["bank_txn_id"] == "99000180",
+                detail=f"older {older and older['bank_txn_id']} newer {newer and newer['bank_txn_id']}")
+    # The same total at another shop, nearer the line, is another purchase.
+    with Everything(reading={"receipts": [
+            one("Quincaillerie Zz", day(20), 88.88),
+            one("Boulangerie Yy", day(18), 88.88)],
+            "unreadable": False}) as ev:
+        bank_line("99000182", day(18), -88.88, "CB QUINCAILLERIE ZZ FOIX")
+        parent = send(anon, token, photo()).get_json()["id"]
+        for _n in range(4):
+            work()
+        conn = db()
+        kids = {r["vendor"]: r for r in conn.execute(
+            "SELECT * FROM receipt_snaps WHERE parent_id = ?", (parent,)).fetchall()}
+        conn.close()
+        shop = kids.get("Quincaillerie Zz")
+        s.check("but a receipt from another shop, the same total nearer the line, takes nothing from it",
+                shop is not None and shop["bank_txn_id"] == "99000182",
+                detail=f"{shop and shop['bank_txn_id']} {list(kids)}")
+
     # A refund from the shop, the same size and justified: money in, not it.
     with Everything(reading={"receipts": [one("Decathlon", day(6), 44.44)],
                              "unreadable": False}) as ev:
