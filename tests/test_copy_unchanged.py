@@ -292,9 +292,10 @@ m = _harness.m
 # main at 7a5c33b. Against de9b4a7 it listed /workshops and the four retreat pages (the section, the days naming
 # Maison Beaucoup and La Maison Lacube, several courses by candlelight, what is included), / and /events/private
 # (the included line), and /book/1 to /book/5 (Daniel's word on the breakfast), and nothing else. Was: "de9b4a7"
-# 11 Dec 2026: held at 15eaedf through the merge of main into Cuisine du Terroir; the next commit moves it
-# to that merge. Was: "8e49946" on the branch
-COPY_BASE = "15eaedf"
+# 11 Dec 2026: moved to 6680342, the merge of main at 42b4d63 into Cuisine du Terroir. Against 15eaedf it listed
+# the same pages as against de9b4a7 before the merge (/, /workshops, /events/private, /book/1 to /book/5 and the
+# four retreat pages), and nothing else, so main brought no change to the words here. Was: "15eaedf"
+COPY_BASE = "6680342"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
