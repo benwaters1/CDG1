@@ -203,13 +203,9 @@
       <input id="rs-auto" type="checkbox" name="receipts_auto_pennylane" value="1" {{ 'checked' if settings.receipts_auto_pennylane == '1' }}>
       Send a receipt to Pennylane by itself when exactly one bank line matches it
     </label>
-    <p class="upload-hint">Off, a match is offered on the receipt's page and waits for you to say so.</p>
-    <label class="checkbox-row" for="rs-bills">
-      <input id="rs-bills" type="checkbox" name="receipts_bills_early" value="1" {{ 'checked' if settings.receipts_bills_early == '1' }}>
-      Send an invoice still to pay to Pennylane as soon as it is read
-    </label>
-    <p class="upload-hint">It goes in as a supplier invoice with its due date, is listed under Invoices to pay, and is matched
-      to its payment when that reaches the bank. Off, it waits here for the payment like a receipt.</p>
+    <p class="upload-hint">Its photograph goes on that bank line, as the line's purchase invoice: the only way Pennylane
+      keeps a paper on a line. Nothing goes to Pennylane without its bank line. Off, a match is offered on the receipt's
+      page and waits for you to say so.</p>
 
     <h3 class="section-heading">Invoices that arrive by email</h3>
     <label class="checkbox-row" for="rs-mail-on">

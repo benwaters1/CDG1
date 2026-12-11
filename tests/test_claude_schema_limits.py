@@ -195,7 +195,7 @@ def run():
         got = _harness.REAL_READ_RECEIPT(b"not-really-an-image")
         s.check("a photograph is read, not refused",
                 bool(got) and got.get("vendor_name") == "Leclerc",
-                detail=f"{m._LAST_RECEIPT_READ.why if not got else ''} {seen and len(count(seen[0])[0])}")
+                detail=f"{getattr(m._LAST_RECEIPT_READ, "why", None) if not got else ''} {seen and len(count(seen[0])[0])}")
         s.check("and a check field it left empty arrives as None, as when it could answer null",
                 bool(got) and all(got.get(k) is None for k in BLANKS),
                 detail=repr({k: (got or {}).get(k) for k in BLANKS}))
@@ -209,7 +209,7 @@ def run():
                                      "system", "ask", what)
             s.check(f"several receipts in one {what} are read, not refused",
                     bool(got) and got["receipts"][0].get("vendor_name") == "Leclerc",
-                    detail=str(m._LAST_RECEIPT_READ.why))
+                    detail=str(getattr(m._LAST_RECEIPT_READ, "why", None)))
             s.check(f"and each one's empty check fields arrive as None",
                     bool(got) and all(got["receipts"][0].get(k) is None for k in BLANKS),
                     detail=repr(got and {k: got["receipts"][0].get(k) for k in BLANKS}))

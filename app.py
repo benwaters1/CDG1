@@ -11650,7 +11650,7 @@ AREA_TITLES = {
 # can see, which is how 181 of them accumulated unnoticed.
 # The receipts' pages besides the list (see RECEIPTS FROM A PHONE).
 RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
-                 "admin_receipt_bank", "admin_receipt_no_bank", "admin_receipt_read_again",
+                 "admin_receipt_bank", "admin_receipt_read_again",
                  "admin_receipt_retry", "admin_receipt_set_aside", "admin_receipts_upload",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
@@ -109421,9 +109421,6 @@ RECEIPT_SETTING_DEFAULTS = {
     "receipts_onedrive_folder": "Receipts",
     # Matched receipts go to Pennylane by themselves.
     "receipts_auto_pennylane": "1",
-    # A bill still to pay goes to Pennylane as soon as it is read, and its
-    # payment is matched to it when it reaches the bank.
-    "receipts_bills_early": "1",
     # Invoices read from the inboxes (9 Dec 2026). Off until the owner ticks
     # it, because it reads, tags and can move mail in a live mailbox.
     "receipts_mail_on": "0",
@@ -111070,6 +111067,11 @@ def _receipt_pennylane_step(snap_id):
     txn = (conn.execute("SELECT * FROM pennylane_transactions WHERE id = ?",
                         (snap["bank_txn_id"],)).fetchone() if snap["bank_txn_id"] else None)
     conn.close()
+    if txn is None and not snap["pl_invoice_id"]:
+        # No bank line, nothing in Pennylane: not one request is made.
+        _receipt_set(snap_id, pl_error="no bank line, so nothing goes to Pennylane",
+                     next_try_at=None)
+        return
     ref = f"gudanes-receipt-{snap_id}"
 
     if txn is not None and not snap["pl_invoice_id"]:
@@ -111331,14 +111333,14 @@ RECEIPT_EMAIL_WHY = {
     "no_line": ("no bank line yet",
                 "No bank line in Pennylane has matched it in the {days} days since its date. "
                 "Paid in cash, on a card Pennylane does not read, or a figure misread? Check the "
-                "total and the date on its page, or send it to Pennylane without a bank line. It "
-                "is still looked for every hour, and goes to Pennylane by itself if one comes."),
+                "total and the date on its page. It is still looked for every hour, and goes on "
+                "its bank line in Pennylane if one comes."),
     "choose": ("pick its bank line",
                "{choices} bank lines have exactly this total near its date, so it was not sent "
                "by itself. Pick the right one on its page and it goes."),
     "cash": ("paid in cash",
-             "Paid in cash, so there is no bank line to match it to. Send it to Pennylane from "
-             "its page."),
+             "Paid in cash, so there is no bank line to put it on. It stays here and on "
+             "OneDrive, and nothing goes to Pennylane."),
     "doubt": ("check its figures",
               "It was read twice and its figures still do not add up: {doubt}. Check them "
               "against {off} on its page; once saved, it carries on by itself."),
@@ -111359,8 +111361,7 @@ def receipt_context(conn):
     return {"synced_at": receipt_setting(conn, "receipts_bank_synced_at"),
             "wait_days": _receipt_int_setting(conn, "receipts_wait_days", 1, 60),
             "today": house_today(), "reader_on": claude_configured(),
-            "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured(),
-            "bills_early": receipt_setting(conn, "receipts_bills_early") != "0"}
+            "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured()}
 
 
 def receipt_retake_pending(snap):
@@ -111494,16 +111495,18 @@ def receipt_next_step(conn, snap, *, ctx=None):
         return "settle"
     if not snap["pdf_filename"]:
         return "pdf"
-    # Matching runs whether or not sending by itself is on: with it off a match
-    # is only counted, never taken (_receipt_match_step), and a line the owner
-    # chose, or a receipt they sent without one, goes because they said so.
+    # Nothing goes to Pennylane but a receipt on the bank line it paid (owner,
+    # 11 Dec 2026: "it shouldn't create anything in Pennylane, only match" --
+    # the whole of this is photographs on reconciliations). Its photograph
+    # goes in as that line's purchase invoice, the only way Pennylane holds a
+    # paper on a line, and is matched to it at once. A bill before its
+    # payment, a cash receipt, one with no line: none goes; each stays here
+    # and on OneDrive. Matching runs whether or not sending by itself is on:
+    # with it off a match is only counted, never taken (_receipt_match_step),
+    # and a line the owner chose goes because they said so.
     if receipt_ready(snap) and ctx["pennylane_on"] and not snap["pl_matched_at"]:
         tries_left = (snap["pl_attempts"] or 0) < RECEIPT_PENNYLANE_TRIES
         if snap["bank_txn_id"] and tries_left:
-            return "pennylane"
-        if snap["pl_no_bank"] and not snap["pl_sent_at"] and tries_left:
-            return "pennylane"
-        if ctx["bills_early"] and receipt_is_bill(snap) and not snap["pl_sent_at"] and tries_left:
             return "pennylane"
         synced = ctx["synced_at"]
         if (not snap["bank_txn_id"] and not snap["paid_cash"] and not snap["pl_no_bank"]
@@ -113525,32 +113528,6 @@ def admin_receipt_bank_name_forget(name_id):
     return redirect(url_for("admin_receipts") + "#bank-names")
 
 
-@app.route("/admin/receipts/<int:snap_id>/no-bank-line", methods=["POST"])
-@owner_required
-def admin_receipt_no_bank(snap_id):
-    """Send it to Pennylane with no bank line: paid in cash, by somebody who
-    is paid back, or on a card whose bank Pennylane does not read."""
-    conn = get_db()
-    row = _receipt_row(conn, snap_id)
-    if row["pl_sent_at"] or not receipt_ready(row):
-        conn.close()
-        flash("It needs a date and a total first, and must not be in Pennylane already.",
-              "error")
-        return _receipt_back(snap_id)
-    conn.execute(
-        """UPDATE receipt_snaps SET pl_no_bank = 1, bank_txn_id = NULL, bank_how = NULL,
-                  pl_error = NULL, pl_attempts = 0, next_try_at = NULL,
-                  checked_at = COALESCE(checked_at, ?) WHERE id = ?""",
-        (datetime.now(timezone.utc).isoformat(), snap_id))
-    log_audit(conn, "receipt_sent_without_bank_line", f"receipt #{snap_id}",
-              f"{row['vendor']} {row['total']}")
-    conn.commit()
-    conn.close()
-    wake_receipt_worker()
-    flash("It goes to Pennylane without a bank line in a moment.", "success")
-    return _receipt_back(snap_id)
-
-
 @app.route("/admin/receipts/<int:snap_id>/read-again", methods=["POST"])
 @owner_required
 def admin_receipt_read_again(snap_id):
@@ -113728,7 +113705,6 @@ def admin_receipts_settings():
         except ValueError:
             values[key] = RECEIPT_SETTING_DEFAULTS[key]
     values["receipts_auto_pennylane"] = "1" if f.get("receipts_auto_pennylane") else "0"
-    values["receipts_bills_early"] = "1" if f.get("receipts_bills_early") else "0"
     values["receipts_mail_on"] = "1" if f.get("receipts_mail_on") else "0"
     boxes = [a.strip().lower() for a in re.split(r"[,;\s]+", f.get("receipts_mail_boxes") or "")
              if a.strip()]

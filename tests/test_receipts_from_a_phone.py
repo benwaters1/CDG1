@@ -909,12 +909,48 @@ def run():
         r = oc.post(f"/admin/receipts/{sid}/read-again", follow_redirects=True)
         s.check("a receipt the owner has checked is not read again over them",
                 any("write over you" in f for f in flashes(r)))
+        # Nothing goes to Pennylane but a receipt on its bank line (owner,
+        # 11 Dec 2026): the button that sent one without a line is gone, and a
+        # receipt marked so from before reaches Pennylane with no request.
+        page = oc.get(f"/admin/receipts/{sid}").get_data(as_text=True)
         r = oc.post(f"/admin/receipts/{sid}/no-bank-line")
+        s.check("there is no sending a receipt to Pennylane without its bank line",
+                r.status_code == 404 and "without a bank line" not in visible_text(page),
+                detail=str(r.status_code))
+        asked = len(ev.pl.calls)
+        conn = db()
+        conn.execute("UPDATE receipt_snaps SET pl_no_bank = 1, bank_txn_id = NULL, pl_error = NULL, "
+                     "pl_attempts = 0, next_try_at = NULL WHERE id = ?", (sid,))
+        conn.commit()
+        conn.close()
         work()
+        m._receipt_pennylane_step(sid)
         row = snap(sid)
-        s.check("sent to Pennylane without a bank line when the owner says so",
-                row["pl_no_bank"] and row["pl_sent_at"] and not row["pl_matched_at"]
-                and not ev.pl.asked("POST", r"/supplier_invoices/\d+/matched_transactions"))
+        s.check("and one marked so before is sent nowhere, not one request made",
+                not row["pl_sent_at"] and not row["pl_invoice_id"] and len(ev.pl.calls) == asked,
+                detail=str(ev.pl.calls[asked:])[:300])
+        conn = db()
+        ctx = m.receipt_context(conn)
+        step_no_line = m.receipt_next_step(conn, snap(sid), ctx=ctx)
+        # A bill still to pay used to go in before its payment, on a setting
+        # still in the table from then: it waits for its bank line now.
+        conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('receipts_bills_early', '1')")
+        conn.execute("UPDATE receipt_snaps SET pl_no_bank = 0, doc_kind = 'invoice', "
+                     "payment_state = 'to_pay' WHERE id = ?", (sid,))
+        conn.commit()
+        ctx = m.receipt_context(conn)
+        step_bill = m.receipt_next_step(conn, snap(sid), ctx=ctx)
+        conn.execute("DELETE FROM app_settings WHERE key = 'receipts_bills_early'")
+        conn.commit()
+        conn.close()
+        s.check("its next step is never Pennylane, nor a bill's still to pay with no bank line",
+                ctx["pennylane_on"] and step_no_line != "pennylane" and step_bill != "pennylane",
+                detail=f"{ctx['pennylane_on']} {step_no_line} {step_bill}")
+        conn = db()
+        conn.execute("UPDATE receipt_snaps SET pl_sent_at = ?, pl_error = NULL WHERE id = ?",
+                     ("2026-10-20T10:00:00+00:00", sid))
+        conn.commit()
+        conn.close()
         r = oc.post(f"/admin/receipts/{sid}/save", data={"vendor": "X", "spent_on": day(1), "total": "1"},
                     follow_redirects=True)
         s.check("and once in Pennylane, it is changed there, not here",
