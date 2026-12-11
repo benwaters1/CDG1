@@ -17,6 +17,15 @@
   it. It never shows a bank line or a figure the house did not read off her
   own photograph, and the only pictures are her own (10 Dec 2026).
 
+  Photographs already taken are chosen from the phone's own photos, as many
+  as she likes at a time (11 Dec 2026). A batch says how far it has got at
+  once, and the first goes while the rest are still being made ready. Each
+  canvas is let go as soon as it has given its picture up: an iPhone has
+  room for only so many, and a dozen chosen at once used to run it out
+  partway -- the batch stopped, or a photograph came out blank and was
+  called too dark. One chosen again that the house already has is said to
+  be so, and is not a second receipt.
+
   Before any of that, the phone looks at the photograph itself: one that is
   blurred, shaken or too dark is said to be so at once, before it is sent,
   with "Take it again" and "It is fine, send it" (photo-check below). It errs
@@ -66,6 +75,8 @@
   .pick { display: block; margin: 14px auto 0; padding: 14px 18px; font-size: 18px;
     color: var(--green); background: transparent; border: 2px solid var(--green);
     border-radius: 14px; text-align: center; cursor: pointer; width: 100%; }
+  .pick strong { display: block; font-size: 20px; font-weight: 650; }
+  .pick span { display: block; margin-top: 2px; font-size: 16px; color: var(--soft); }
   .note { margin: 14px 0 0; padding: 14px 16px; border-radius: 14px; background: #fff;
     border: 1px solid var(--line); font-size: 17px; }
   .note b { display: block; margin-bottom: 4px; }
@@ -142,8 +153,10 @@
     <span id="shoot-hint">Several at once is fine: lay them side by side, flat, none on top of another.</span>
   </label>
   <input type="file" id="cam" accept="image/*" capture="environment">
-  <label class="pick" for="pick" id="pick-words">Choose photos already taken</label>
+  <label class="pick" for="pick" id="pick-words"><strong>Choose from your photos</strong>
+    <span>Tick as many as you like</span></label>
   <input type="file" id="pick" accept="image/*,application/pdf" multiple>
+  <p class="note" id="batch" role="status" aria-live="polite" hidden></p>
 
   <div class="note" id="home-hint" hidden>
     <b>Keep this on your home screen</b>
@@ -204,6 +217,9 @@
     var g = c.getContext("2d", { willReadFrequently: true });
     g.drawImage(img, 0, 0, cw, ch);
     var px = g.getImageData(0, 0, cw, ch).data, n = cw * ch, lum = new Float32Array(n);
+    // Let the canvas go now: an iPhone has room for only so many, and a
+    // batch chosen from its photos would otherwise run it out partway.
+    c.width = 0; c.height = 0;
     for (var i = 0, j = 0; i < n; i += 1, j += 4) {
       lum[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
     }
@@ -355,9 +371,9 @@
     });
   }
   var memory = [], memoryId = 0;   // only if the phone will not keep anything
-  function enqueue(blob, name, replaces, check) {
+  function enqueue(blob, name, replaces, check, original) {
     var item = { blob: blob, name: name, replaces: replaces || null, added: Date.now(),
-                 check: check || null };
+                 check: check || null, original: original || null };
     return tx("readwrite", function (s) { return s.add(item); })
       .catch(function () { memoryId += 1; item.id = "m" + memoryId; memory.push(item); return item.id; });
   }
@@ -393,18 +409,56 @@
           if (q) check = { sharp: q.sharp, even: q.even, light: q.light,
                            verdict: window.receiptPhotoCheck.verdict(q) };
         } catch (e) { check = null; }
-        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, MAX_SIDE / Math.max(w, h));
-        var c = document.createElement("canvas");
-        c.width = Math.round(w * k); c.height = Math.round(h * k);
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        c.toBlob(function (b) { ok({ blob: b || file, check: check }); }, "image/jpeg", 0.86);
+        // Made smaller on a canvas, let go the moment it has given its
+        // picture up. A phone that will not give one (an iPhone out of room
+        // for them) sends the photograph as it was taken: never stuck there,
+        // never holding up the rest of a batch.
+        try {
+          var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, MAX_SIDE / Math.max(w, h));
+          var c = document.createElement("canvas");
+          c.width = Math.round(w * k); c.height = Math.round(h * k);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url);
+          c.toBlob(function (b) {
+            c.width = 0; c.height = 0;
+            ok({ blob: b || file, check: check });
+          }, "image/jpeg", 0.86);
+        } catch (e) {
+          URL.revokeObjectURL(url);
+          ok({ blob: file, check: check });
+        }
       };
       // A photograph this browser cannot draw goes as it was taken; the
       // house can open more kinds than a phone's browser can.
       img.onerror = function () { URL.revokeObjectURL(url); ok({ blob: file, check: null }); };
       img.src = url;
     });
+  }
+
+  // The photograph as it came, before it was made smaller: how the house
+  // knows one chosen again from the phone's photos, even when the smaller
+  // copy comes out a byte different. Null where the phone cannot say (no
+  // crypto off https); the photograph still goes.
+  function fingerprint(file) {
+    try {
+      if (!window.crypto || !crypto.subtle || !file.arrayBuffer) return Promise.resolve(null);
+      return file.arrayBuffer()
+        .then(function (buf) { return crypto.subtle.digest("SHA-256", buf); })
+        .then(function (d) {
+          return Array.prototype.map.call(new Uint8Array(d), function (b) {
+            return ("0" + b.toString(16)).slice(-2);
+          }).join("");
+        })
+        .catch(function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+
+  // --- several at once: how far it has got, said at once ---
+  function progress(ready, total) {
+    var el = document.getElementById("batch");
+    if (ready === null || total < 2) { el.hidden = true; return; }
+    el.textContent = "Getting " + total + " photos ready: " + ready + " of " + total + ".";
+    el.hidden = false;
   }
 
   // --- sending, one at a time, again and again until it has gone ---
@@ -421,6 +475,7 @@
       // anyway: kept with the receipt, so the lines above can be moved by
       // what real photographs do rather than drawn ones.
       if (item.check) form.append("check", JSON.stringify(item.check));
+      if (item.original) form.append("original", item.original);
       fetch(PHOTO_URL, { method: "POST", body: form, credentials: "omit", cache: "no-store" })
         .then(function (r) {
           return r.json().catch(function () { return {}; }).then(function (body) {
@@ -431,10 +486,18 @@
           sending = false;
           if (res.status === 200) {
             if (item.replaces) { retakeDone[item.replaces] = 1; saveRetaken(); }
+            // Chosen again: the house had it BEFORE she chose it, so it is not
+            // a second receipt, and the list says so. Had only since it was
+            // queued is this phone's own retry after a lost answer -- the
+            // same photograph arriving once, said as nothing special.
+            var body = res.body || {}, had = !!body.already_had_it &&
+              typeof body.received_ms === "number" && body.received_ms < item.added;
+            if (had && body.id) chosenAgain[body.id] = { at: Date.now() };
             // The picture already on the phone stands in for the house's
             // copy of it, so the list does not fetch what it has.
-            if (res.body && res.body.id && local[item.id] && local[item.id].thumb) {
-              keptThumbs[res.body.id] = { url: local[item.id].thumb, at: Date.now() };
+            if (body.id && local[item.id] && local[item.id].thumb) {
+              keptThumbs[body.id] = { url: local[item.id].thumb, at: Date.now() };
+              if (had) chosenAgain[body.id].thumb = local[item.id].thumb;
               local[item.id].thumb = null;
             }
             forget(item.id).then(function () { drop(item.id); poll(true); pump(); });
@@ -465,7 +528,7 @@
   var held = [];        // taken, looked at, and doubted: waiting for her word
   var againFor = null;  // the held one "Take it again" is replacing
   function take(files) {
-    var chain = Promise.resolve(), n = 0, sent = 0, replaces = replacing, again = againFor;
+    var chain = Promise.resolve(), sent = 0, replaces = replacing, again = againFor;
     replacing = null; againFor = null;
     if (again) {
       // Taken again: the doubted one is gone, and the new one carries what
@@ -474,32 +537,44 @@
       if (again.thumb) { try { URL.revokeObjectURL(again.thumb); } catch (e) {} }
       replaces = replaces || again.replaces;
     }
-    Array.prototype.forEach.call(files, function (file) {
-      var pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
-      if (!pdf && !/^image\//.test(file.type || "image/")) return;
-      n += 1;
-      var thisReplaces = n === 1 ? replaces : null;
-      chain = chain.then(function () { return shrink(file); })
-        .then(function (got) {
+    var wanted = Array.prototype.filter.call(files || [], function (file) {
+      return isPdf(file) || /^image\//.test(file.type || "image/");
+    });
+    var total = wanted.length, ready = 0;
+    if (!total) { showChecked(); return; }
+    if (replaces) hideRetake();
+    progress(0, total);
+    wanted.forEach(function (file, i) {
+      var pdf = isPdf(file), thisReplaces = i === 0 ? replaces : null;
+      chain = chain.then(function () { return Promise.all([shrink(file), fingerprint(file)]); })
+        .then(function (both) {
+          var got = both[0], original = both[1];
           var name = pdf ? (file.name || "receipt.pdf") : "receipt.jpg";
+          ready += 1;
+          progress(ready, total);
           if (got.check && got.check.verdict) {
             held.push({ blob: got.blob, name: name, replaces: thisReplaces, check: got.check,
-                        thumb: URL.createObjectURL(got.blob) });
+                        original: original, thumb: URL.createObjectURL(got.blob) });
             return null;
           }
           sent += 1;
-          return enqueue(got.blob, name, thisReplaces, got.check).then(function (id) {
+          return enqueue(got.blob, name, thisReplaces, got.check, original).then(function (id) {
             mark(id, "sending", "Waiting to send…", pdf ? null : got.blob);
+            // The first goes now, while the rest are still being made ready.
+            pump();
           });
         });
     });
-    if (!n) { showChecked(); return; }
-    if (replaces) hideRetake();
-    chain.then(function () {
+    function finished() {
+      progress(null);
       if (sent) flash(sent);
       showChecked();
       pump();
-    });
+    }
+    chain.then(finished, finished);
+  }
+  function isPdf(file) {
+    return file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
   }
   document.getElementById("cam").addEventListener("change", function (e) { take(e.target.files); e.target.value = ""; });
   // The camera opened to take one again, and closed without a photograph:
@@ -548,7 +623,7 @@
     if (!h) { showChecked(); return; }
     var check = h.check;
     check.sent_anyway = true;
-    enqueue(h.blob, h.name, h.replaces, check).then(function (id) {
+    enqueue(h.blob, h.name, h.replaces, check, h.original).then(function (id) {
       mark(id, "sending", "Waiting to send…", h.blob);
       try { URL.revokeObjectURL(h.thumb); } catch (e) {}
       flash(1);
@@ -590,7 +665,9 @@
     delete local[id]; draw();
   }
   var keptThumbs = {};  // house id -> the picture this phone already has of it
+  var chosenAgain = {}; // house id -> chosen again from the photos, already in
   function thumbFor(s) { return (keptThumbs[s.id] && keptThumbs[s.id].url) || s.thumb || null; }
+  var AGAIN_WORDS = "Sent before, so not sent again.";
   function dot() { var d = document.createElement("span"); d.className = "dot"; return d; }
   function row(state, words, thumb) {
     var li = document.createElement("li");
@@ -610,7 +687,17 @@
     Object.keys(local).forEach(function (id) {
       list.appendChild(row(local[id].state, local[id].words, local[id].thumb));
     });
-    server.forEach(function (s) { list.appendChild(row(s.state, s.words, thumbFor(s))); });
+    // One chosen again that the house still lists says so on that line; one
+    // it no longer lists (sent days ago) gets a line of its own.
+    var listed = {};
+    server.forEach(function (s) { listed[s.id] = 1; });
+    Object.keys(chosenAgain).forEach(function (id) {
+      if (!listed[id]) list.appendChild(row("done", AGAIN_WORDS, chosenAgain[id].thumb || null));
+    });
+    server.forEach(function (s) {
+      list.appendChild(row(s.state, chosenAgain[s.id] ? s.words + " " + AGAIN_WORDS : s.words,
+                           thumbFor(s)));
+    });
     var any = list.children.length > 0;
     document.getElementById("list-head").hidden = !any;
     document.getElementById("list-foot").hidden = !server.length;
@@ -636,7 +723,7 @@
           var listed = {};
           server.forEach(function (s) { listed[s.id] = 1; });
           Object.keys(keptThumbs).forEach(function (id) {
-            if (!listed[id] && Date.now() - keptThumbs[id].at > 60000) {
+            if (!listed[id] && !chosenAgain[id] && Date.now() - keptThumbs[id].at > 60000) {
               try { URL.revokeObjectURL(keptThumbs[id].url); } catch (e) {}
               delete keptThumbs[id];
             }

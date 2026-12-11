@@ -9606,6 +9606,15 @@ def init_db():
         # what real photographs do.
         ("receipt_snaps_phone_check",
          "ALTER TABLE receipt_snaps ADD COLUMN phone_check TEXT"),
+        # The photograph as the phone had it, before the phone made it smaller
+        # (11 Dec 2026). Several chosen at once from the phone's photos will
+        # sooner or later include one sent before; this is how the house knows
+        # it, even when the smaller copy comes out a byte different, so it is
+        # never a second receipt. SHA-256, hex. receive_receipt_photo.
+        ("receipt_snaps_original_sha",
+         "ALTER TABLE receipt_snaps ADD COLUMN original_sha256 TEXT"),
+        ("receipt_snaps_by_original",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_original ON receipt_snaps(original_sha256)"),
         # How a shop appears on the bank, learned from the line the owner
         # picked for one of its receipts (10 Dec 2026): "CB DISTRIB ARIEG
         # 03/12" is Carrefour Market, though no word of the one is in the
@@ -112765,7 +112774,7 @@ def receipt_tiff_pages_as_pdf(data):
 
 
 def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_box=None,
-                          mail_id=None):
+                          mail_id=None, original=None):
     """Keep one photograph of a receipt. (receipt id, already had it).
 
     `source` is where it came from -- 'phone', 'upload', 'mail' or 'scanner'
@@ -112774,16 +112783,27 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
 
     Raises ValueError, in words for the phone, when it is not a photograph.
     The same bytes twice -- a phone retrying after the answer was lost on a
-    bad signal -- is the receipt it already made, not a second one.
+    bad signal -- is the receipt it already made, not a second one. So is
+    the same picture chosen again from the phone's photos: `original` is the
+    phone's fingerprint of the photograph before it made it smaller (SHA-256,
+    hex), which holds even when the smaller copy comes out a byte different.
     """
     if not raw:
         raise ValueError("The photograph arrived empty. Try it again.")
     if len(raw) > RECEIPT_MAX_BYTES:
         raise ValueError("That photograph is too big to send.")
     digest = hashlib.sha256(raw).hexdigest()
+    # Only a fingerprint in the shape of one is believed; anything else is no
+    # fingerprint, never an error -- the photograph still counts.
+    original = (original or "").strip().lower() if isinstance(original, str) else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", original):
+        original = None
     conn = get_db()
     seen = conn.execute("SELECT id, mail_id FROM receipt_snaps WHERE sha256 = ?",
                         (digest,)).fetchone()
+    if not seen and original:
+        seen = conn.execute("SELECT id, mail_id FROM receipt_snaps WHERE original_sha256 = ? "
+                            "ORDER BY id LIMIT 1", (original,)).fetchone()
     if seen and mail_id and not seen["mail_id"]:
         # The same document, photographed or dropped already, now come by
         # email too: the email is tagged when that receipt reaches Pennylane.
@@ -112812,9 +112832,10 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
     try:
         cur = conn.execute(
             "INSERT INTO receipt_snaps (link_id, uploaded_by_user_id, filename, sha256, "
-            "received_at, source, mail_box, mail_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "received_at, source, mail_box, mail_id, original_sha256) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (link_id, user_id, stored, digest, now,
-             source or ("phone" if link_id else "upload"), mail_box, mail_id))
+             source or ("phone" if link_id else "upload"), mail_box, mail_id, original))
     except sqlite3.IntegrityError:
         # The same photograph, arriving twice at the same moment.
         conn.close()
@@ -113019,7 +113040,8 @@ def receipt_camera_photo(token):
     upload = request.files.get("photo")
     try:
         snap_id, had = receive_receipt_photo(upload.read() if upload else b"",
-                                             link_id=link["id"])
+                                             link_id=link["id"],
+                                             original=request.form.get("original"))
     except ValueError as e:
         return jsonify(error=str(e)), 400
     check = receipt_phone_check(request.form.get("check"))
@@ -113030,7 +113052,21 @@ def receipt_camera_photo(token):
         conn.commit()
         conn.close()
     replaced = receipt_replace(link["id"], request.form.get("replaces"), snap_id)
-    return jsonify(id=snap_id, already_had_it=had, replaced=replaced)
+    # When the house first had it, in milliseconds (a date with six places
+    # of seconds is not read alike by every phone). The phone tells one
+    # chosen again (had before she chose it) from its own retry after a lost
+    # answer (had only since), and says "sent before" for the first alone.
+    received_ms = None
+    if had:
+        conn = get_db()
+        got = conn.execute("SELECT received_at FROM receipt_snaps WHERE id = ?",
+                           (snap_id,)).fetchone()
+        conn.close()
+        try:
+            received_ms = int(datetime.fromisoformat(got["received_at"]).timestamp() * 1000)
+        except (TypeError, ValueError):
+            received_ms = None
+    return jsonify(id=snap_id, already_had_it=had, replaced=replaced, received_ms=received_ms)
 
 
 def receipt_replace(link_id, old_id, new_id):

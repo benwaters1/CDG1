@@ -158,6 +158,7 @@ SUITES = [
     "test_receipts_microsoft_check",
     "test_receipt_photo_check",
     "test_receipt_bank_names",
+    "test_receipt_photo_batch",
     "test_invoices_to_pay",
     "test_supplier_accounts_learned",
     "test_reference_prefixes",
