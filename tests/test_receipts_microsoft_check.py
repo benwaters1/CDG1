@@ -35,7 +35,8 @@ BOX = "zzmscheck@example.invalid"
 REFUSED_BOX = "zzmscheck-refused@example.invalid"
 OD_USER = "zzmscheck-files@example.invalid"
 KEYS = ("receipts_ms_check", "receipts_ms_checked_at", "receipts_mail_boxes",
-        "receipts_onedrive_user")
+        "receipts_onedrive_user", "receipts_onedrive_drive_id", "receipts_onedrive_item_id",
+        "receipts_onedrive_library_name")
 
 
 def token(roles=None, readable=True):
@@ -232,6 +233,25 @@ def _run(s, oc, ec):
     s.check("a drive Microsoft will not open says why and where to change the address",
             drive.get("ok") is False and "ResourceNotFound" in drive["said"]
             and "settings below" in drive["said"], detail=str(drive))
+    # The house's library, when one is set, is what the receipts go to, so it
+    # is what is opened -- and a refusal says to give its address again.
+    setting("receipts_onedrive_drive_id", "b!zz-check-drive")
+    setting("receipts_onedrive_item_id", "zz-check-folder")
+    setting("receipts_onedrive_library_name", "Zz House - Documents")
+    with Microsoft(mail_roles=["Mail.ReadWrite"], files_roles=["Files.ReadWrite.All"],
+                   files_own_app=True, drive_ok=False) as ms:
+        found = m.receipt_microsoft_check()
+    for key in ("receipts_onedrive_drive_id", "receipts_onedrive_item_id",
+                "receipts_onedrive_library_name"):
+        setting(key, None)
+    lib = row(found, "Zz House - Documents") or {}
+    s.check("with the house's library set, the library is opened, and named as the owner knows it",
+            any(u.endswith("/drives/b!zz-check-drive/items/zz-check-folder?$select=id")
+                for _x, u in ms.calls)
+            and row(found, f"{OD_USER}'s OneDrive") is None, detail=str(found))
+    s.check("and one Microsoft will not open says to give its address again",
+            lib.get("ok") is False and "give its address again" in lib.get("said", ""),
+            detail=str(lib))
     with Microsoft(mail_roles=[], files_roles=[], files_own_app=True) as ms:
         found = m.receipt_microsoft_check()
     s.check("and the step for its permission names the files app",

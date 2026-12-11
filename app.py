@@ -9605,6 +9605,14 @@ def init_db():
         # after the owner puts the receipt back, so it is never set aside twice.
         ("receipt_snaps_pl_covered_txn_id",
          "ALTER TABLE receipt_snaps ADD COLUMN pl_covered_txn_id TEXT"),
+        # Which drive a receipt's file is in (receipts_onedrive_place), so it
+        # can be found again to move it when the place changes; empty means
+        # the person's OneDrive, all there was before 11 Dec 2026. And the
+        # file's own address, for a link on its page.
+        ("receipt_snaps_onedrive_drive",
+         "ALTER TABLE receipt_snaps ADD COLUMN onedrive_drive TEXT"),
+        ("receipt_snaps_onedrive_web_url",
+         "ALTER TABLE receipt_snaps ADD COLUMN onedrive_web_url TEXT"),
         # Sent to Pennylane before its bank line (a bill), and still to match.
         ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
         ("receipt_snaps_pl_paid_checked",
@@ -109527,6 +109535,14 @@ RECEIPT_SETTING_DEFAULTS = {
     "receipts_email_to": "",
     # Whose OneDrive. Empty means the same address as the email.
     "receipts_onedrive_user": "",
+    # Or the house's own library on SharePoint (owner, 11 Dec 2026: "I want
+    # it in the Château de Gudanes OneDrive"): the address as the owner gave
+    # it, and what Microsoft said it is -- the drive, the folder in it, and
+    # its name. When set, it is where receipts go.
+    "receipts_onedrive_library": "",
+    "receipts_onedrive_drive_id": "",
+    "receipts_onedrive_item_id": "",
+    "receipts_onedrive_library_name": "",
     "receipts_onedrive_folder": "Receipts",
     # Matched receipts go to Pennylane by themselves.
     "receipts_auto_pennylane": "1",
@@ -109609,6 +109625,26 @@ def receipts_email_to(conn):
 
 def receipts_onedrive_user(conn):
     return receipt_setting(conn, "receipts_onedrive_user") or receipts_email_to(conn)
+
+
+def receipts_onedrive_place(conn):
+    """Where receipts are filed: {drive, folder, label}.
+
+    `drive` is the drive's address at Microsoft, which is where a file is
+    found again to take it away; `folder` the item a receipt's path hangs
+    off; `label` what the pages call it. The house's library when one is set
+    (receipts_onedrive_library), else a person's OneDrive."""
+    drive_id = receipt_setting(conn, "receipts_onedrive_drive_id")
+    if drive_id:
+        drive = f"/drives/{quote(drive_id, safe='!')}"
+        item = receipt_setting(conn, "receipts_onedrive_item_id")
+        return {"drive": drive,
+                "folder": f"{drive}/items/{quote(item, safe='!')}" if item else f"{drive}/root",
+                "label": receipt_setting(conn, "receipts_onedrive_library_name")
+                or "the house's library"}
+    user = receipts_onedrive_user(conn)
+    drive = f"/users/{quote(user, safe='@')}/drive"
+    return {"drive": drive, "folder": f"{drive}/root", "label": f"{user}'s OneDrive"}
 
 
 def receipts_bank_since(conn):
@@ -111508,8 +111544,9 @@ def onedrive_request(method, url, *, token=None, data=None, form=None, content_t
         return True, {}
 
 
-def onedrive_put(user, path, data):
-    """Upload one file to a path in somebody's OneDrive. (ok, item or why).
+def onedrive_put(folder, path, data):
+    """Upload one file to a path under a folder (receipts_onedrive_place's
+    `folder`: a person's OneDrive or the house's library). (ok, item or why).
 
     A name already there is kept and this one numbered beside it, never
     replaced: two receipts from one shop on one day for the same total are
@@ -111519,32 +111556,146 @@ def onedrive_put(user, path, data):
     if not token:
         return False, ("could not sign in to Microsoft: "
                        + str(_onedrive_token_cache.get("error") or "no answer"))
-    url = (f"{GRAPH_BASE_URL}/users/{quote(user, safe='@')}/drive/root:/"
+    url = (f"{GRAPH_BASE_URL}{folder}:/"
            f"{quote(path)}:/content?@microsoft.graph.conflictBehavior=rename")
     return onedrive_request("PUT", url, token=token, data=data, content_type="application/pdf")
 
 
-def onedrive_remove(user, item_id):
-    """Move one of the receipts' own files to the OneDrive recycle bin, where
+def onedrive_remove(drive, item_id):
+    """Move one of the receipts' own files to its drive's recycle bin, where
     it stays for ninety days. Only ever a file this filed itself."""
     token = onedrive_token()
     if not token:
         return False, "could not sign in to Microsoft"
     return onedrive_request(
-        "DELETE", f"{GRAPH_BASE_URL}/users/{quote(user, safe='@')}/drive/items/"
-                  f"{quote(item_id, safe='')}", token=token)
+        "DELETE", f"{GRAPH_BASE_URL}{drive}/items/{quote(item_id, safe='')}", token=token)
+
+
+def _onedrive_share_id(address):
+    """An address as Microsoft's /shares takes it: "u!" and the address in
+    unpadded URL-safe base64."""
+    return "u!" + base64.urlsafe_b64encode(address.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def onedrive_library_find(address):
+    """The SharePoint library, or a folder in one, at an address the owner
+    pasted -- out of the browser's address bar, a "Copy link", or the
+    library's own. (ok, {drive, item, name} or why).
+
+    Asked two ways, because which one a Microsoft app may use depends on the
+    permissions it was given: as a link (/shares, which the files app's
+    Files.ReadWrite.All opens), then by the site (/sites, which wants
+    Sites.Read.All). A drive id (b!...) is taken as it is. Only reads."""
+    from urllib.parse import unquote
+    text = (address or "").strip()
+    token = onedrive_token()
+    if not token:
+        return False, ("could not sign in to Microsoft: "
+                       + str(_onedrive_token_cache.get("error") or "no answer"))
+
+    def get(path):
+        return onedrive_request("GET", f"{GRAPH_BASE_URL}{path}", token=token)
+
+    def named(drive_id, item):
+        ok, drive = get(f"/drives/{quote(drive_id, safe='!')}?$select=name,webUrl")
+        name = (drive.get("name") if ok else "") or "Documents"
+        site_id = ((item or {}).get("parentReference") or {}).get("siteId")
+        site_name = ""
+        if site_id:
+            ok, site = get(f"/sites/{quote(site_id, safe=',')}?$select=displayName")
+            site_name = (site.get("displayName") or "") if ok else ""
+        if not site_name and ok and isinstance(drive, dict):
+            found = re.search(r"/(?:sites|teams)/([^/]+)", unquote(drive.get("webUrl") or ""))
+            site_name = found.group(1) if found else ""
+        label = f"{site_name} - {name}" if site_name else name
+        if item and "root" not in item and item.get("name"):
+            label += f" › {item['name']}"
+        return label
+
+    def found_it(drive_id, item):
+        if not drive_id or not (item or {}).get("id"):
+            return None
+        # "file" is there for a file even when it says nothing more ({}).
+        if "file" in item:
+            return False, "that is a file. Give the library, or a folder in it."
+        return True, {"drive": drive_id, "item": item["id"], "name": named(drive_id, item)[:120]}
+
+    select = "?$select=id,name,root,folder,file,webUrl,parentReference"
+    if re.fullmatch(r"b![\w-]{20,}", text):
+        ok, item = get(f"/drives/{quote(text, safe='!')}/root{select}")
+        if not ok:
+            return False, f"Microsoft would not open that drive ({item})"
+        return found_it(text, item) or (False, "Microsoft did not say what that drive is")
+
+    parts = urlsplit(text)
+    host = parts.netloc.lower()
+    if parts.scheme != "https" or not host.endswith(".sharepoint.com"):
+        return False, ("that is not a SharePoint address. Open the library in a browser and "
+                       "copy the address bar: it starts https:// and has sharepoint.com in it.")
+    if parts.path.startswith("/:"):
+        # A "Copy link" link: Microsoft resolves it as it is.
+        link, path = text, ""
+    else:
+        query = dict(parse_qsl(parts.query))
+        # A folder opened in the browser is .../Forms/AllItems.aspx?id=<its path>.
+        path = unquote(query.get("id") or query.get("RootFolder") or parts.path)
+        path = re.sub(r"/Forms/[^/]*$", "", path.rstrip("/"))
+        path = re.sub(r"/[^/]+\.aspx$", "", path)
+        link = f"https://{host}{quote(path)}"
+    why = []
+    ok, item = get(f"/shares/{_onedrive_share_id(link)}/driveItem{select}")
+    if ok:
+        answer = found_it((item.get("parentReference") or {}).get("driveId"), item)
+        if answer:
+            return answer
+        why.append("as a link: Microsoft did not say which drive it is in")
+    else:
+        why.append(f"as a link: {item}")
+    site = re.match(r"(/(?:sites|teams)/[^/]+)(/.*)?$", path)
+    if site:
+        ok, about = get(f"/sites/{host}:{quote(site.group(1))}?$select=id")
+        ok2, drives = (get(f"/sites/{quote(about.get('id', ''), safe=',')}/drives"
+                           f"?$select=id,name,webUrl") if ok else (False, about))
+        if ok2:
+            wanted = path.lower().rstrip("/")
+            best = None
+            for d in (drives or {}).get("value") or []:
+                at = unquote(urlsplit(d.get("webUrl") or "").path).lower().rstrip("/")
+                if at and (wanted == at or wanted.startswith(at + "/")) \
+                        and (best is None or len(at) > len(best[1])):
+                    best = (d, at)
+            if best:
+                rest = path[len(best[1]):].strip("/")
+                d = quote(best[0]["id"], safe="!")
+                ok3, item = get(f"/drives/{d}/root:/{quote(rest)}{select}" if rest
+                                else f"/drives/{d}/root{select}")
+                if ok3:
+                    item.setdefault("parentReference", {})["siteId"] = about.get("id")
+                    answer = found_it(best[0]["id"], item)
+                    if answer:
+                        return answer
+                why.append(f"by the site: {item if not ok3 else 'no such folder'}")
+            else:
+                why.append("by the site: no library of the site has that address")
+        else:
+            why.append(f"by the site: {drives}")
+    return False, "Microsoft would not open it (" + "; ".join(why) + ")"
 
 
 def _receipt_onedrive_step(snap_id):
     conn = get_db()
     snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
-    user = receipts_onedrive_user(conn)
+    place = receipts_onedrive_place(conn)
+    # Where the copy filed before is: its own drive, or the person's OneDrive
+    # it was all filed in before the place could change.
+    was_in = snap["onedrive_drive"] or \
+        f"/users/{quote(receipts_onedrive_user(conn), safe='@')}/drive"
     folder = receipt_folder(conn, snap)
     conn.close()
     name = receipt_file_name(snap)
     with open(os.path.join(UPLOAD_DIR, snap["pdf_filename"]), "rb") as fh:
         pdf = fh.read()
-    ok, item = onedrive_put(user, f"{folder}/{name}", pdf)
+    ok, item = onedrive_put(place["folder"], f"{folder}/{name}", pdf)
     now = datetime.now(timezone.utc)
     if not ok:
         # A refusal (no permission, no such OneDrive) is not cured by asking
@@ -111558,11 +111709,13 @@ def _receipt_onedrive_step(snap_id):
     # receipt of that name was already there.
     filed_as = f"{folder}/{item.get('name') or name}"
     _receipt_set(snap_id, onedrive_item_id=item.get("id"), onedrive_path=filed_as[:400],
+                 onedrive_drive=place["drive"], onedrive_web_url=(item.get("webUrl") or "")[:600],
                  onedrive_at=now.isoformat(), onedrive_error=None)
-    if old and old != item.get("id"):
-        # Filed again under a corrected name: the first copy goes to the
-        # recycle bin rather than staying beside it under the wrong one.
-        onedrive_remove(user, old)
+    if old and (old != item.get("id") or was_in != place["drive"]):
+        # Filed again under a corrected name, or in a new place: the first
+        # copy goes to its own drive's recycle bin rather than staying
+        # behind under the wrong name or in the old place.
+        onedrive_remove(was_in, old)
 
 
 # --- the email --------------------------------------------------------------
@@ -113103,7 +113256,8 @@ def receipt_microsoft_check():
     found = []
     conn = get_db()
     boxes = receipt_mail_boxes(conn)
-    od_user = receipts_onedrive_user(conn)
+    od_place = receipts_onedrive_place(conn)
+    od_library = bool(receipt_setting(conn, "receipts_onedrive_drive_id"))
     conn.close()
 
     if graph_enabled():
@@ -113149,12 +113303,15 @@ def receipt_microsoft_check():
         return found
     found += _receipt_role_rows(graph_token_roles(token), (RECEIPT_FILES_NEED,), app_name)
     ok, why = onedrive_request(
-        "GET", f"{GRAPH_BASE_URL}/users/{od_user}/drive?$select=id", token=token)
-    found.append({"what": f"{od_user}'s OneDrive", "ok": ok,
+        "GET", f"{GRAPH_BASE_URL}{od_place['folder']}?$select=id", token=token)
+    found.append({"what": od_place["label"], "ok": ok,
                   "said": "Microsoft lets the app open it." if ok else
-                          f"Microsoft would not open it ({why}). The address must be a "
-                          f"Microsoft 365 user with a OneDrive: it is set under the "
-                          f"settings below."})
+                          f"Microsoft would not open it ({why}). " + (
+                              "The library may have been moved or the app's access to it taken "
+                              "away: give its address again under the settings below."
+                              if od_library else
+                              "The address must be a Microsoft 365 user with a OneDrive: it is "
+                              "set under the settings below.")})
     return found
 
 
@@ -113196,7 +113353,7 @@ def receipt_setup(conn):
                   f"emailed: its own email is flagged in Outlook, and the flag comes off once "
                   f"nothing in it needs you.")},
         {"name": "OneDrive", "ok": onedrive_configured() and not od_fail,
-         "said": (f"Filed in {receipts_onedrive_user(conn)}'s OneDrive, under "
+         "said": (f"Filed in {receipts_onedrive_place(conn)['label']}, under "
                   f"{receipt_setting(conn, 'receipts_onedrive_folder')}/year/month."
                   if onedrive_configured() and not od_fail else
                   f"Microsoft refused the last one: {od_fail['onedrive_error']}" if od_fail else
@@ -114132,9 +114289,47 @@ def admin_receipts_settings():
     values["receipts_mail_folder"] = re.sub(r'[\\/:*?"<>|#%]', "",
                                             (f.get("receipts_mail_folder") or "")).strip()[:60]
     conn = get_db()
+    was = receipts_onedrive_place(conn)
+    was_folder = receipt_setting(conn, "receipts_onedrive_folder")
+    library_was = receipt_setting(conn, "receipts_onedrive_library")
+    conn.close()
+    # The house's library: asked of Microsoft only when its address changes,
+    # and before anything is written (no write is held open across the
+    # network). One it will not open saves nothing, saying why.
+    library = (f.get("receipts_onedrive_library") or "").strip()[:600]
+    if "receipts_onedrive_library" not in f:
+        library = library_was
+    if library != library_was:
+        if library:
+            ok, lib = onedrive_library_find(library)
+            if not ok:
+                flash(f"The library: {lib} Nothing was saved.", "error")
+                return redirect(url_for("admin_receipts") + "#settings")
+            values.update(receipts_onedrive_drive_id=lib["drive"],
+                          receipts_onedrive_item_id=lib["item"],
+                          receipts_onedrive_library_name=lib["name"])
+        else:
+            values.update(receipts_onedrive_drive_id="", receipts_onedrive_item_id="",
+                          receipts_onedrive_library_name="")
+        values["receipts_onedrive_library"] = library
+    conn = get_db()
     for k, v in values.items():
         conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+    now_place = receipts_onedrive_place(conn)
+    moving = 0
+    if (now_place["folder"], receipt_setting(conn, "receipts_onedrive_folder")) \
+            != (was["folder"], was_folder):
+        # A new place moves what is already filed: each is filed again there
+        # by the worker, and its old copy goes to the old drive's recycle bin
+        # (_receipt_onedrive_step). Where each old copy is gets written down
+        # first, while the old place is still known.
+        moving = conn.execute(
+            """UPDATE receipt_snaps SET onedrive_drive = COALESCE(onedrive_drive, ?),
+                      onedrive_at = NULL, onedrive_error = NULL
+                WHERE onedrive_at IS NOT NULL AND onedrive_item_id IS NOT NULL
+                  AND set_aside_at IS NULL AND COALESCE(split_count, 0) = 0""",
+            (was["drive"],)).rowcount
     # A different window changes which bank line a receipt could be.
     conn.execute("UPDATE receipt_snaps SET bank_looked_at = NULL WHERE bank_txn_id IS NULL")
     log_audit(conn, "receipt_settings_changed", None,
@@ -114142,7 +114337,11 @@ def admin_receipts_settings():
     conn.commit()
     conn.close()
     wake_receipt_worker()
-    flash("Saved.", "success")
+    flash("Saved." + (f" Receipts are filed in {now_place['label']} from now on."
+                      if now_place["label"] != was["label"] else "")
+          + (f" The {moving} already filed are being moved there, a few a minute; each old "
+             f"copy goes to the recycle bin of {was['label']}, where it stays ninety days."
+             if moving else ""), "success")
     return redirect(url_for("admin_receipts") + "#settings")
 
 
@@ -126806,7 +127005,10 @@ def backup_file_folders():
 
 
 def backup_onedrive_user(conn):
-    """Whose OneDrive the copy goes to: the one the receipts are filed in."""
+    """Whose OneDrive the copy goes to: the person's the receipts use
+    (receipts_onedrive_user) -- never the house's library when the receipts
+    are filed there, because the copy holds every guest's details and the
+    library opens to everyone with the site."""
     return receipts_onedrive_user(conn)
 
 

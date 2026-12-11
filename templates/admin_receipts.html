@@ -185,9 +185,14 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label class="field-label" for="rs-email">Email the photographed ones that do not go to Pennylane to</label>
     <input id="rs-email" type="email" name="receipts_email_to" value="{{ settings.receipts_email_to }}" placeholder="{{ email_default }}">
-    <label class="field-label" for="rs-od-user">Whose OneDrive</label>
+    <label class="field-label" for="rs-od-library">The house's library on SharePoint</label>
+    <input id="rs-od-library" type="url" name="receipts_onedrive_library" value="{{ settings.receipts_onedrive_library }}"
+           placeholder="https://….sharepoint.com/sites/…">
+    <p class="upload-hint">{% if settings.receipts_onedrive_drive_id %}Filed in {{ settings.receipts_onedrive_library_name }}. Empty it to file in a person's OneDrive instead.{% else %}Paste the library's address, or a folder's, from the browser. Empty files in a person's OneDrive, below.{% endif %}
+      Changing either moves the receipts already filed.</p>
+    <label class="field-label" for="rs-od-user">Whose OneDrive, without a library</label>
     <input id="rs-od-user" type="email" name="receipts_onedrive_user" value="{{ settings.receipts_onedrive_user }}" placeholder="the same address">
-    <label class="field-label" for="rs-od-folder">OneDrive folder</label>
+    <label class="field-label" for="rs-od-folder">Folder</label>
     <input id="rs-od-folder" type="text" name="receipts_onedrive_folder" value="{{ settings.receipts_onedrive_folder }}">
     <p class="upload-hint">Filed as {{ settings.receipts_onedrive_folder }}/2026/11 November/2026-11-12 Carrefour 43.20 EUR.pdf.</p>
     <label class="field-label" for="rs-since">Read bank lines from</label>

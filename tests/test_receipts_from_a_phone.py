@@ -29,6 +29,7 @@ NOTHING HERE REACHES ANTHROPIC, PENNYLANE OR MICROSOFT, AND NOTHING IS
 MAILED. The harness blocks all of them by name at import; each check stands
 in its own and puts the blocked one back.
 """
+from html import unescape
 import io
 import json
 import re
@@ -119,22 +120,76 @@ class FakePennylane:
         return [c for c in self.calls if c[0] == method and re.fullmatch(pattern, c[1])]
 
 
+LIBRARY_HOST = "zz-house.sharepoint.com"
+LIBRARY_WEB = f"https://{LIBRARY_HOST}/sites/Chateau/Shared%20Documents"
+
+
 class FakeOneDrive:
+    """Microsoft's files, as the receipts reach them: a person's OneDrive, and
+    the house's library on SharePoint -- found as a link (/shares) when
+    `by_link`, by its site (/sites) when `by_site`."""
+
     def __init__(self):
-        self.put, self.deleted, self.refuse = [], [], None
+        self.put, self.put_at, self.deleted, self.refuse = [], [], [], None
+        self.by_link = self.by_site = True
+        self.links, self.gets = [], []
+
+    def library(self, path):
+        import base64
+        if path.startswith("/shares/"):
+            share = path.split("/")[2][2:]
+            self.links.append(base64.urlsafe_b64decode(share + "=" * (-len(share) % 4)).decode())
+            if not self.by_link:
+                return False, "Microsoft answered 403 (accessDenied: Access denied)"
+            if self.links[-1] != LIBRARY_WEB:
+                return False, "Microsoft answered 404 (itemNotFound: The sharing link no longer exists)"
+            return True, {"id": "zz-root", "name": "root", "root": {},
+                          "parentReference": {"driveId": "b!zz-drive", "siteId": "zz-site"}}
+        if path.startswith("/drives/b!zz-drive?"):
+            return True, {"name": "Documents", "webUrl": LIBRARY_WEB}
+        if path.startswith("/sites/zz-site?"):
+            return True, {"displayName": "Château de Gudanes"}
+        if path.startswith(f"/sites/{LIBRARY_HOST}:"):
+            if not self.by_site:
+                return False, "Microsoft answered 403 (accessDenied: Either scp or roles claim need to be present)"
+            return (True, {"id": "zz-site"}) if path.startswith(f"/sites/{LIBRARY_HOST}:/sites/Chateau?") \
+                else (False, "Microsoft answered 404 (itemNotFound: Requested site could not be found)")
+        if path.startswith("/sites/zz-site/drives"):
+            return True, {"value": [{"id": "b!zz-other", "name": "Site Assets",
+                                     "webUrl": f"https://{LIBRARY_HOST}/sites/Chateau/SiteAssets"},
+                                    {"id": "b!zz-drive", "name": "Documents", "webUrl": LIBRARY_WEB}]}
+        if path.startswith("/drives/b!zz-drive/root:/Compta?"):
+            return True, {"id": "zz-compta", "name": "Compta", "folder": {},
+                          "parentReference": {"driveId": "b!zz-drive"}}
+        if path.startswith("/drives/b!zz-drive/root:/Menu.pdf?"):
+            return True, {"id": "zz-menu", "name": "Menu.pdf", "file": {},
+                          "parentReference": {"driveId": "b!zz-drive"}}
+        if path.startswith("/drives/b!zz-drive/root?") or path.startswith("/drives/b!zz-drive/items/"):
+            return True, {"id": "zz-root", "name": "root", "root": {},
+                          "parentReference": {"driveId": "b!zz-drive"}}
+        return False, "Microsoft answered 404 (itemNotFound: not expected here)"
 
     def __call__(self, method, url, *, token=None, data=None, form=None, content_type=None):
         if "login.microsoftonline.com" in url:
             return True, {"access_token": "zz-token", "expires_in": 3600}
         if self.refuse:
             return False, self.refuse
+        path = url[len(m.GRAPH_BASE_URL):] if url.startswith(m.GRAPH_BASE_URL) else url
+        if method == "GET":
+            self.gets.append(path)
+            return self.library(path)
         if method == "PUT":
-            path = unquote(url.split("/drive/root:/", 1)[1].split(":/content", 1)[0])
+            # {folder}:/{path}:/content -- the folder a person's OneDrive's
+            # root, or an item in the house's library.
+            at, _sep, rest = path.partition(":/")
+            path = unquote(rest.split(":/content", 1)[0])
             self.put.append(path)
+            self.put_at.append(at)
             # OneDrive's ids are unique across the drive, not counted per
             # caller: two stand-ins numbering from 1 would make a re-filed
             # receipt look like it never moved.
-            return True, {"id": f"item-{secrets.token_hex(6)}", "name": path.rsplit("/", 1)[-1]}
+            return True, {"id": f"item-{secrets.token_hex(6)}", "name": path.rsplit("/", 1)[-1],
+                          "webUrl": f"https://{LIBRARY_HOST}/file/{secrets.token_hex(4)}.pdf"}
         if method == "DELETE":
             self.deleted.append(url)
             return True, {}
@@ -1169,6 +1224,140 @@ def run():
                 follow_redirects=True)
     s.check("and refuse an email address that is not one",
             any("not an email address" in f for f in flashes(r)))
+
+    # ------------------------------------------------------------------
+    s.section("The house's library")
+
+    def settings_now(**more):
+        """The settings form as the page would send it, with `more` changed."""
+        conn = db()
+        form = {k: m.receipt_setting(conn, k) for k in m.RECEIPT_SETTING_DEFAULTS}
+        conn.close()
+        form.update(more)
+        for box in ("receipts_auto_pennylane", "receipts_mail_on"):
+            if form.get(box) != "1":
+                form.pop(box, None)
+        return form
+
+    def place():
+        conn = db()
+        found = m.receipts_onedrive_place(conn)
+        conn.close()
+        return found
+
+    def filed(sid, passes=6):
+        for _n in range(passes):
+            if snap(sid)["onedrive_at"]:
+                break
+            work()
+        return snap(sid)
+
+    with Everything(reading={"receipts": [one("Quincaillerie Rouge", day(2), 12.34)],
+                             "unreadable": False}) as ev:
+        sid = send(anon, token, photo()).get_json()["id"]
+        first = filed(sid)
+        s.check("without a library, a receipt is filed in a person's OneDrive",
+                first["onedrive_at"] and ev.od.put_at
+                and ev.od.put_at[-1].startswith("/users/") and ev.od.put_at[-1].endswith("/drive/root"),
+                detail=str(ev.od.put_at[-1:]))
+
+        r = oc.post("/admin/receipts/settings", follow_redirects=True,
+                    data=settings_now(receipts_onedrive_library="https://example.com/Documents"))
+        s.check("an address that is not SharePoint's saves nothing, saying what to copy",
+                any("not a SharePoint address" in f and "Nothing was saved" in f for f in flashes(r))
+                and not place()["folder"].startswith("/drives/"), detail=" ".join(flashes(r)))
+
+        ev.od.by_link = ev.od.by_site = False
+        r = oc.post("/admin/receipts/settings", follow_redirects=True,
+                    data=settings_now(receipts_onedrive_library=LIBRARY_WEB + "/Forms/AllItems.aspx"))
+        said = " ".join(flashes(r))
+        s.check("a library Microsoft will not open saves nothing, in Microsoft's words both ways",
+                "Nothing was saved" in said and "as a link: Microsoft answered 403" in said
+                and "by the site: Microsoft answered 403" in said
+                and not place()["folder"].startswith("/drives/"), detail=said)
+
+        ev.od.by_link = True
+        # Filed before the place could change, with no drive written down --
+        # every receipt filed before 11 Dec 2026 -- and whose OneDrive changes
+        # in the same save: the old copy is still where it was.
+        conn = db()
+        conn.execute("UPDATE receipt_snaps SET onedrive_drive = NULL WHERE id = ?", (sid,))
+        conn.commit()
+        conn.close()
+        r = oc.post("/admin/receipts/settings", follow_redirects=True,
+                    data=settings_now(receipts_onedrive_library=LIBRARY_WEB + "/Forms/AllItems.aspx",
+                                      receipts_onedrive_user="zzlib-next@example.invalid"))
+        said = unescape(" ".join(flashes(r)))
+        lib = place()
+        s.check("the library is found from the browser's address, its list page taken off",
+                ev.od.links and ev.od.links[-1] == LIBRARY_WEB
+                and lib["folder"] == "/drives/b!zz-drive/items/zz-root", detail=f"{ev.od.links[-1:]} {lib}")
+        s.check("and called what Explorer calls it",
+                lib["label"] == "Château de Gudanes - Documents", detail=lib["label"])
+        s.check("the owner is told receipts go there now, and the ones already filed are moving",
+                "filed in Château de Gudanes - Documents from now on" in said
+                and "already filed are being moved there" in said
+                and "recycle bin of" in said and "'s OneDrive" in said, detail=said)
+        waiting = snap(sid)
+        s.check("one already filed waits to be filed again, remembering where its copy is",
+                waiting["onedrive_at"] is None and waiting["onedrive_drive"] == first["onedrive_drive"]
+                and waiting["onedrive_item_id"] == first["onedrive_item_id"],
+                detail=f"{waiting['onedrive_at']} {waiting['onedrive_drive']}")
+        deleted_before = len(ev.od.deleted)
+        moved = filed(sid)
+        s.check("it is filed in the library, under the same folders",
+                moved["onedrive_at"] and moved["onedrive_drive"] == "/drives/b!zz-drive"
+                and any(at == "/drives/b!zz-drive/items/zz-root" and "Quincaillerie Rouge 12.34" in p
+                        for at, p in zip(ev.od.put_at, ev.od.put))
+                and moved["onedrive_path"].split("/")[-1].startswith(f"{day(2)} Quincaillerie Rouge"),
+                detail=f"{moved['onedrive_drive']} {moved['onedrive_path']}")
+        s.check("and its old copy goes to the bin of the OneDrive it was in, not the library's",
+                f"{m.GRAPH_BASE_URL}{first['onedrive_drive']}/items/{first['onedrive_item_id']}"
+                in ev.od.deleted[deleted_before:] and "zzlib-next" not in " ".join(ev.od.deleted),
+                detail=str(ev.od.deleted[deleted_before:]))
+        page = oc.get(f"/admin/receipts/{sid}").get_data(as_text=True)
+        s.check("its page links to the file where it is now",
+                moved["onedrive_web_url"] and f'href="{moved["onedrive_web_url"]}"' in page)
+        r = oc.post("/admin/receipts/settings", follow_redirects=True,
+                    data=settings_now(receipts_onedrive_library=LIBRARY_WEB + "/Forms/AllItems.aspx"))
+        s.check("saving the settings again asks Microsoft nothing and moves nothing",
+                ev.od.links.count(LIBRARY_WEB) == 2 and not any("being moved" in f for f in flashes(r))
+                and snap(sid)["onedrive_at"], detail=" ".join(flashes(r)))
+
+        # Asked by the site, when the app may not use links: down to a folder.
+        ev.od.by_link, ev.od.by_site = False, True
+        folder_view = (f"https://{LIBRARY_HOST}/sites/Chateau/Shared%20Documents/Forms/AllItems.aspx"
+                       "?id=%2Fsites%2FChateau%2FShared%20Documents%2FCompta&viewid=zz")
+        r = oc.post("/admin/receipts/settings", follow_redirects=True,
+                    data=settings_now(receipts_onedrive_library=folder_view))
+        lib = place()
+        s.check("a folder opened in the browser is found by its site when the link is refused",
+                lib["folder"] == "/drives/b!zz-drive/items/zz-compta"
+                and lib["label"].endswith("› Compta"), detail=f"{lib} {' '.join(flashes(r))}")
+        before = snap(sid)
+        deleted_before = len(ev.od.deleted)
+        again = filed(sid)
+        s.check("moved from the library into the folder, the library's copy to the library's bin",
+                again["onedrive_at"] and ev.od.put_at[-1] == "/drives/b!zz-drive/items/zz-compta"
+                and any(x[len(m.GRAPH_BASE_URL):] ==
+                        f"/drives/b!zz-drive/items/{before['onedrive_item_id']}"
+                        for x in ev.od.deleted[deleted_before:]),
+                detail=str(ev.od.deleted[deleted_before:]))
+        r = oc.post("/admin/receipts/settings", follow_redirects=True,
+                    data=settings_now(receipts_onedrive_library=f"https://{LIBRARY_HOST}/sites/Chateau/"
+                                                                 "Shared%20Documents/Menu.pdf"))
+        s.check("a file is not a place to file receipts",
+                any("that is a file" in f for f in flashes(r))
+                and place()["folder"].endswith("/zz-compta"), detail=" ".join(flashes(r)))
+
+        r = oc.post("/admin/receipts/settings", follow_redirects=True,
+                    data=settings_now(receipts_onedrive_library=""))
+        s.check("emptied, receipts go back to the person's OneDrive, and move back",
+                place()["folder"] == "/users/zzlib-next@example.invalid/drive/root"
+                and any("being moved there" in f for f in flashes(r))
+                and filed(sid)["onedrive_drive"] == "/users/zzlib-next@example.invalid/drive",
+                detail=" ".join(flashes(r)))
+        setting("receipts_onedrive_user", "")
 
     # ------------------------------------------------------------------
     s.section("The owner home")

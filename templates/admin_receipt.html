@@ -138,7 +138,7 @@
       </div>
       <div class="mail-health__row">
         <span class="mini-status status-{{ 'confirmed' if snap.onedrive_at else ('overdue' if snap.onedrive_error else 'pending') }}">OneDrive</span>
-        <span>{% if snap.onedrive_at %}{{ snap.onedrive_path }}{% elif snap.onedrive_error %}{{ snap.onedrive_error }}{% else %}Not filed yet.{% endif %}</span>
+        <span>{% if snap.onedrive_at and snap.onedrive_web_url %}<a href="{{ snap.onedrive_web_url }}" target="_blank" rel="noopener">{{ snap.onedrive_path }}</a>{% elif snap.onedrive_at %}{{ snap.onedrive_path }}{% elif snap.onedrive_error %}{{ snap.onedrive_error }}{% else %}Not filed yet.{% endif %}</span>
       </div>
       <div class="mail-health__row">
         {% if snap.source == 'mail' %}
