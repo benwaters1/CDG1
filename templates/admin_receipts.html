@@ -14,7 +14,8 @@
 <p class="page-intro">Photographed on a phone, read for the shop, the date and the total, filed on OneDrive,
   and sent to Pennylane matched to its bank line. A receipt goes to Pennylane by itself only when one bank line has
   exactly its total, near its date. One that does not is looked for again every hour for a few days, and then
-  emailed to accounts and listed here for you.</p>
+  listed here for you: a photographed one is emailed to accounts too, and an invoice from the inboxes has its
+  own email flagged in Outlook instead.</p>
 
 {% with cells = overview %}{% include "_overview_band.html" %}{% endwith %}
 
@@ -181,7 +182,7 @@
   <summary class="small-link">Where they go, and how matching works</summary>
   <form method="post" action="{{ url_for('admin_receipts_settings') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label class="field-label" for="rs-email">Email the ones that do not go to Pennylane to</label>
+    <label class="field-label" for="rs-email">Email the photographed ones that do not go to Pennylane to</label>
     <input id="rs-email" type="email" name="receipts_email_to" value="{{ settings.receipts_email_to }}" placeholder="{{ email_default }}">
     <label class="field-label" for="rs-od-user">Whose OneDrive</label>
     <input id="rs-od-user" type="email" name="receipts_onedrive_user" value="{{ settings.receipts_onedrive_user }}" placeholder="the same address">
@@ -198,7 +199,8 @@
     <label class="field-label" for="rs-wait">Days after its date to wait for a bank line before emailing</label>
     <input id="rs-wait" type="number" name="receipts_wait_days" min="1" max="60" value="{{ settings.receipts_wait_days }}">
     <p class="upload-hint">A card payment takes a few days to reach the bank and Pennylane, longer over a weekend.
-      Until then it is looked for every hour; a receipt that goes to Pennylane is never emailed, only filed on OneDrive.</p>
+      Until then it is looked for every hour; a receipt that goes to Pennylane is never emailed, only filed on OneDrive.
+      An invoice from the inboxes is never emailed at all: its email is flagged in Outlook.</p>
     <label class="checkbox-row" for="rs-auto">
       <input id="rs-auto" type="checkbox" name="receipts_auto_pennylane" value="1" {{ 'checked' if settings.receipts_auto_pennylane == '1' }}>
       Send a receipt to Pennylane by itself when exactly one bank line matches it

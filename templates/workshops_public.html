@@ -4,11 +4,14 @@
 {% set sticky_bar = 'atelier' %}
 {% set crumbs = [('Retreats', None)] %}
 {% block title_fr %}Les séjours : la vie de château{% endblock %}
-{% block description_fr %}Trois à sept nuits de vie de château à Gudanes : la cuisine et les chefs du château, les marchés et les brocantes de l’Ariège, châteaux et grottes, la restauration, de longues soirées aux chandelles, et bien plus encore.{% endblock %}
+{% block description_fr %}Séjours de château dans les Pyrénées : la gastronomie française, du potager et des fermes de l’Ariège, chaque repas et chaque verre compris, et bien plus.{% endblock %}
 {#- Site review 25 Nov: it read "... Retreats at Château de Gudanes — Château de Gudanes"; the base adds the name. -#}
 {% block title %}La Vie de Château: Retreats{% endblock %}
 {#- Site review 25 Nov: descriptions over 160 characters are cut short by Google; this one is under. -#}
-{% block description %}Three to seven nights of château life at Gudanes: the kitchen, the markets and brocantes of the Ariège, castles and caves, candlelit evenings and much more.{% endblock %}
+{#- 9 Dec 2026 (owner's brief, the retreats' food): the food first, as the buyer compares retreats on it. The brief's
+    line, ending open as every description of a retreat does (owner, 24 Nov: test_retreats_end_open), and kept to
+    its 145 characters by "the garden" for "the kitchen garden". French: séjours, never retraites (site review, 9). -#}
+{% block description %}Château retreats in the French Pyrénées: gourmet French cooking from the garden and farms of the Ariège, every meal and glass included, and more.{% endblock %}
 {% block og_desc %}Three to seven nights of French country-house life at Château de Gudanes: the kitchen and the château’s chefs, the markets and brocantes of the Ariège, castles and caves, the restoration, long candlelit evenings and so much more.{% endblock %}
 {% block og_image %}{{ url_for('static', filename='img/retreats/guests-toasting.jpg', _external=True) }}{% endblock %}
 {% block bodyclass %} has-hero hero--short{% endblock %}
@@ -171,8 +174,9 @@
     ('/static/img/retreats/lawn-afternoon.jpg', '/static/img/retreats/guests-with-baskets.jpg'),
     ('/static/img/retreats/garden-in-bloom.jpg', '/static/img/retreats/guests-rose-gate.jpg'),
     ('/static/img/retreats/candlelit-dinner-party.jpg', '/static/img/retreats/garden-conversation.jpg'),
-    ('/static/img/retreats/sparkling-tray.jpg', '/static/img/retreats/chateau-framed-by-roses.jpg')
-  ] %}
+    ('/static/img/more/terrace-at-night.jpg', '/static/img/retreats/chateau-framed-by-roses.jpg')
+  ] %}{#- 9 Dec 2026: the fourth card was the sparkling wine on its tray, which Cuisine du Terroir's apéritif now
+      pours on this page; the terrace strung with lights takes its place, and a photograph is shown once. -#}
   {%- set ws_photo = {} %}{% set _spare = namespace(n=0) %}
   {%- for w in workshops %}
     {%- set _p = namespace(card=None, dates=None) %}
@@ -246,10 +250,12 @@
       ('restoration-scaffold', 'Guests on the restorers’ scaffold among the gilded panels', 'La matinée', 'The morning', 'At the stove with the chefs, at the market with the producers, or on the restorers’ scaffold.'),
       ('long-lunch-outdoors', 'A long lunch outdoors, the mountains beyond', 'Le déjeuner', 'Lunch', 'A long table in the garden, or lunch out in the valley: Foix beneath its castle, or Ax-les-Thermes among the hot springs.'),
       ('sorbet-pouring', 'Wine poured over sorbet in a crystal coupe', 'L’après-midi', 'The afternoon', 'The pool and a glass of rosé, pétanque on the lawn, homemade ice cream, the library, or an easel and a box of watercolours. Or a brocante, or the great cave at Lombrives.'),
-      ('pink-cocktails', 'Pink cocktails on a silver tray', 'L’apéritif', 'As the light goes', 'As the mountains turn blue: a Kir Royale, a Lillet tonic, the château’s own botanical syrups.'),
+      ('/static/img/rk/crystal-glasses.jpg', 'Crystal glasses on a silver tray, a candle lit beside them', 'L’apéritif', 'As the light goes', 'As the mountains turn blue: a Kir Royale, a Lillet tonic, the château’s own botanical syrups.'),
       ('candlelit-dinner-salon', 'Dinner by candlelight in the salon, the long table', 'Le dîner', 'Dinner', 'Several courses by candlelight, or the barbecue on the terrace, or the last-night banquet, dressed for the occasion. Then a French film under the stars, or dancing.')] %}
     <li class="g-day__i">
-      <figure class="g-day__f g-rv">{{ pic(rsrc(slug), alt, sizes='(min-width: 48rem) 22rem, 100vw') }}</figure>
+      {#- 9 Dec 2026: a photograph from outside the retreats' folder is named whole (l'apéritif's crystal glasses:
+          the pink cocktails are Cuisine du Terroir's now, further down). -#}
+      <figure class="g-day__f g-rv">{{ pic(slug if slug.startswith('/') else rsrc(slug), alt, sizes='(min-width: 48rem) 22rem, 100vw') }}</figure>
       <div class="g-day__b">
         <h3 class="g-day__t"><em lang="fr">{{ fr }}</em> <small class="g-day__en">{{ en }}</small></h3>
         <p class="g-day__p">{{ line|safe }}</p>
@@ -259,16 +265,15 @@
   </ol>
 </div></section>
 
-<!-- ============ À TABLE ============ -->
-<section class="g-sec g-sec--sand"><div class="g-wrap">
-  <div class="g-vignette" aria-hidden="true">{{ illus('candelabra') }}</div>
-  <p class="g-fr">À table <span class="g-fr__en">The table</span></p>
-  <h2 class="g-place">The Table</h2>
-  <p class="g-p g-lede-first">In France, the table is the point of the day, and so it is here. The château’s chefs cook the classics of the French table. There is bread from the village <em lang="fr">boulangerie</em> each morning, trout from the farm right beside the château, cheeses from the Ariège, produce from the morning’s market, pastries from our own pastry kitchen, and now and then a dish from the château’s eighteenth-century cookbook.</p>
-  <p class="g-p">Some meals are long and easy: platters passed down a table in the garden, the barbecue on the terrace, a kitchen supper of what you cooked that afternoon. Most evenings are an occasion. Several courses are served by candlelight, perhaps a fillet of beef, a ballotine of guinea fowl or the trout from next door, with the silver laid and flowers down the table. There is local sparkling wine as you arrive, the wines of France at every meal, an apéritif at dusk, and <i>nothing to pay at the end</i>.</p>
-  {{ mosaique([[rsrc('trout-on-the-grill'), 'Trout from the farm next door, on the grill', 'Trout from next door'], [rsrc('plating-asparagus'), 'Plating asparagus, in a château apron', 'Plating the asparagus'], [rsrc('chateau-apron-plate'), 'Smiling, in a château apron, with a plate', 'From the kitchen'], [rsrc('red-beret-tart'), 'A tricolour tart, made in a red beret', 'A tricolour tart']]) }}
-  {{ carrousel([[rsrc('roast-on-old-china'), 'A roast dish on old china', 'On old china'], [rsrc('plated-starter'), 'A starter with egg, the silver laid', 'The silver laid'], [rsrc('plated-spring-dish'), 'A spring dish, plated', 'A spring dish'], [rsrc('shared-dish'), 'Serving from a shared dish', 'From a shared dish'], [rsrc('chef-across-the-lawn'), 'The chef carrying a dish across the lawn', 'Across the lawn'], [rsrc('croquembouche'), 'A croquembouche, held up outdoors', 'A croquembouche']], 'The Table') }}
-</div></section>
+<!-- ============ CUISINE DU TERROIR ============ -->
+{#- 9 Dec 2026 (owner's brief, the retreats' food: "i dont want it to be called the table", "photos of the food in a
+    nice design arrangement"): Cuisine du Terroir in place of The Table, the same section as on every retreat's page.
+    Its strip leaves out what this page already shows: the afternoon's sorbet in A Day at Gudanes, and each retreat's
+    card and dates photographs (Cooking's dates are the tomato tart). -#}
+{%- from '_cuisine_terroir.html' import cuisine_terroir -%}
+{%- set _ct_skip = ['/static/img/retreats/sorbet-pouring.jpg'] -%}
+{%- for _c, _d in ws_photo.values() %}{% set _ = _ct_skip.extend([_c, _d]) %}{% endfor -%}
+{{ cuisine_terroir(skip=_ct_skip) }}
 
 <!-- ============ LES SALLES DE BAINS ============ -->
 {#- 23 Nov 2026 (owner's retreats brief, 2: "have we got the bathrooms on the workshop page?"). The bathrooms had one

@@ -20,9 +20,13 @@ erroring:
   Monday. A retreat in the winter months has no yoga, no pool, no terrace, no
   river and nothing under the stars, and Noël has its Christmas things instead.
 
-  BROAD. No dish, pan, mould or drink on a day; no restaurant by name (Maison
-  Beaucoup's restaurant was listed as shut Monday to Thursday, and a plan cannot
-  know which table is open).
+  BROAD. No dish, pan, mould or drink on a day. No restaurant by name, until
+  the owner's brief of 9 Dec 2026 lifted that rule: the 5- and 7-night plans now
+  name the valley's two tables, Maison Beaucoup and La Maison Lacube, each on its
+  own evening and in a few words, an evening line of twelve words at most. Their
+  opening nights are the owner's to confirm (Beaucoup was listed in 2022 as shut
+  Monday to Thursday). And where a day had "dinner by candlelight", it now says
+  "several courses by candlelight", also in twelve words at most.
 
   SHORT (the owner's site-copy brief, 11 Nov): each day is its heading and two
   to four plain bullets, a line each -- no paragraph under the heading and no
@@ -57,10 +61,16 @@ TAG = "ZZRD"
 EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 FR = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
 
-# Too fine for a day: the dish, the pan, the drink, the restaurant (owner, 9 Nov).
+# Too fine for a day: the dish, the pan, the drink (owner, 9 Nov). The restaurants were here too until 9 Dec 2026,
+# when the owner's brief named the two tables on their evenings (TABLES, below); the dish stays out, beef included.
 TOO_FINE = [r"copper", r"\bmoulds?\b", r"champagne", r"jell(?:y|ies)", r"\bfillet\b", r"ballotine",
             r"guinea fowl", r"\btrout\b", r"\bbeef\b", r"Bassin des Ladres", r"Kir Royale", r"Lillet",
-            r"\bros[ée]\b", r"Maison Beaucoup", r"Lacube", r"\bbûche\b"]
+            r"\bros[ée]\b", r"\bbûche\b"]
+# The valley's two tables, each named once, on an evening, on the plans that go out to dinner (owner, 9 Dec 2026).
+TABLES = ("Maison Beaucoup", "La Maison Lacube")
+# An evening line the 9 Dec brief wrote or changed keeps to twelve words, as the owner's typed evening does
+# (RETREAT_EVENING_WORDS in app.py): a table by name, or several courses by candlelight.
+EVENING_WORDS = 12
 # The rooms by their French names (owner, 9 Nov): the old English ones, and the old place for the tasting.
 OLD_ROOMS = [r"Château Bar", r"Chateau Bar", r"the library", r"beside the cellar", r"medieval kitchen",
              r"\bthe bar\b"]
@@ -289,10 +299,10 @@ def run():
         s.check(f"{title}: no evening marker left on the page", not any("|" in day_words(d) for d in days))
         if len(days) - 1 in (5, 7):
             # the page promises dinners at the two Les Cabannes restaurants, so two evenings go out, whatever 14 July took.
-            # 25 Nov: "dinner in the village of Les Cabannes", never "dinner out".
-            outs = sum("dinner in the village of les cabannes" in day_words(d).lower() for d in days)
-            s.check(f"{title}: two dinners in the village of Les Cabannes, as its page promises", outs == 2,
-                    detail=f"{outs}")
+            # 25 Nov: "dinner in the village of Les Cabannes", never "dinner out". 9 Dec: each by its name.
+            faults = table_faults(days)
+            s.check(f"{title}: dinner at each of the two tables, once, on an evening, as its page promises",
+                    not faults, detail="; ".join(faults))
         s.check(f"{title}: no 'dinner out' and no bullet of 'Leisure time'",
                 "dinner out" not in section.lower()
                 and not any("leisure time" in x.lower() for d in days for x in d["moments"]),
@@ -427,10 +437,13 @@ def run():
 # selling this month are read too. Dates in 2028 that no occasion falls on. The bullets each day had before the
 # 25 Nov words, from the plans as they stood: the words changed, the shape did not.
 PLANS = [
+    # 9 Dec 2026: Foix's day on Cooking and the château's on Seven have a fourth, the tasting before dinner, now that
+    # dinner at Maison Beaucoup has a line of its own (the brief: "where a wine tasting shared the line, it becomes
+    # its own bullet before dinner").
     ("Cooking in the Cuisine", {"title": "Cooking in the Cuisine", "nights_label": "5 nights / 6 days"},
-     ("2028-06-02", "2028-06-07"), [3, 3, 3, 3, 3, 1]),
+     ("2028-06-02", "2028-06-07"), [3, 3, 4, 3, 3, 1]),
     ("Seven Starry Nights", {"title": "Seven Starry Nights", "nights_label": "7 nights / 8 days"},
-     ("2028-06-03", "2028-06-10"), [3, 3, 3, 3, 3, 3, 3, 1]),
+     ("2028-06-03", "2028-06-10"), [3, 4, 3, 3, 3, 3, 3, 1]),
     ("Antique & French Finds", {"title": "Antique & French Finds", "nights_label": "3 nights / 4 days"},
      ("2028-06-03", "2028-06-06"), [4, 4, 3, 1]),
     ("the private stay's four nights", {"title": "Four Starry French Summer Nights", "transfers_included": 1,
@@ -442,9 +455,11 @@ PLANS = [
 ]
 # Lines the 25 Nov brief kept word for word. Their French and Spanish come from the translation job; every other line
 # on the days is new and has its own in translations.py, so a French or Spanish reader never meets it in English.
-KEPT = {"Christmas baking with the pastry chef", "Dinner by candlelight", "Chocolate-making with the chefs",
+# 9 Dec 2026: "Dinner by candlelight" and "Dinner by candlelight, then a film" went, as "several courses by
+# candlelight"; the new lines have their own French and Spanish, so they are not kept here.
+KEPT = {"Christmas baking with the pastry chef", "Chocolate-making with the chefs",
         "The Christmas banquet in the Salon de Musique, then dancing", "Arrive in the afternoon, to a welcome glass by the fire",
-        "Dinner by candlelight, then a film", "The art of the find, and how to bargain in French",
+        "The art of the find, and how to bargain in French",
         "L’apéritif in the Salon de Musique, then a candlelit welcome dinner", "Arrive in the afternoon, to a welcome glass"}
 FAREWELL = "The farewell banquet in the Salon de Musique, then dancing"
 
@@ -459,6 +474,31 @@ def dishes_in_days(html):
 def _bullets(html, ul_class):
     return [[_say(v) for v in re.findall(r"<li>(.*?)</li>", b, re.S)]
             for b in re.findall(r'<ul class="%s">(.*?)</ul>' % ul_class, html, re.S)]
+
+
+def table_faults(days):
+    """What is wrong with a 5- or 7-night plan's evenings out: each table once, as the last line of a day."""
+    out = []
+    for name in TABLES:
+        said = [(n, i) for n, d in enumerate(days[:-1], 1) for i, x in enumerate(d["moments"]) if name in x]
+        if len(said) != 1:
+            out.append(f"{name} on {len(said)} evenings")
+        elif said[0][1] != len(days[said[0][0] - 1]["moments"]) - 1:
+            out.append(f"{name} on day {said[0][0]}, not its evening")
+    return out
+
+
+def evening_faults(days):
+    """Lines the 9 Dec brief wrote, over twelve words; and any day left with its dinner by candlelight."""
+    out = []
+    for d in days:
+        for x in d["moments"]:
+            if "dinner by candlelight" in x.lower():
+                out.append(f"still 'dinner by candlelight': {x}")
+            if (any(name in x for name in TABLES) or "several courses by candlelight" in x.lower()) \
+                    and len(x.split()) > EVENING_WORDS:
+                out.append(f"{len(x.split())} words: {x}")
+    return out
 
 
 def invitation(s, c):
@@ -484,6 +524,28 @@ def invitation(s, c):
         # crémant" on the four nights at the house would have gone in unseen, since no such retreat is on offer.
         dishes = dishes_in_days(html)
         s.check(f"{name}: no dish or drink named on a day, a tasting apart", dishes == [], detail=str(dishes))
+        ev = evening_faults(days)
+        s.check(f"{name}: several courses by candlelight, never dinner; a new evening in twelve words",
+                not ev, detail="; ".join(ev[:2]))
+        if len(days) - 1 in (5, 7):
+            faults = table_faults(days)
+            s.check(f"{name}: dinner at each of the two tables, once, on an evening", not faults,
+                    detail="; ".join(faults))
+            if name == "Cooking in the Cuisine":
+                # The negative controls, on this plan's own days: a table on two evenings, a table at lunch, and a
+                # line one word over, must each be seen.
+                two = [dict(d, moments=list(d["moments"])) for d in days]
+                at = next(n for n, d in enumerate(two) if any(TABLES[0] in x for x in d["moments"]))
+                two[at + 1]["moments"][-1] = two[at]["moments"][-1]
+                s.check("negative control: a table on two evenings is seen", bool(table_faults(two)))
+                lunch = [dict(d, moments=list(d["moments"])) for d in days]
+                lunch[at]["moments"] = lunch[at]["moments"][-1:] + lunch[at]["moments"][:-1]
+                s.check("negative control: a table at lunch is seen", bool(table_faults(lunch)))
+                long_ = [dict(d, moments=list(d["moments"])) for d in days]
+                long_[at]["moments"][-1] += ", by the church"
+                s.check("negative control: an evening of thirteen words or more is seen", bool(evening_faults(long_)))
+                old = [dict(d, moments=["Dinner by candlelight"]) for d in days[:1]]
+                s.check("negative control: a day left with its dinner by candlelight is seen", bool(evening_faults(old)))
         last = days[-2]["moments"][-1] if len(days) > 1 else ""
         if name.startswith("Noël"):
             s.check(f"{name}: the last night is the Christmas banquet",

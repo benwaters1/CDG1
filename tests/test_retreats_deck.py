@@ -72,6 +72,10 @@ LUXURY_ONLY = "the rare luxury of having nowhere else to be"
 # 23 Nov 2026 (owner: "they all need to say like luxury french linen"): the rooms' linen is the owner's word too.
 LUXURY_ALSO = "luxury french linen"
 RETREATS = os.path.join(_harness.ROOT, "static", "img", "retreats")
+# A guest's own words are quoted as they wrote them (owner, site review of 24 Nov 2026: "the only ones are inside
+# guests' quotes, which are verbatim and stay"; the 9 Dec brief: "never edit a guest's words"). The ruled-out words
+# are for the château's voice, as in test_site_review_2. A name in a quote is still a name, so that check reads all.
+GUEST_QUOTE = re.compile(r"(?is)<blockquote\b.*?</blockquote>")
 
 
 def words(html):
@@ -141,16 +145,20 @@ def run():
         pages["/workshops/%d" % w["id"]] = c.get(m.retreat_path(w["id"]))
 
     s.section("The pages answer, and say none of what the deck ruled out")
+    control = words(GUEST_QUOTE.sub(" ", "<p>Unique activities!</p><blockquote>Unique activities!</blockquote>"))
+    s.check("negative control: the château saying it is still caught, once the guest's quote is set aside",
+            control.count("activities") == 1 and control.count("!") == 1, detail=control)
     for path, r in pages.items():
         html = r.get_data(as_text=True)
         seen = words(html)
+        ours = words(GUEST_QUOTE.sub(" ", html))
         s.check(f"{path} answers", r.status_code == 200, detail=str(r.status_code))
-        found = [bad for bad in NEVER if bad.lower() in seen.lower()]
-        s.check(f"{path}: none of the ruled-out words", not found, detail=", ".join(found))
-        s.check(f"{path}: no exclamation marks", "!" not in seen,
-                detail=seen[max(0, seen.find("!") - 60):seen.find("!") + 5])
-        lux = seen.lower().count("luxury")
-        s.check(f"{path}: 'luxury' only in the owner's own line", lux == seen.lower().count(LUXURY_ONLY) + seen.lower().count(LUXURY_ALSO),
+        found = [bad for bad in NEVER if bad.lower() in ours.lower()]
+        s.check(f"{path}: none of the ruled-out words, a guest's own apart", not found, detail=", ".join(found))
+        s.check(f"{path}: no exclamation marks, a guest's own apart", "!" not in ours,
+                detail=ours[max(0, ours.find("!") - 60):ours.find("!") + 5])
+        lux = ours.lower().count("luxury")
+        s.check(f"{path}: 'luxury' only in the owner's own line", lux == ours.lower().count(LUXURY_ONLY) + ours.lower().count(LUXURY_ALSO),
                 detail=f"{lux} times")
         named = [n for n in team if n in seen]
         s.check(f"{path}: nobody on the team named", not named, detail=", ".join(named))
@@ -193,7 +201,9 @@ def run():
                  "Cooking with the château’s chefs, antiquing in the brocantes, and the frescoes coming back to the light.",
                  "A few days of French château life: cooking classes with the château’s chefs",
                  "Une journée à Gudanes", "Le petit-déjeuner", "Le dîner",
-                 "In France, the table is the point of the day",
+                 # 9 Dec 2026 (the owner's brief, the retreats' food): Cuisine du Terroir in The Table's place.
+                 "Cuisine du Terroir",
+                 "Gourmet French cooking from the garden, the markets and the farms of the Ariège",
                  "the great cave at Lombrives"]:
         s.check(f"says '{line[:60]}'", line in ws)
     # 9 Nov 2026, evening (owner's second review, 1): The Art of the Find, The Evenings, Be Part of

@@ -47,6 +47,14 @@
           <span class="mini-status status-{{ 'confirmed' if e.outcome == 'read' else ('overdue' if e.outcome == 'failed' else 'pending') }}">{{ e.outcome_words }}</span>
           {% if e.why %}<br><span class="upload-hint">{{ e.why }}</span>{% endif %}
           {% if e.error %}<br><span class="upload-hint">Microsoft said: {{ e.error }}</span>{% endif %}
+          {% if e.outcome in again and on %}
+          <form method="post" action="{{ url_for('admin_receipts_mail_again') }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="mailbox" value="{{ e.mailbox }}">
+            <input type="hidden" name="message_id" value="{{ e.message_id }}">
+            <button type="submit" class="btn-mini">Look at it again</button>
+          </form>
+          {% endif %}
           {% for snap in e.snaps %}
           <br><a href="{{ url_for('admin_receipt', snap_id=snap.id) }}">{{ snap.vendor or ('Receipt #' ~ snap.id) }}{% if snap.total is not none %}, {{ snap.total|money }}{% endif %}</a>{% if snap.set_aside_at %} <span class="upload-hint">(set aside)</span>{% endif %}
           {% endfor %}

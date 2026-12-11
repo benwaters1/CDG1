@@ -122,9 +122,17 @@
    "Day 1 · Friday · Vendredi", the weekday from the sittings (retreat_week in
    app.py), so the plan has to make sense on that day: Mirepoix's market is on
    Monday mornings (Ariège Pyrénées tourism), and test_retreat_days fails a plan
-   that puts it on any other day. Maison Beaucoup's restaurant was listed in 2022
-   as closed Monday to Thursday, so the days say "dinner out in Les Cabannes" and
-   the house books whichever table is open.
+   that puts it on any other day.
+   9 Dec 2026 (owner's brief, the retreats' food): the 9 and 11 Nov rule against
+   naming a restaurant on a day is lifted. Each table is named on the evening it
+   is visited, in a few words, the evening still a line of twelve words at most;
+   the wine tasting that shared the line is its own bullet before dinner. No dish
+   on a day still holds, so La Maison Lacube is "a farming family's table on the
+   square" (the brief's first wording) rather than its later "cooks its own beef",
+   which ran to thirteen words and named the beef. The lunches out are "at a
+   favourite table", and every dinner by candlelight is "several courses by
+   candlelight". Maison Beaucoup was listed in 2022 as closed Monday to Thursday:
+   the owner confirms both tables are open on their evenings.
    ============================================================================= #}
 {#- day_photos (27 Oct, the image layout brief): one photograph a day, [src, alt, caption, credit], pinned to the day's
     card as a journal page with its line drawing faint behind it. Only when there is one for every day of the plan, so a
@@ -181,35 +189,35 @@
     chocolate-making on the Tuesday. test_retreat_days holds the four. (The Cooking gallery session's change, in
     the words of BRIEF-itinerary-wording the same day.) -#}
 {%- set C_CUISINE = ('En cuisine', 'The kitchen', ['The classics of the French table, in a cooking class with the château’s chefs', 'Uncovering the frescoes with the restorers, or the afternoon to yourself', 'A barbecue in the grounds, then a film beneath the stars'], 'cuisine', true) -%}
-{%- set C_FOIX = ('Foix', 'Foix and its castle', ['The pastry kitchen, at the elbow of the pastry chef', 'Lunch in the old town of Foix, then the castle above its rooftops', 'A tasting of the region’s wines, then dinner in the village of Les Cabannes'], 'mountains', true) -%}
-{%- set C_CHINER = ('Le marché', 'Market day, and the kitchen', ['Mirepoix on market day, beneath its medieval arcades, then the brocantes', 'Back from Mirepoix, a cooking class with the château’s chefs, from the morning’s market', 'Dinner in the village of Les Cabannes'], 'brocante', true) -%}
-{%- set C_VALLEE = ('La vallée', 'The valley, and the last night', ['Into the vast cave at Lombrives, then lunch in Ax-les-Thermes', 'An afternoon of chocolate-making in the pastry kitchen', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
+{%- set C_FOIX = ('Foix', 'Foix and its castle', ['The pastry kitchen, at the elbow of the pastry chef', 'Lunch at a favourite table in Foix’s old town, then the castle', 'A tasting of the region’s wines in Le Bar', 'Dinner at Maison Beaucoup, in a nineteenth-century presbytery in the village'], 'mountains', true) -%}
+{%- set C_CHINER = ('Le marché', 'Market day, and the kitchen', ['Mirepoix on market day, beneath its medieval arcades, then the brocantes', 'Back from Mirepoix, a cooking class with the château’s chefs, from the morning’s market', 'Dinner at La Maison Lacube, a farming family’s table on the square'], 'brocante', true) -%}
+{%- set C_VALLEE = ('La vallée', 'The valley, and the last night', ['Into the vast cave at Lombrives, then lunch at a favourite table in Ax', 'An afternoon of chocolate-making in the pastry kitchen', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
 {#- Seven Starry Nights, and any seven (a Saturday start: Mirepoix falls on the Monday). Day five's evening is a
-    dinner by candlelight; on the 2027 dates it is 14 July, and becomes the Bastille Day dinner and party. -#}
-{%- set S_CHATEAU = ('Le château', 'The château', ['Morning yoga, then the château and its restoration, room by room', 'The pastry kitchen with the pastry chef, or the afternoon to yourself', 'A tasting of the region’s wines, then dinner in the village of Les Cabannes'], 'key', true) -%}
+    dinner of several courses by candlelight; on the 2027 dates it is 14 July, and becomes the Bastille Day dinner and party. -#}
+{%- set S_CHATEAU = ('Le château', 'The château', ['Morning yoga, then the château and its restoration, room by room', 'The pastry kitchen with the pastry chef, or the afternoon to yourself', 'A tasting of the region’s wines in Le Bar', 'Dinner at Maison Beaucoup, in a nineteenth-century presbytery in the village'], 'key', true) -%}
 {%- set S_CHINER = ('Chiner', 'Market day and the brocantes', ['Mirepoix on market day, beneath its medieval arcades, then the brocantes', 'The afternoon is yours', 'A barbecue in the grounds, then a film beneath the stars'], 'brocante', true) -%}
-{%- set S_RESTO = ('La restauration', 'The restoration', ['A morning beside the restorers, as the frescoes and painted beams return to the light', 'Down the river by canoe, or the afternoon to yourself', 'Dinner in the village of Les Cabannes'], 'restoration', true) -%}
-{%- set S_VALLEE = ('La vallée', 'The valley', ['Into the vast cave at Lombrives, then lunch in Ax-les-Thermes', 'The afternoon is yours', 'Dinner by candlelight at the château'], 'mountains', true) -%}
+{%- set S_RESTO = ('La restauration', 'The restoration', ['A morning beside the restorers, as the frescoes and painted beams return to the light', 'Down the river by canoe, or the afternoon to yourself', 'Dinner at La Maison Lacube, a farming family’s table on the square'], 'restoration', true) -%}
+{%- set S_VALLEE = ('La vallée', 'The valley', ['Into the vast cave at Lombrives, then lunch at a favourite table in Ax', 'The afternoon is yours', 'Several courses by candlelight, from the château’s kitchen garden'], 'mountains', true) -%}
 {%- set S_CUISINE = ('En cuisine', 'The kitchen', ['A cooking class with the château’s chefs', 'Chocolate-making, or the afternoon to yourself', 'Supper of everything you made, then games at the table'], 'cuisine', true) -%}
-{%- set S_FOIX = ('Foix', 'Foix, and the last night', ['The castle at Foix, and lunch in the old town below it', 'The afternoon is yours', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
+{%- set S_FOIX = ('Foix', 'Foix, and the last night', ['The castle at Foix, then lunch at a favourite table below it', 'The afternoon is yours', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
 {#- Antique & French Finds, and any three nights (a Saturday start: the vide-greniers are out on the Sunday) -#}
-{%- set F_ARRIVE = ('L’arrivée', 'Arrival', ['Collected at midday from the Grand Hôtel de l’Opéra, Toulouse, and driven into the Pyrénées, to luncheon in the garden', 'The château through its antiques, and the stories behind them', 'The afternoon is yours', '<em lang="fr">L’apéritif</em> as the mountains turn blue, then dinner by candlelight'], 'chateau', true) -%}
+{%- set F_ARRIVE = ('L’arrivée', 'Arrival', ['Collected at midday from the Grand Hôtel de l’Opéra, Toulouse, and driven into the Pyrénées, to luncheon in the garden', 'The château through its antiques, and the stories behind them', 'The afternoon is yours', '<em lang="fr">L’apéritif</em> as the mountains turn blue, then several courses by candlelight'], 'chateau', true) -%}
 {%- set F_CHINER = ('Chiner', 'The brocantes', ['Out early to the brocantes and the dealers, while the best pieces are still on the tables', 'The art of the find, and how to bargain in French', 'The afternoon is yours', 'Supper, with the day’s finds laid out on the table'], 'brocante', true) -%}
-{%- set F_FOIX = ('Foix', 'Foix, and the last night', ['A village <em lang="fr">vide-grenier</em>, where whole attics come out onto the street', 'Lunch in Foix, then a cooking class or the afternoon to yourself', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
+{%- set F_FOIX = ('Foix', 'Foix, and the last night', ['A village <em lang="fr">vide-grenier</em>, where whole attics come out onto the street', 'Lunch at a favourite table in Foix, then a cooking class or the afternoon to yourself', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
 {#- Four summer nights with the outings (the private stay, a Friday start: Mirepoix falls on the Monday) -#}
-{%- set P_CHATEAU = ('Le château', 'The château', ['Morning yoga, then the château and its restoration, room by room', 'A cooking class with the château’s chefs, or the afternoon to yourself', 'A tasting of the region’s wines, then dinner by candlelight'], 'key', true) -%}
-{%- set P_VALLEE = ('La vallée', 'The valley', ['The castle at Foix, and lunch in the old town below it', 'Down the river by canoe, or the afternoon to yourself', 'A barbecue in the grounds, then a film beneath the stars'], 'mountains', true) -%}
+{%- set P_CHATEAU = ('Le château', 'The château', ['Morning yoga, then the château and its restoration, room by room', 'A cooking class with the château’s chefs, or the afternoon to yourself', 'A tasting of the region’s wines, then several courses by candlelight'], 'key', true) -%}
+{%- set P_VALLEE = ('La vallée', 'The valley', ['The castle at Foix, then lunch at a favourite table below it', 'Down the river by canoe, or the afternoon to yourself', 'A barbecue in the grounds, then a film beneath the stars'], 'mountains', true) -%}
 {%- set P_LAST = ('Chiner', 'Market day, and the last night', ['Mirepoix on market day, beneath its medieval arcades, then the brocantes', 'The afternoon is yours', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
 {#- THE FOUR NIGHTS, spent at the house -#}
-{%- set H_ARRIVE = ('L’arrivée', 'Arrival', ['Arrive in the afternoon, to a welcome glass', 'The afternoon to settle in, and to wander the château and its grounds', '<em lang="fr">L’apéritif</em> as the mountains turn blue, then the welcome dinner by candlelight'], 'chateau', true) -%}
-{%- set H_TOUR = ('Le château', 'The château', ['Morning yoga, then the château and its restoration, room by room', 'The pastry kitchen with the pastry chef, or the afternoon to yourself', 'A tasting of the region’s wines, then dinner by candlelight'], 'key', true) -%}
-{%- set H_SESS = ('Le thème', 'The retreat’s theme', ['The morning given to the retreat’s own theme', 'A cooking class with the château’s chefs, or the afternoon to yourself', 'Dinner by candlelight, then a film'], 'atelier', true) -%}
+{%- set H_ARRIVE = ('L’arrivée', 'Arrival', ['Arrive in the afternoon, to a welcome glass', 'The afternoon to settle in, and to wander the château and its grounds', '<em lang="fr">L’apéritif</em> as the mountains turn blue, then several courses by candlelight'], 'chateau', true) -%}
+{%- set H_TOUR = ('Le château', 'The château', ['Morning yoga, then the château and its restoration, room by room', 'The pastry kitchen with the pastry chef, or the afternoon to yourself', 'A tasting of the region’s wines, then several courses by candlelight'], 'key', true) -%}
+{%- set H_SESS = ('Le thème', 'The retreat’s theme', ['The morning given to the retreat’s own theme', 'A cooking class with the château’s chefs, or the afternoon to yourself', 'Several courses by candlelight, then a film'], 'atelier', true) -%}
 {%- set H_LAST = ('La fête', 'The last night', ['A last morning on the retreat’s theme', 'The afternoon is yours', 'The farewell banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
 {%- set H_DEPART = ('Le départ', 'Departure', ['A last, unhurried breakfast, and the journey home'], 'depart', false) -%}
 {#- Noël at Gudanes: four December nights at the house, no outings (owner, 27 Oct: no vans in winter), nothing outdoors
     after the light goes. Day three is the gingerbread château. The grounds are on the last day's afternoon. -#}
-{%- set N_ARRIVE = ('L’arrivée', 'Arrival', ['Arrive in the afternoon, to a welcome glass by the fire', 'The afternoon to settle in, with the château dressed for Christmas', '<em lang="fr">L’apéritif</em>, then the welcome dinner by candlelight'], 'chateau', true) -%}
-{%- set N_CHATEAU = ('Le château', 'The château', ['The château and its restoration, room by room', 'Christmas baking with the pastry chef', 'The afternoon is yours', 'Dinner by candlelight'], 'key', true) -%}
+{%- set N_ARRIVE = ('L’arrivée', 'Arrival', ['Arrive in the afternoon, to a welcome glass by the fire', 'The afternoon to settle in, with the château dressed for Christmas', '<em lang="fr">L’apéritif</em>, then several courses by candlelight'], 'chateau', true) -%}
+{%- set N_CHATEAU = ('Le château', 'The château', ['The château and its restoration, room by room', 'Christmas baking with the pastry chef', 'The afternoon is yours', 'Several courses by candlelight'], 'key', true) -%}
 {%- set N_EPICES = ('Le pain d’épices', 'The gingerbread château', ['The gingerbread château, built with the pastry chef', 'The afternoon is yours', 'A tasting of the region’s wines by the fire, then a Christmas film'], 'cuisine', true) -%}
 {%- set N_FETE = ('La fête', 'The last night', ['The grounds, <em lang="fr">la Bibliothèque</em>, or a hand in dressing the tree', 'Chocolate-making with the chefs', 'The Christmas banquet in the Salon de Musique, then dancing'], 'candelabra', true) -%}
 {%- set N_DEPART = ('Le départ', 'Departure', ['A last, unhurried breakfast, and the journey home'], 'depart', false) -%}

@@ -37,6 +37,8 @@ import re
 from _harness import Suite, clients, db, flashes
 import _harness
 from test_receipts_from_a_phone import real_pdf
+import secrets
+from PIL import Image, ImageDraw
 
 m = _harness.m
 BOX = "zzinvoices@example.invalid"
@@ -75,19 +77,24 @@ class FakeGraph:
         self.patched = []
         self.fail_message = set()
         self.refuse_patch = False
+        self.flags = {}           # message id -> Outlook's flagStatus
+        self.flag_calls = []
         self.last_error = None
 
     def add(self, box, mid, subject, sender, *, html=None, text=None, files=(), headers=(),
-            when="2026-12-01T09:00:00Z", internet_id=None):
+            when="2026-12-01T09:00:00Z", internet_id=None, inline=False):
         self.boxes[box].append({
             "id": mid, "internetMessageId": internet_id or f"<{mid}@example.invalid>",
             "receivedDateTime": when, "subject": subject,
             "from": {"emailAddress": {"address": sender, "name": sender.split("@")[0]}},
-            "hasAttachments": bool(files),
+            # Microsoft says an email has no attachments when every file in
+            # it is inline -- as every photo from iPhone Mail is.
+            "hasAttachments": bool(files) and not inline,
             "internetMessageHeaders": [{"name": k, "value": v} for k, v in headers],
             "_body": {"contentType": "html" if html else "text", "content": html or text or ""},
             "_files": [{"@odata.type": "#microsoft.graph.fileAttachment", "id": f"a{i}",
-                        "name": name, "contentType": ctype, "size": len(data), "isInline": False}
+                        "name": name, "contentType": ctype, "size": len(data),
+                        "isInline": inline}
                        for i, (name, ctype, data) in enumerate(files)],
         })
         for i, (_name, _ctype, data) in enumerate(files):
@@ -117,6 +124,8 @@ class FakeGraph:
                 self.last_error = "Microsoft said 503"
                 return None
             msg = self._msg(hit.group(1), hit.group(2))
+            if "internetMessageHeaders" in params.get("$select", ""):
+                return {k: v for k, v in msg.items() if not k.startswith("_")} if msg else None
             if "categories" in params.get("$select", ""):
                 return {"categories": self.categories.get(hit.group(2), [])}
             return {"body": msg["_body"], "toRecipients": [{"emailAddress": {"address": hit.group(1)}}],
@@ -142,6 +151,10 @@ class FakeGraph:
         if hit and method == "PATCH":
             if self.refuse_patch:
                 return 403, None, "Access is denied (403)"
+            if "flag" in body:
+                self.flags[hit.group(2)] = body["flag"]["flagStatus"]
+                self.flag_calls.append(hit.group(2))
+                return 200, {}, None
             self.categories[hit.group(2)] = body["categories"]
             self.patched.append(hit.group(2))
             return 200, {}, None
@@ -315,6 +328,36 @@ def run():
     s.check("a plain-text email is drawn too",
             "Montant : 89,90" in pdf_text(m.email_to_pdf({"subject": "Facture"},
                                                           text="Bonjour,\n\nMontant : 89,90 €")))
+    # A table can break between its rows but never inside one, and one email
+    # on 11 Dec had a layout cell taller than a page: the PDF would not draw,
+    # and the inbox reader stopped on that email every hour.
+    terms = " ".join(f"Clause {i} of the terms, which go on and on." for i in range(400))
+    tall = "".join(f"<tr><td>Item {i}</td><td>{terms if i == 3 else 'Total 12,00 EUR'}</td></tr>"
+                   for i in range(6))
+    try:
+        pdf = m.email_to_pdf({"from": "x@example.invalid", "subject": "Conditions"},
+                             html=f"<table>{tall}</table>")
+        lines = pdf_text(pdf).splitlines()
+        flat = " ".join(" ".join(lines).split())
+    except Exception as e:
+        lines, flat = [], f"{type(e).__name__}: {str(e)[:200]}"
+    s.check("an email with a table cell taller than a page is still drawn, every word kept",
+            "Clause 0 of the terms" in flat and "Clause 399 of the terms" in flat,
+            detail=flat[:200])
+    # On one line, as a row puts them: laid out one after the other they
+    # would read the same once the lines are run together.
+    s.check("and the rows either side of it stay rows, each figure beside its label",
+            all(any(f"Item {i}" in ln and "Total 12,00 EUR" in ln for ln in lines) for i in (2, 5)),
+            detail=" | ".join(ln for ln in lines if "Item" in ln)[:200])
+    try:
+        flat = " ".join(pdf_text(m.email_to_pdf(
+            {"from": "x@example.invalid", "subject": "To everyone",
+             "to": ", ".join(f"guest{i}@example.invalid" for i in range(900))},
+            text="Facture 12,00 €")).split())
+    except Exception as e:
+        flat = f"{type(e).__name__}: {str(e)[:200]}"
+    s.check("and so is one sent to more people than fit on a page",
+            "guest899@example.invalid" in flat and "Facture 12,00" in flat, detail=flat[:200])
 
     # ------------------------------------------------------------------
     s.section("Reading an inbox")
@@ -545,6 +588,146 @@ def run():
             detail=str(dict(seen("m-flaky"))))
     g.fail_message.clear()
 
+    s.section("An email the reader trips on")
+    g.add(BOX, "m-trips", "Facture FA-122", "compta@bricomarche.example.invalid",
+          text="Facture 14,00 €", when="2026-12-03T09:00:00Z")
+    g.add(BOX, "m-past-it", "Facture FA-123", "compta@bricomarche.example.invalid",
+          text="Facture 15,00 €", when="2026-12-03T10:00:00Z")
+    real_draw, real_note, noted = m.email_to_pdf, m.note_site_error, []
+
+    def trips(meta, html=None, text=None):
+        if "FA-122" in (meta.get("subject") or ""):
+            raise RuntimeError("drawn too tall for a page")
+        return real_draw(meta, html=html, text=text)
+    m.email_to_pdf = trips
+    m.note_site_error = lambda kind, place, exc: noted.append((place, str(exc)))
+    first = None
+    try:
+        for i in range(3):
+            with Inboxes(g, sorter):
+                try:
+                    run_job()
+                except Exception:
+                    pass
+            if i == 0:
+                first = seen("m-trips")
+    finally:
+        m.email_to_pdf, m.note_site_error = real_draw, real_note
+    s.check("an email the reader trips on is tried again next time, like one Microsoft would not give",
+            first is not None and first["outcome"] == "failed" and first["tries"] == 1
+            and "drawn too tall" in (first["error"] or ""),
+            detail=str(dict(first)) if first else "never written down")
+    later = seen("m-trips")
+    s.check("and after three tries it is written down as not read, and the inbox read on past it",
+            later is not None and later["error"] is None
+            and "not read after 3 tries" in (later["why"] or "")
+            and "drawn too tall" in (later["why"] or "")
+            and seen("m-past-it") is not None and seen("m-past-it")["outcome"] == "read",
+            detail=str(dict(later)) if later else "never written down")
+    s.check("and each time it is written on Site errors, so the fault is seen",
+            len(noted) == 3 and all("drawn too tall" in e for _p, e in noted), detail=str(noted))
+
+    s.section("Photographs sent from a phone")
+    # iPhone Mail sends every photograph inline, and Microsoft then says the
+    # email has no attachments: on 11 Dec four photographed receipts were
+    # passed over as a blank email.
+
+    def snapshot():
+        img = Image.new("RGB", (900, 1200), (240, 238, 230))
+        img.paste(Image.effect_noise((700, 500), 60).convert("RGB"), (100, 300))
+        ImageDraw.Draw(img).text((120, 120), f"zz {secrets.token_hex(8)}", fill=(0, 0, 0))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=92)
+        return out.getvalue()
+    shots = [snapshot() for _ in range(3)]
+    s.check("(the test's photographs are as big as a phone's)",
+            all(len(b) > m.RECEIPT_MAIL_INLINE_PHOTO_MIN for b in shots),
+            detail=str([len(b) for b in shots]))
+    logo = io.BytesIO()
+    Image.new("RGB", (120, 40), (20, 60, 120)).save(logo, "PNG")
+    g.add(BOX, "m-iphone", "", "owner.zzinv@example.invalid", text="\n\n\nSent from my iPhone",
+          files=[(f"IMG_{i}.JPG", "image/jpeg", b) for i, b in enumerate(shots[:2])],
+          inline=True, when="2026-12-04T09:00:00Z")
+    g.add(BOX, "m-signed", "Votre facture 77", "boutique@example.invalid",
+          html="<p>Merci de votre visite. Total 30,00 €</p>",
+          files=[("logo.png", "image/png", logo.getvalue())], inline=True,
+          when="2026-12-04T09:10:00Z")
+    g.add(BOX, "m-hero", "Les nouveautés de Noël", "news@linge.example.invalid",
+          html="<p>" + "Découvrez nos nouvelles collections de linge pour la maison. " * 12 + "</p>",
+          files=[("hero.jpg", "image/jpeg", shots[2])], inline=True,
+          when="2026-12-04T09:20:00Z")
+    asked = {}
+
+    def asking(subject, sender, text, files):
+        asked[sender] = [f["name"] for f in files]
+        return sorter(subject, sender, text, files)
+    with Inboxes(g, asking):
+        try:
+            run_job()
+        except Exception as e:
+            s.check("the inbox is read", False, detail=f"{type(e).__name__}: {e}")
+    row = seen("m-iphone")
+    s.check("a phone's photographs are taken in, though Microsoft says nothing is attached",
+            row is not None and row["outcome"] == "read" and row["documents"] == 2
+            and len(snaps_of("m-iphone")) == 2,
+            detail=str(dict(row)) if row else "never looked at")
+    s.check("without asking the sorter, which is told names and never sees a picture",
+            not any("owner.zzinv" in k for k in asked), detail=str(asked))
+    s.check("a logo set in an invoice's words is not taken for a receipt",
+            len(snaps_of("m-signed")) == 1 and any("boutique" in k and v == [] for k, v in asked.items()),
+            detail=f"{len(snaps_of('m-signed'))} taken in; asked {asked}")
+    s.check("a big picture in a wordy email is shown to the sorter, and the sorter decides",
+            any("news@linge" in k and v == ["hero.jpg"] for k, v in asked.items())
+            and seen("m-hero")["outcome"] == "not_a_bill" and not snaps_of("m-hero"),
+            detail=str(asked))
+    s.check("next to no words is a phone's sign-off, or a line of the sender's own",
+            m.receipt_mail_wordless("\n\nSent from my iPhone")
+            and m.receipt_mail_wordless(
+                "Les reçus de ce matin, pour la comptabilité : merci beaucoup\n\nEnvoyé de mon iPhone")
+            and not m.receipt_mail_wordless("Découvrez nos nouvelles collections. " * 4))
+    s.check("and the sorter is told so for photographs that come with a few words",
+            "Photographs sent with a few words" in m.RECEIPT_MAIL_TRIAGE_SYSTEM)
+
+    s.section("Looking at one email again")
+    passed = [snapshot() for _ in range(2)]
+    g.add(BOX, "m-passed", "", "owner.zzinv@example.invalid", text="Sent from my iPhone",
+          files=[(f"IMG_9{i}.JPG", "image/jpeg", b) for i, b in enumerate(passed)],
+          inline=True, when="2026-12-04T10:00:00Z")
+    # As the reader before 11 Dec wrote it down: a blank email.
+    conn = db()
+    m._receipt_mail_seen(conn, BOX, g._msg(BOX, "m-passed"), "not_a_bill", "a blank email")
+    conn.commit()
+    conn.close()
+    with Inboxes(g, sorter):
+        page = oc.get("/admin/receipts/inbox").get_data(as_text=True)
+    s.check("an email passed over can be looked at again from its row",
+            'value="m-passed"' in page and "Look at it again" in page)
+    s.check("but not one taken in, which would be taken in twice, nor a guest's",
+            'value="m-iphone"' not in page and 'value="m-guest"' not in page)
+    with Inboxes(g, sorter):
+        r = oc.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-passed"}, follow_redirects=True)
+    row = seen("m-passed")
+    s.check("looked at again, its photographs are taken in",
+            row["outcome"] == "read" and row["documents"] == 2 and len(snaps_of("m-passed")) == 2
+            and any("Taken in: 2 documents" in f for f in flashes(r)),
+            detail=f"{dict(row)} {flashes(r)}")
+    with Inboxes(g, sorter):
+        r = oc.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-passed"}, follow_redirects=True)
+    s.check("and asked again, it is refused rather than taken in twice",
+            len(snaps_of("m-passed")) == 2 and any("cannot be looked at again" in f for f in flashes(r)),
+            detail=str(flashes(r)))
+    with Inboxes(g, sorter) as ib:
+        r = oc.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-guest"}, follow_redirects=True)
+    s.check("a guest's email is never looked at again, nor sent to be sorted",
+            seen("m-guest")["outcome"] == "guest" and not ib.sorted
+            and any("cannot be looked at again" in f for f in flashes(r)), detail=str(flashes(r)))
+    s.check("which is not staff's",
+            ec.post("/admin/receipts/inbox/again",
+                    data={"mailbox": BOX, "message_id": "m-passed"}).status_code in (302, 403))
+
     # ------------------------------------------------------------------
     s.section("Tagged green only when it is in Pennylane, then filed")
     with Inboxes(g, sorter):
@@ -586,6 +769,61 @@ def run():
             refused and "Mail.ReadWrite" in refused and not seen("m-order")["tagged_at"],
             detail=str(refused))
     g.refuse_patch = False
+
+    s.section("Flagged in Outlook, never written about")
+    # The owner, 11 Dec: the invoice is already there in the inbox, so a
+    # letter about it is one email too many -- "use flags".
+    conn = db()
+    conn.execute("UPDATE receipt_snaps SET read_at = ?, vendor = NULL, total = NULL, "
+                 "spent_on = NULL, set_aside_at = NULL WHERE mail_box = ? AND mail_id = ?",
+                 (m.datetime.now(m.timezone.utc).isoformat(), BOX, "m-passed"))
+    conn.execute("UPDATE receipt_mail_seen SET flagged_at = NULL WHERE mailbox = ?", (BOX,))
+    conn.commit()
+    passed_ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM receipt_snaps WHERE mail_box = ? AND mail_id = ?", (BOX, "m-passed"))]
+    conn.close()
+    g.flags.clear()
+    g.flag_calls.clear()
+    g.flags["m-supplier"] = "flagged"      # the owner's own flag, on an email in Pennylane
+    with Inboxes(g, sorter):
+        flagged, unflagged, refused = m.receipt_mail_flags("zz-token")
+    s.check("an emailed invoice that cannot be read has its own email flagged in Outlook",
+            g.flags.get("m-passed") == "flagged" and seen("m-passed")["flagged_at"]
+            and refused is None, detail=f"{g.flags} {refused}")
+    page = oc.get(f"/admin/receipts/{passed_ids[0]}").get_data(as_text=True)
+    s.check("and its page says so", "Its email is flagged in Outlook" in page)
+    s.check("an email whose invoice is in Pennylane is not flagged, and the owner's own "
+            "flag on it is left alone",
+            "m-supplier" not in g.flag_calls and g.flags["m-supplier"] == "flagged",
+            detail=str(g.flag_calls))
+    letters, real_send = [], m.send_email
+    m.send_email = lambda *a, **k: letters.append(a) or True
+    try:
+        conn = db()
+        steps = [m.receipt_next_step(conn, conn.execute(
+            "SELECT * FROM receipt_snaps WHERE id = ?", (sid,)).fetchone()) for sid in passed_ids]
+        conn.close()
+        for sid in passed_ids:
+            m._receipt_email_step(sid)
+    finally:
+        m.send_email = real_send
+    s.check("and nothing is ever written to accounts about it",
+            not letters and not any(st in ("email", "pdf") for st in steps),
+            detail=f"{steps} {letters}")
+    before = list(g.flag_calls)
+    with Inboxes(g, sorter):
+        m.receipt_mail_flags("zz-token")
+    s.check("flagged once, not again every hour", g.flag_calls == before, detail=str(g.flag_calls))
+    conn = db()
+    conn.execute("UPDATE receipt_snaps SET set_aside_at = ? WHERE mail_box = ? AND mail_id = ?",
+                 (m.datetime.now(m.timezone.utc).isoformat(), BOX, "m-passed"))
+    conn.commit()
+    conn.close()
+    with Inboxes(g, sorter):
+        flagged, unflagged, refused = m.receipt_mail_flags("zz-token")
+    s.check("once nothing in it needs the owner, the flag comes off by itself",
+            g.flags.get("m-passed") == "notFlagged" and not seen("m-passed")["flagged_at"]
+            and unflagged >= 1, detail=f"{g.flags.get('m-passed')} {unflagged}")
 
     # ------------------------------------------------------------------
     s.section("The owner's pages")

@@ -335,6 +335,66 @@
 {%- elif kind == 'mountains' %}
   <path d="M2 80l20-34 10 14 16-30 16 26 8-10 22 34"/><path d="M42 40l6-10 6 10M18 54l4-8 4 6" opacity=".6"/>
   <path d="M2 88q23-5 46 0t46 0" opacity=".5"/>
+{#- 9 Dec 2026 (owner, Cuisine du Terroir): the kitchen garden: herbs and a salad, for Le potager in the larder. -#}
+{%- elif kind == 'herbs' %}
+  <path d="M48 84L44 50M48 84V44M48 84L53 50M48 84L39 57M48 84L58 57"/>
+  <path d="M44 50q-9-4-8-14q8 5 8 14zM48 44q-5-9 0-18q5 9 0 18zM53 50q9-4 8-14q-8 5-8 14zM39 57q-10-1-13-10q10 1 13 10zM58 57q10-1 13-10q-10 1-13 10z"/>
+  <path d="M45 64q-6-2-8-8M51 62q6-2 8-8" opacity=".6"/>
+  <path d="M42 72q6 3 12 0" /><path d="M48 73q-9 3-7 10M48 73q9 3 7 10" opacity=".8"/>
+  <circle cx="75" cy="74" r="6"/><path d="M75 80v6" opacity=".7"/><path d="M75 68q-4-8-11-8M75 68q2-9 9-10M75 68v-9" opacity=".8"/>
+  <circle cx="22" cy="76" r="4.5" opacity=".85"/><path d="M22 80.5v4" opacity=".6"/><path d="M22 71.5q-3-6-8-6M22 71.5q2-6 7-7" opacity=".7"/>
+  <path d="M10 88h76" opacity=".45"/>
+{#- 9 Dec 2026 (owner, Cuisine du Terroir): a trout, for the farm beside the château, in the larder. -#}
+{%- elif kind == 'trout' %}
+  <path d="M12 50Q24 36 46 36Q66 36 76 48L88 38L86 50L88 62L76 52Q66 64 46 64Q24 64 12 50Z"/>
+  <circle cx="22" cy="47" r="1.6"/><path d="M12 50h5" opacity=".6"/>
+  <path d="M30 40q-4 10 0 20" opacity=".7"/>
+  <path d="M32 51Q50 54 72 50" opacity=".45"/>
+  <path d="M42 36q6-8 15-1" opacity=".85"/><path d="M47 64q4 7 11 1" opacity=".85"/>
+  <circle cx="40" cy="44" r=".9" opacity=".7"/><circle cx="48" cy="41.5" r=".9" opacity=".7"/><circle cx="55" cy="45" r=".9" opacity=".7"/><circle cx="62" cy="42.5" r=".9" opacity=".7"/><circle cx="51" cy="48" r=".9" opacity=".7"/><circle cx="66" cy="47" r=".9" opacity=".7"/>
+  <path d="M10 78q8-3 16 0t16 0 16 0 16 0 16 0" opacity=".45"/><path d="M22 84q8-3 16 0t16 0 16 0" opacity=".3"/>
+{#- 9 Dec 2026 (owner, Cuisine du Terroir): a saucisse de Toulouse coiled on its skewers, for the larder. -#}
+{%- elif kind == 'coil' %}
+  <path d="M56.2 52.0 L56.3 52.6 L56.3 53.3 L56.3 54.0 L56.1 54.6 L55.9 55.3 L55.6 56.0 L55.2 56.6 L54.7 57.2 L54.1 57.8 L53.4 58.4 L52.6 58.9 L51.8 59.3 L50.9 59.7 L49.9 60.0 L48.9 60.2 L47.9 60.4 L46.8 60.4 L45.7 60.4 L44.6 60.3 L43.5 60.1 L42.5 59.9 L41.4 59.5 L40.4 59.0 L39.4 58.5 L38.5 57.9 L37.7 57.2 L36.9 56.4 L36.3 55.6 L35.7 54.7 L35.3 53.8 L35.0 52.8 L34.8 51.8 L34.7 50.8 L34.8 49.7 L35.0 48.7 L35.3 47.7 L35.8 46.6 L36.4 45.7 L37.1 44.7 L38.0 43.8 L39.0 43.0 L40.1 42.3 L41.3 41.6 L42.6 41.0 L43.9 40.5 L45.4 40.1 L46.9 39.9 L48.4 39.7 L50.0 39.7 L51.6 39.8 L53.1 40.0 L54.7 40.3 L56.2 40.8 L57.7 41.4 L59.1 42.1 L60.4 42.9 L61.6 43.8 L62.7 44.9 L63.7 46.0 L64.5 47.2 L65.2 48.4 L65.7 49.7 L66.1 51.1 L66.2 52.5 L66.2 53.9 L66.1 55.4 L65.7 56.8 L65.2 58.2 L64.4 59.5 L63.5 60.8 L62.5 62.0 L61.2 63.2 L59.8 64.2 L58.3 65.2 L56.7 66.0 L54.9 66.8 L53.0 67.3 L51.1 67.8 L49.1 68.1 L47.1 68.2 L45.0 68.2 L42.9 68.0 L40.9 67.6 L38.9 67.1 L36.9 66.4 L35.1 65.6 L33.3 64.6 L31.7 63.5 L30.2 62.3 L28.8 60.9 L27.6 59.5 L26.6 57.9 L25.9 56.3 L25.3 54.6 L24.9 52.8 L24.7 51.0 L24.8 49.2 L25.1 47.4 L25.7 45.6 L26.5 43.9 L27.4 42.2 L28.7 40.6 L30.1 39.1 L31.7 37.7 L33.5 36.4 L35.4 35.3 L37.6 34.3 L39.8 33.4 L42.1 32.8 L44.6 32.3 L47.1 32.0 L49.6 31.9 L52.2 32.0 L54.7 32.3 L57.2 32.8 L59.7 33.5 L62.0 34.4 L64.3 35.5 L66.4 36.7 L68.4 38.1 L70.2 39.7 L71.7 41.4 L73.1 43.2 L74.3 45.1 L75.1 47.2 L75.8 49.3 L76.1 51.4 L76.2 53.6 L76.1 55.8 L75.6 57.9 L74.9 60.1 L73.8 62.2 L72.6 64.2 L71.0 66.1 L69.3 67.9 L67.3 69.5 L65.0 71.0 L62.6 72.3 L60.1 73.5 L57.3 74.4"/><path d="M49.8 52.0 L49.9 52.2 L50.1 52.3 L50.2 52.5 L50.2 52.7 L50.3 53.0 L50.3 53.2 L50.2 53.4 L50.2 53.7 L50.0 53.9 L49.9 54.2 L49.6 54.4 L49.4 54.7 L49.1 54.9 L48.7 55.1 L48.4 55.2 L48.0 55.4 L47.5 55.5 L47.1 55.5 L46.6 55.6 L46.1 55.5 L45.5 55.5 L45.0 55.4 L44.5 55.2 L44.0 55.0 L43.5 54.8 L43.1 54.5 L42.6 54.2 L42.2 53.8 L41.9 53.4 L41.6 52.9 L41.4 52.4 L41.2 51.9 L41.1 51.4 L41.0 50.8 L41.1 50.2 L41.2 49.7 L41.4 49.1 L41.6 48.5 L42.0 48.0 L42.4 47.4 L42.9 46.9 L43.5 46.5 L44.1 46.0 L44.9 45.7 L45.6 45.3 L46.5 45.1 L47.3 44.9 L48.3 44.7 L49.2 44.6 L50.1 44.7 L51.1 44.7 L52.1 44.9 L53.0 45.1 L54.0 45.5 L54.9 45.9 L55.7 46.3 L56.5 46.9 L57.3 47.5 L57.9 48.2 L58.5 48.9 L59.0 49.7 L59.4 50.6 L59.7 51.4 L59.8 52.3 L59.9 53.3 L59.8 54.2 L59.7 55.1 L59.3 56.1 L58.9 57.0 L58.4 57.9 L57.7 58.7 L56.9 59.5 L56.0 60.3 L55.0 60.9 L53.9 61.5 L52.7 62.1 L51.5 62.5 L50.1 62.8 L48.8 63.1 L47.4 63.2 L45.9 63.2 L44.5 63.1 L43.0 62.9 L41.6 62.6 L40.2 62.1 L38.9 61.6 L37.6 60.9 L36.4 60.2 L35.3 59.3 L34.3 58.4 L33.4 57.3 L32.7 56.2 L32.1 55.1 L31.6 53.8 L31.3 52.6 L31.1 51.3 L31.2 50.0 L31.3 48.7 L31.7 47.4 L32.2 46.1 L32.9 44.8 L33.8 43.6 L34.8 42.5 L35.9 41.4 L37.2 40.5 L38.7 39.6 L40.2 38.8 L41.9 38.2 L43.6 37.6 L45.4 37.2 L47.3 37.0 L49.2 36.9 L51.1 36.9 L53.1 37.1 L55.0 37.5 L56.9 38.0 L58.7 38.6 L60.4 39.4 L62.0 40.3 L63.6 41.4 L64.9 42.6 L66.2 43.9 L67.3 45.3 L68.2 46.7 L68.9 48.3 L69.4 49.9 L69.7 51.5 L69.9 53.2 L69.8 54.9 L69.4 56.6 L68.9 58.3 L68.1 59.9 L67.2 61.5 L66.0 63.0 L64.6 64.4 L63.1 65.7 L61.4 66.9 L59.5 68.0 L57.5 68.9 L55.4 69.7" opacity=".85"/><path d="M57.3 74.4 Q60.3 72.0 55.4 69.7 M56.2 52.0 Q46.0 50.0 49.8 52.0"/>
+  <path d="M18 30L78 74M78 30L18 74" opacity=".55"/><circle cx="18" cy="30" r="1.5" opacity=".7"/><circle cx="78" cy="30" r="1.5" opacity=".7"/>
+  <path d="M10 86h76" opacity=".5"/><path d="M14 86q34 6 68 0" opacity=".3"/>
+{#- 9 Dec 2026 (owner, Cuisine du Terroir): a gâteau with three berries on its stand, for La pâtisserie in the larder. -#}
+{%- elif kind == 'gateau' %}
+  <path d="M30 74h36"/><path d="M48 74v8M38 86h20q-4-4-10-4t-10 4z"/>
+  <path d="M26 74q22 4 44 0" opacity=".55"/>
+  <path d="M30 72V54h36v18"/><path d="M30 63h36" opacity=".55"/>
+  <path d="M30 54q4-4 9 0t9 0 9 0 9 0" />
+  <path d="M30 72q4 3 9 0t9 0 9 0 9 0" opacity=".45"/>
+  <circle cx="40" cy="47" r="3.2"/><circle cx="48" cy="45" r="3.2"/><circle cx="56" cy="47" r="3.2"/>
+  <path d="M48 41.8q1-5 5-6" opacity=".8"/><path d="M53 35.8q4-1 5 3q-4 1-5-3z" opacity=".8"/>
+  <path d="M8 90h80" opacity=".45"/>
+{#- 9 Dec 2026 (owner, Cuisine du Terroir): strawberries and berries, for Les fruits rouges in the larder. -#}
+{%- elif kind == 'berries' %}
+  <path d="M30 42C18 42 16 54 22 64C26 71 30 76 32 78C35 75 41 70 44 62C48 52 43 42 30 42Z"/>
+  <path d="M23 43l3-6 3 5 3-6 3 6 4-4" opacity=".9"/><path d="M31 37v-6" opacity=".8"/>
+  <circle cx="27" cy="52" r=".8"/><circle cx="35" cy="51" r=".8"/><circle cx="30" cy="59" r=".8"/><circle cx="38" cy="60" r=".8"/><circle cx="26" cy="63" r=".8"/><circle cx="33" cy="68" r=".8"/>
+  <path d="M60 50C51 50 50 59 54 66C57 71 60 74 61 75C63 73 67 70 69 64C72 57 68 50 60 50Z"/>
+  <path d="M55 51l2-4 2 3 2-4 2 4 3-3" opacity=".9"/>
+  <circle cx="58" cy="58" r=".8"/><circle cx="64" cy="58" r=".8"/><circle cx="61" cy="65" r=".8"/>
+  <path d="M68 30q14-8 20 6q-14 8-20-6z"/><path d="M68 30q10 2 20 6" opacity=".55"/>
+  <circle cx="78" cy="58" r="3.4" opacity=".85"/><circle cx="83" cy="63" r="3.4" opacity=".85"/><circle cx="76" cy="65" r="3.4" opacity=".85"/><path d="M79 54q2-6 7-8" opacity=".7"/>
+  <path d="M8 84q40 8 80 0" opacity=".5"/>
+{#- 9 Dec 2026 (owner, Cuisine du Terroir): a honey pot and dipper, for Le miel in the larder. -#}
+{%- elif kind == 'honey' %}
+  <path d="M28 48h40v4H28z"/><path d="M30 48q18-11 36 0" opacity=".75"/>
+  <path d="M30 52v22q0 10 12 10h12q12 0 12-10V52"/>
+  <path d="M38 62h20v11H38z" opacity=".55"/><path d="M41 66h14M43 69h10" opacity=".4"/>
+  <path d="M64 42L82 22"/><path d="M58 47q-3-4 1-7q4-3 7 1q3 4-1 7q-4 3-7-1z"/><path d="M59 42l6 5M61 40l6 5" opacity=".6"/>
+  <path d="M16 26q4-6 10-2q-2 6-10 2z"/><path d="M20 24q-2-6 2-6q2 2-2 6M23 24q2-6 5-4q0 3-5 4" opacity=".8"/><path d="M28 28q8 5 16 1" stroke-dasharray="2 3" opacity=".6"/>
+  <path d="M10 88h76" opacity=".5"/>
+{#- 9 Dec 2026 (owner, Cuisine du Terroir): a cloche between knife and fork, for Maison Beaucoup on /whats-on. -#}
+{%- elif kind == 'cloche' %}
+  <path d="M14 70h68"/><path d="M18 74q30 7 60 0" opacity=".6"/>
+  <path d="M20 68a28 26 0 0156 0"/><circle cx="48" cy="38" r="3"/>
+  <path d="M30 60q2-10 10-14" opacity=".5"/>
+  <path d="M42 30q-3-4 0-8t0-8M54 30q-3-4 0-8" opacity=".4"/>
+  <path d="M8 44v34M5 44v8q3 4 6 0v-8" opacity=".85"/><path d="M88 44v34q-6-14 0-34" opacity=".85"/>
+  <path d="M10 86h76" opacity=".45"/>
 {%- endif %}
 </svg>
 {%- endmacro %}

@@ -157,6 +157,7 @@ SUITES = [
     "test_invoices_from_inboxes",
     "test_receipts_microsoft_check",
     "test_receipt_photo_check",
+    "test_receipt_live_camera",
     "test_receipt_bank_names",
     "test_receipt_photo_batch",
     "test_invoices_to_pay",
@@ -681,6 +682,7 @@ SUITES = [
     "test_lightbox_and_signatures",
     # 23 Nov 2026: a drawing beside every place on /whats-on, put in at the response (owner: "all the plain text is not good").
     "test_nearby_art",
+    "test_cuisine_terroir",
     # 9 November 2026: the photograph at the top of a page at the size it is shown.
     "test_hero_sizes",
     # 9 November 2026: each room's own words on its page, and its bathroom on the ground floor.
