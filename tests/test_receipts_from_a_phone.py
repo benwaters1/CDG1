@@ -579,6 +579,39 @@ def run():
                 not row["set_aside_at"] and not row["pl_covered_txn_id"],
                 detail=f"{row['set_aside_why']}")
 
+    # A line Pennylane asks no document for is never counted when the bank
+    # lines are read. Anthropic's, 11 Dec 2026: its invoice was on it all the
+    # same, and the receipt waited for it. Asked when a receipt could be it.
+    with Everything(reading={"receipts": [one("Anthropic", day(4), 55.55, kind="invoice")],
+                             "unreadable": False}) as ev:
+        bank_line("99000176", day(4), -55.55, "Card transaction of 55.55 EUR issued by Anthropic",
+                  needs=0)
+        ev.pl.matched["99000176"] = [{"id": 7001}]
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        row = snap(sid)
+        asked = len(ev.pl.asked("GET", r"/transactions/99000176/matched_invoices"))
+        s.check("a line Pennylane asks no document for is asked what is on it, and set aside by",
+                row["set_aside_at"] and row["pl_covered_txn_id"] == "99000176" and asked == 1,
+                detail=f"{row['set_aside_why']} asked {asked}")
+    with Everything(reading={"receipts": [one("Anthropic", day(5), 66.66, kind="invoice")],
+                             "unreadable": False}) as ev:
+        bank_line("99000178", day(5), -66.66, "Card transaction of 66.66 EUR issued by Anthropic",
+                  needs=0)
+        sid = send(anon, token, photo()).get_json()["id"]
+        work()
+        synced_now()
+        work()
+        row = snap(sid)
+        conn = db()
+        line = conn.execute("SELECT matched_count FROM pennylane_transactions WHERE id = '99000178'"
+                            ).fetchone()
+        conn.close()
+        s.check("one with nothing on it is not set aside, and is asked once, not every pass",
+                not row["set_aside_at"] and line["matched_count"] == 0
+                and len(ev.pl.asked("GET", r"/transactions/99000178/matched_invoices")) == 1,
+                detail=f"{row['set_aside_why']} {len(ev.pl.asked('GET', r'/transactions/99000178/matched_invoices'))}")
+
     # A refund from the shop, the same size and justified: money in, not it.
     with Everything(reading={"receipts": [one("Decathlon", day(6), 44.44)],
                              "unreadable": False}) as ev:

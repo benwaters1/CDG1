@@ -110661,10 +110661,39 @@ def receipt_covered_line(conn, snap):
     total and day alone is not enough to decide a receipt is not needed.
     Anthropic, 11 Dec 2026: every payment to it already carried its invoice in
     Pennylane, so the same invoice read from the inbox waited for a line it
-    could never have, and was flagged to the owner as having none."""
+    could never have, and was flagged to the owner as having none.
+
+    What is matched on a line is only asked of Pennylane, when the bank lines
+    are read, for those that want a document. One that does not -- its
+    document already there, or a supplier Pennylane is told needs none --
+    is asked here, the first time a receipt could be it and again only when
+    Pennylane has changed it: a handful of lines, not the six hundred."""
     for c in receipt_bank_candidates(conn, snap, covered=True):
         if c["named"] and c["outgoing"]:
             return c["row"]
+    for c in receipt_bank_candidates(conn, snap)[:3]:
+        t = c["row"]
+        if c["needs"] or not (c["named"] and c["outgoing"]):
+            continue
+        if t["matched_checked_at"] and (t["matched_seen_updated"] or "") == (t["updated_at"] or ""):
+            continue
+        if conn.execute("SELECT 1 FROM receipt_snaps WHERE bank_txn_id = ? LIMIT 1",
+                        (t["id"],)).fetchone():
+            continue
+        ok, payload = pennylane_paced("GET", f"/transactions/{t['id']}/matched_invoices",
+                                      params={"limit": 100})
+        if not ok:
+            # Asked again at the next read of the bank lines.
+            continue
+        found = len((payload or {}).get("items") or [])
+        conn.execute(
+            """UPDATE pennylane_transactions SET matched_count = ?, matched_seen_updated = ?,
+                      matched_checked_at = ? WHERE id = ?""",
+            (found, t["updated_at"] or "", datetime.now(timezone.utc).isoformat(), t["id"]))
+        conn.commit()
+        if found:
+            return conn.execute("SELECT * FROM pennylane_transactions WHERE id = ?",
+                                (t["id"],)).fetchone()
     return None
 
 
@@ -110720,16 +110749,17 @@ def _receipt_match_step(snap_id):
         if _receipt_paid_in_pennylane(snap):
             return
         conn = get_db()
-    choice, n = receipt_bank_choice(conn, snap)
+    candidates = receipt_bank_candidates(conn, snap)
+    choice, n = receipt_bank_choice(conn, snap, candidates)
     now = datetime.now(timezone.utc).isoformat()
-    # No line it could go on, but its own line is there, already justified in
-    # Pennylane by a document from elsewhere: there is nothing for it to add.
-    # Set aside, saying which line, rather than waiting for a line it can
-    # never have and then being flagged or emailed as having none. Once only:
-    # put back by the owner, it stays back.
+    # No line that wants a receipt it could go on, but its own line is there,
+    # already justified in Pennylane by a document from elsewhere: there is
+    # nothing for it to add. Set aside, saying which line, rather than waiting
+    # for a line it can never have and then being flagged or emailed as having
+    # none. Once only: put back by the owner, it stays back.
     line = (receipt_covered_line(conn, snap)
-            if not choice and not n and not snap["pl_covered_txn_id"]
-            and not snap["pl_invoice_id"] else None)
+            if not choice and not any(c["needs"] and c["outgoing"] for c in candidates)
+            and not snap["pl_covered_txn_id"] and not snap["pl_invoice_id"] else None)
     if line is not None:
         why = (f"already in Pennylane: its bank line, “{(line['label'] or '').strip()[:90]}” "
                f"of {format_date_human(line['txn_date'])}, has a document on it from elsewhere")
