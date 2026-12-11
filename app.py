@@ -9669,6 +9669,11 @@ def init_db():
         # of (12 Dec 2026): put on its bank line, given a category, set aside.
         ("receipt_snaps_daily_reported_at",
          "ALTER TABLE receipt_snaps ADD COLUMN daily_reported_at TEXT"),
+        # A payment shared between categories by what its receipt bought (12
+        # Dec 2026): [{id, label, amount, weight, what}], largest first, the
+        # amounts in the receipt's currency adding up to its total.
+        ("receipt_snaps_pl_category_split",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_split TEXT"),
         # Sent to Pennylane before its bank line (a bill), and still to match.
         ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
         ("receipt_snaps_pl_paid_checked",
@@ -112057,6 +112062,18 @@ def _receipt_email_step(snap_id):
 #   that name is made, else to Claude's pick among the new ones where it fits
 #   better, and kept otherwise. Never one changed in Pennylane since. Each
 #   move is in the morning email, beside everything else done that day.
+#   SPLIT WHEN IT BOUGHT SEVERAL KINDS (12 Dec 2026). The owner: "a Super U
+#   shop that's half food and half cleaning could be split across two
+#   categories". When what was bought may be more than one kind, the receipt
+#   itself is looked at and its total shared out between at most three
+#   categories by its own lines. A part under RECEIPT_SPLIT_MIN_PART, or
+#   under RECEIPT_SPLIT_MIN_SHARE of the total, goes with the largest, as a
+#   bookkeeper would; parts that do not add up to the total (a discount
+#   missed, a price misread) are no split at all -- the one category, and
+#   why said beside it. The parts always add up to the total to the cent, and
+#   Pennylane's weights to 1 exactly (its rule: at most 7 decimals, "the sum
+#   of categories of a same group must equal 1"). The owner can split one by
+#   hand on its page. A split is never moved to a new category by itself.
 #
 # Every one given is listed for accounts the next morning, to be changed where
 # wrong (owner: "a report each day into the accounts email of what it's
@@ -112069,6 +112086,11 @@ def _receipt_email_step(snap_id):
 # of the list fits well, is judgement; a few payments a day, so the cost is
 # small.
 RECEIPT_CATEGORY_MODEL = "claude-sonnet-5-5"
+# A part of a split smaller than either of these goes with the largest part:
+# eighty cents of bin bags is not worth a line of its own in the accounts.
+RECEIPT_SPLIT_MIN_PART = 5.0
+RECEIPT_SPLIT_MIN_SHARE = 0.10
+RECEIPT_SPLIT_MAX_PARTS = 3
 # Tries before a line is left for the owner, spaced out: two hours, four,
 # eight, then twelve.
 RECEIPT_CATEGORY_TRIES = 6
@@ -112147,6 +112169,31 @@ def _category_words(cats):
             share = ""
         parts.append(" ".join(str(c["label"]).split()) + share)
     return ", ".join(parts)
+
+
+def receipt_split_of(row):
+    """The parts of a payment split between categories, largest first, or []."""
+    try:
+        parts = json.loads(row["pl_category_split"]) if row["pl_category_split"] else []
+    except (ValueError, TypeError, IndexError, KeyError):
+        return []
+    return [p for p in parts if isinstance(p, dict) and p.get("id")] if isinstance(parts, list) else []
+
+
+def _split_amount_words(amount, currency):
+    cur = (currency or "EUR").upper()
+    return money(amount) if cur == "EUR" else f"{amount:.2f} {cur}"
+
+
+def receipt_category_words(row):
+    """A receipt's category as its page and the morning email say it: each
+    part of a split with its amount and what it bought, else the one."""
+    parts = receipt_split_of(row)
+    if not parts:
+        return row["pl_category_label"] or ""
+    return "; ".join(f"{_split_amount_words(float(p['amount']), row['currency'])} "
+                     f"{p['label']}" + (f" ({p['what']})" if p.get("what") else "")
+                     for p in parts)
 
 
 def sync_pennylane_categories(conn):
@@ -112277,20 +112324,27 @@ RECEIPT_CATEGORY_SYSTEM = (
     "style of the list (French, then ' - ' and the English) and broad enough for every later "
     "purchase of the kind, since the owner will make only a few new ones. Otherwise 'better' "
     "is empty. 'why' is a few plain English words: what was bought, and so why that "
-    "category, e.g. 'bread and pastries for breakfasts'.")
+    "category, e.g. 'bread and pastries for breakfasts'. 'mixed' is true when this one "
+    "receipt may well have bought more than one kind of thing, each a fair part of the "
+    "total, belonging in different categories -- a supermarket, Action or a hardware store "
+    "where what was bought names more than one kind, or does not say -- so that the receipt "
+    "itself is looked at to share its total out; false for one kind of thing, one "
+    "supplier's service or subscription, or when the rest is small.")
 
 
 def ask_receipt_category(ask, labels):
     """Claude's answer for the purchase described in `ask`: {"category": one
     of `labels`, "why", "better": the category that would fit, when none on
-    the list does well, else ""} or {"error": why not}. Stood in by the
+    the list does well, else "", "mixed": whether the receipt may hold
+    several kinds, to be split} or {"error": why not}. Stood in by the
     tests."""
     schema = {"type": "object", "additionalProperties": False,
-              "required": ["category", "why", "fits", "better"],
+              "required": ["category", "why", "fits", "better", "mixed"],
               "properties": {"category": {"type": "string", "enum": list(labels)},
                              "why": {"type": "string"},
                              "fits": {"type": "boolean"},
-                             "better": {"type": "string"}}}
+                             "better": {"type": "string"},
+                             "mixed": {"type": "boolean"}}}
     try:
         client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
         parsed, why = claude_structured(
@@ -112308,7 +112362,7 @@ def ask_receipt_category(ask, labels):
 
     better = tidy(parsed.get("better"))[:160] if parsed.get("fits") is False else ""
     return {"category": tidy(parsed.get("category")), "why": tidy(parsed.get("why"))[:160],
-            "better": better}
+            "better": better, "mixed": parsed.get("mixed") is True}
 
 
 def receipt_category_picked(conn, snap, line, history=(), *, new=(), current=None):
@@ -112376,7 +112430,197 @@ def receipt_category_picked(conn, snap, line, history=(), *, new=(), current=Non
     # (the first two noted, 11 Dec 2026, were cut at "owner's c").
     named = " ".join((answer.get("better") or "").split())[:160]
     same = next((name for name in better if name.casefold() == named.casefold()), None)
-    return {"row": row, "why": answer.get("why"), "better": same or named}
+    return {"row": row, "why": answer.get("why"), "better": same or named,
+            "mixed": bool(answer.get("mixed")) and not new}
+
+
+RECEIPT_SPLIT_SYSTEM = (
+    "You share out the total of one receipt or invoice, paid by a French chateau -- a guest "
+    "house with a restaurant, workshops, weddings and gardens, being restored -- between the "
+    "categories of its accounts, for its financial statements, by what each of its lines "
+    "bought. Add up the printed price of every line for each category, with any discount "
+    "printed under a line or at the foot (remise, reduction, bon d'achat) taken off the "
+    "lines it is for, or off the largest part when it does not say. The parts must add up "
+    "to the total given. Use as few categories as fit, at most three, each from the list; "
+    "a few small things of another kind go with the rest. When it all belongs in one "
+    "category, give one part: the whole total. If the lines cannot be read well enough to "
+    "add up, give one part, the whole total, in the category given, and say so in 'why'. "
+    "'what' is a few plain English words on what that part bought, e.g. 'cleaning "
+    "products'. 'why' says in a few words how the parts were found.")
+
+
+def ask_receipt_split(ask, labels, block):
+    """Claude's share-out of a receipt's total between the owner's categories,
+    shown the receipt itself (`block`, an image or a PDF): {"parts":
+    [{"category": one of `labels`, "amount", "what"}], "why"} or {"error": why
+    not}. Stood in by the tests."""
+    schema = {"type": "object", "additionalProperties": False,
+              "required": ["parts", "why"],
+              "properties": {
+                  "parts": {"type": "array", "items": {
+                      "type": "object", "additionalProperties": False,
+                      "required": ["category", "amount", "what"],
+                      "properties": {"category": {"type": "string", "enum": list(labels)},
+                                     "amount": {"type": "number"},
+                                     "what": {"type": "string"}}}},
+                  "why": {"type": "string"}}}
+    try:
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        parsed, why = claude_structured(
+            client, schema=schema, effort="medium", model=RECEIPT_CATEGORY_MODEL,
+            max_tokens=4000, system=RECEIPT_SPLIT_SYSTEM,
+            messages=[{"role": "user", "content": [block, {"type": "text", "text": ask}]}])
+    except Exception as e:
+        log_line(f"[claude] sharing a receipt out between categories failed: {e}")
+        return {"error": f"Claude could not be asked ({type(e).__name__})"}
+    if why:
+        return {"error": why}
+
+    def tidy(value):
+        return " ".join(str(value or "").split())
+
+    return {"parts": [{"category": tidy(p.get("category")), "amount": p.get("amount"),
+                       "what": tidy(p.get("what"))[:80]}
+                      for p in parsed.get("parts") or [] if isinstance(p, dict)],
+            "why": tidy(parsed.get("why"))[:200]}
+
+
+def receipt_document_block(snap):
+    """The receipt's own file for Claude to look at -- a PDF whole, a
+    photograph made small enough to send -- or None when it cannot be."""
+    try:
+        with open(os.path.join(UPLOAD_DIR, snap["filename"]), "rb") as fh:
+            raw = fh.read()
+    except (OSError, TypeError):
+        return None
+    if str(snap["filename"]).lower().endswith(".pdf") or raw[:5] == b"%PDF-":
+        pages = receipt_pdf_page_count(raw)
+        if pages and pages > RECEIPT_PDF_PAGES_PER_READ:
+            return None
+        return {"type": "document", "source": {
+            "type": "base64", "media_type": "application/pdf",
+            "data": base64.standard_b64encode(raw).decode("ascii")}}
+    try:
+        small = receipt_image_normalise(raw, max_side=RECEIPT_READ_MAX_SIDE, quality=85)
+    except (OSError, ValueError):
+        return None
+    return {"type": "image", "source": {
+        "type": "base64", "media_type": "image/jpeg",
+        "data": base64.standard_b64encode(small).decode("ascii")}}
+
+
+def receipt_vat_lines_words(snap):
+    """The VAT summary read off a receipt, in words ("5.5% on 28.63, VAT
+    1.57; 20% on 10.08, VAT 2.02"), or ""."""
+    try:
+        reading = json.loads(snap["read_json"]) if snap["read_json"] else None
+    except (ValueError, TypeError):
+        return ""
+    if isinstance(reading, dict) and isinstance(reading.get("receipts"), list):
+        reading = reading["receipts"][0] if len(reading["receipts"]) == 1 else None
+    out = []
+    for ln in (reading or {}).get("vat_lines") or []:
+        try:
+            out.append(f"{float(ln['rate']):g}% on {float(ln['base']):.2f}, "
+                       f"VAT {float(ln['tax']):.2f}")
+        except (KeyError, TypeError, ValueError):
+            continue
+    return "; ".join(out)
+
+
+def receipt_split_weights(amounts, total):
+    """Pennylane's weights for parts of `total`, largest first: strings of at
+    most 7 decimals adding up to exactly 1, the largest taking what rounding
+    leaves."""
+    step = Decimal("0.0000001")
+    whole = Decimal(f"{total:.2f}")
+    rest = [(Decimal(f"{a:.2f}") / whole).quantize(step) for a in amounts[1:]]
+    return [format(w.normalize(), "f") for w in [Decimal(1) - sum(rest)] + rest]
+
+
+def receipt_split_parts(found, total, by_label):
+    """The parts of a split as the house sends them, from Claude's share-out
+    `found` of a receipt's `total`: ([{id, label, amount, weight, what}],
+    largest first, adding up to the total to the cent, "") -- or (None, why)
+    when it is not to be split, why being "" when it simply bought one kind
+    (or the rest was small) and words when the share-out could not be
+    trusted."""
+    total = round(abs(float(total)), 2)
+    merged = {}
+    for p in found:
+        row = by_label.get(p.get("category") or "")
+        if not row:
+            return None, "a part was given a category not on your list"
+        try:
+            amount = round(float(p.get("amount")), 2)
+        except (TypeError, ValueError):
+            return None, "a part read off it had no amount"
+        if amount <= 0:
+            return None, "a part read off it was not an amount above nothing"
+        part = merged.setdefault(str(row["id"]), {"id": str(row["id"]),
+                                                  "label": " ".join(row["label"].split()),
+                                                  "amount": 0.0, "what": []})
+        part["amount"] = round(part["amount"] + amount, 2)
+        if p.get("what"):
+            part["what"].append(p["what"])
+    parts = sorted(merged.values(), key=lambda x: -x["amount"])
+    if len(parts) < 2:
+        return None, ""
+    came = round(sum(x["amount"] for x in parts), 2)
+    if abs(came - total) > max(0.10, total * 0.01):
+        return None, (f"its lines were read as coming to {came:.2f}, not its total of "
+                      f"{total:.2f}")
+    keep = [parts[0]]
+    for x in parts[1:]:
+        if (x["amount"] < RECEIPT_SPLIT_MIN_PART or x["amount"] < total * RECEIPT_SPLIT_MIN_SHARE
+                or len(keep) >= RECEIPT_SPLIT_MAX_PARTS):
+            keep[0]["amount"] = round(keep[0]["amount"] + x["amount"], 2)
+        else:
+            keep.append(x)
+    if len(keep) < 2:
+        return None, ""
+    # The largest takes the cents that make the parts the total exactly.
+    keep[0]["amount"] = round(total - sum(x["amount"] for x in keep[1:]), 2)
+    weights = receipt_split_weights([x["amount"] for x in keep], total)
+    return [{"id": x["id"], "label": x["label"], "amount": x["amount"], "weight": w,
+             "what": "; ".join(dict.fromkeys(x["what"]))[:80]}
+            for x, w in zip(keep, weights)], ""
+
+
+def receipt_category_split(snap, picked):
+    """Share this receipt's total out between the owner's categories by what
+    its lines bought (see the section's head): (parts, "") as
+    receipt_split_parts gives them, or (None, why) when it is not split."""
+    try:
+        total = round(abs(float(snap["total"])), 2)
+    except (TypeError, ValueError):
+        return None, ""
+    if total < 2 * RECEIPT_SPLIT_MIN_PART:
+        return None, ""
+    block = receipt_document_block(snap)
+    if not block:
+        return None, "the receipt itself could not be opened to look at its lines"
+    conn = get_db()
+    cats = conn.execute(
+        "SELECT * FROM pennylane_categories WHERE gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in' ORDER BY label").fetchall()
+    conn.close()
+    by_label = {" ".join(c["label"].split()): c for c in cats}
+    facts = [f"Shop: {snap['vendor'] or 'not read'}",
+             f"Total to share out: {total:.2f} {(snap['currency'] or 'EUR').upper()}",
+             f"The category given for the whole, before its lines were looked at: "
+             f"{' '.join(picked['label'].split())}"]
+    if snap["description"]:
+        facts.insert(1, f"What was bought, in a few words: {snap['description']}")
+    vat = receipt_vat_lines_words(snap)
+    if vat:
+        facts.append("Its VAT summary, a check on the sums rather than the split itself (in "
+                     "France food is mostly at 5.5%, other goods and drinks with alcohol at "
+                     "20%): " + vat)
+    answer = ask_receipt_split("\n".join(facts), sorted(by_label), block)
+    if answer.get("error"):
+        return None, f"Claude could not look at its lines ({answer['error']})"
+    return receipt_split_parts(answer.get("parts") or [], total, by_label)
 
 
 def receipt_category_due(snap, ctx):
@@ -112446,7 +112690,7 @@ def _receipt_give_category(snap):
                       pl_category_how = 'already', pl_category_why = NULL,
                       pl_categorised_at = ?, pl_category_error = NULL,
                       pl_category_next_at = NULL, pl_category_reported_at = ?,
-                      pl_category_suggest = NULL
+                      pl_category_suggest = NULL, pl_category_split = NULL
                 WHERE id = ?""",
             (str(has[0]["id"]), _category_words(has)[:200], now, now, snap_id))
         conn.commit()
@@ -112462,15 +112706,24 @@ def _receipt_give_category(snap):
     history = receipt_category_history(conn, line)
     answer = receipt_category_picked(conn, snap, line, history)
     conn.close()
-    better = None
+    better, split = None, None
     if answer.get("row"):
         picked, better = answer["row"], answer.get("better") or None
         last = _line_categories(history[0]) if history else []
-        if len(last) == 1 and str(last[0]["id"]) == str(picked["id"]):
+        not_split = ""
+        if answer.get("mixed"):
+            # Several kinds, maybe: the receipt's own lines are looked at.
+            split, not_split = receipt_category_split(snap, picked)
+        if split:
+            cats = [{"id": p["id"], "label": p["label"], "weight": p["weight"]} for p in split]
+            how, why, better = "split", None, None
+        elif len(last) == 1 and str(last[0]["id"]) == str(picked["id"]):
             cats, how, why = last, "copied", _category_copied_why(history[0])
         else:
             cats, how, why = ([{"id": picked["id"], "label": picked["label"], "weight": "1"}],
                               "picked", answer.get("why"))
+        if not_split:
+            why = "; ".join(w for w in (why, f"not split: {not_split}") if w)
     elif history:
         # Claude could not be asked: the payee's own last one.
         cats, how, why = _line_categories(history[0]), "copied", _category_copied_why(history[0])
@@ -112490,9 +112743,10 @@ def _receipt_give_category(snap):
                   pl_category_how = ?, pl_category_why = ?, pl_categorised_at = ?,
                   pl_category_by_user_id = NULL, pl_category_error = NULL,
                   pl_category_next_at = NULL, pl_category_reported_at = NULL,
-                  pl_category_suggest = ?
+                  pl_category_suggest = ?, pl_category_split = ?
             WHERE id = ?""",
-        (str(cats[0]["id"]), words[:200], how, (why or "")[:200] or None, now, better, snap_id))
+        (str(cats[0]["id"]), words[:200], how, (why or "")[:200] or None, now, better,
+         json.dumps(split, ensure_ascii=False) if split else None, snap_id))
     log_audit(conn, "receipt_categorised", f"receipt #{snap_id}",
               f"{words} on bank line {tid} ({how})", actor=None)
     conn.commit()
@@ -112537,6 +112791,10 @@ def receipt_recheck_due(snap, ctx):
             and snap["bank_txn_id"] and snap["pl_categorised_at"]):
         return False
     if not (snap["pl_category_how"] in ("copied", "picked") or snap["pl_category_suggest"]):
+        return False
+    if snap["pl_category_split"]:
+        # Changed by hand: one new category is not a better home for every
+        # part of it.
         return False
     if new_at <= snap["pl_categorised_at"] or new_at <= (snap["pl_category_rechecked_at"] or ""):
         return False
@@ -112629,7 +112887,8 @@ def _receipt_recheck_category(snap):
                   pl_category_how = 'picked', pl_category_why = ?, pl_categorised_at = ?,
                   pl_category_rechecked_at = ?, pl_category_by_user_id = NULL,
                   pl_category_suggest = NULL, pl_category_error = NULL,
-                  pl_category_next_at = NULL, pl_category_reported_at = NULL
+                  pl_category_next_at = NULL, pl_category_reported_at = NULL,
+                  pl_category_split = NULL
             WHERE id = ?""",
         (now, str(target["id"]), label[:200], (why or "")[:200] or None, now, now, snap_id))
     log_audit(conn, "receipt_category_moved", f"receipt #{snap_id}",
@@ -112652,7 +112911,9 @@ def receipt_category_how_words(snap, chooser=None):
         return "picked by the house" + (f": {snap['pl_category_why']}"
                                         if snap["pl_category_why"] else "")
     if how == "chosen":
-        return f"chosen by {chooser or 'you'}"
+        return f"{'split' if receipt_split_of(snap) else 'chosen'} by {chooser or 'you'}"
+    if how == "split":
+        return "split by the house, by what each line of the receipt bought"
     if how == "already":
         return "given in Pennylane, not by the house"
     return ""
@@ -112700,10 +112961,43 @@ def receipt_set_category(snap, cat, user_id):
                   pl_category_by_user_id = ?, pl_category_error = NULL, pl_category_tries = 0,
                   pl_category_next_at = NULL,
                   pl_category_reported_at = COALESCE(pl_category_reported_at, ?),
-                  pl_category_suggest = NULL
+                  pl_category_suggest = NULL, pl_category_split = NULL
             WHERE id = ?""", (str(cat["id"]), label[:200], now, user_id, now, snap["id"]))
     log_audit(conn, "receipt_category_chosen", f"receipt #{snap['id']}",
               f"{label} on bank line {tid}")
+    conn.commit()
+    conn.close()
+    return True, None
+
+
+def receipt_set_category_split(snap, parts, user_id):
+    """The owner's split of one receipt's bank line between categories, in
+    Pennylane and here: (True, None) or (False, why). `parts` as
+    receipt_split_parts gives them: largest first, weights adding up to 1."""
+    tid = str(snap["bank_txn_id"])
+    cats = [{"id": p["id"], "label": p["label"], "weight": p["weight"]} for p in parts]
+    ok, said = pennylane_paced("PUT", f"/transactions/{tid}/categories",
+                               json_body=[{"id": int(p["id"]), "weight": p["weight"]}
+                                          for p in parts])
+    if not ok:
+        return False, said
+    now = datetime.now(timezone.utc).isoformat()
+    words = _category_words(cats)
+    conn = get_db()
+    conn.execute("UPDATE pennylane_transactions SET categories = ? WHERE id = ?",
+                 (_categories_json(cats), tid))
+    conn.execute(
+        """UPDATE receipt_snaps SET pl_category_id = ?, pl_category_label = ?,
+                  pl_category_split = ?, pl_category_how = 'chosen', pl_category_why = NULL,
+                  pl_categorised_at = ?, pl_category_by_user_id = ?, pl_category_error = NULL,
+                  pl_category_tries = 0, pl_category_next_at = NULL,
+                  pl_category_reported_at = COALESCE(pl_category_reported_at, ?),
+                  pl_category_suggest = NULL
+            WHERE id = ?""",
+        (str(parts[0]["id"]), words[:200], json.dumps(parts, ensure_ascii=False), now,
+         user_id, now, snap["id"]))
+    log_audit(conn, "receipt_category_split", f"receipt #{snap['id']}",
+              f"{words} on bank line {tid}")
     conn.commit()
     conn.close()
     return True, None
@@ -112719,8 +113013,16 @@ def receipt_category_view(conn, row, bank):
     listed = conn.execute(
         "SELECT id, label FROM pennylane_categories WHERE gone_at IS NULL "
         "AND COALESCE(direction, 'cash_out') != 'cash_in' ORDER BY label").fetchall()
+    split = receipt_split_of(row) if mine and (not on_line or on_line == mine) else []
+    parts = ([{"id": str(p["id"]), "amount": f"{float(p['amount']):.2f}"} for p in split]
+             or [{"id": str(row["pl_category_id"] or ""), "amount": ""}])
+    parts += [{"id": "", "amount": ""}] * (RECEIPT_SPLIT_MAX_PARTS - len(parts))
     return {"on": receipts_categorise_on(conn) and pennylane_configured(),
-            "words": on_line or mine,
+            "words": receipt_category_words(row) if split else (on_line or mine),
+            "split": split,
+            "split_rows": parts[:RECEIPT_SPLIT_MAX_PARTS],
+            "can_split": (row["total"] or 0) > 0,
+            "total_words": receipt_total_words(row),
             # Changed in Pennylane since: what it has now, said as such.
             "how": (receipt_category_how_words(row, row["category_chosen_by_name"])
                     if mine and (not on_line or on_line == mine)
@@ -112754,7 +113056,7 @@ def receipt_news_at(row):
     """The latest thing done to a receipt that the morning email tells of --
     put on its bank line, given a category by the house, set aside -- or ""."""
     stamps = [row["pl_matched_at"] or "", row["set_aside_at"] or ""]
-    if row["pl_category_how"] in ("copied", "picked"):
+    if row["pl_category_how"] in ("copied", "picked", "split"):
         stamps.append(row["pl_categorised_at"] or "")
     return max(stamps)
 
@@ -112810,8 +113112,8 @@ def receipt_daily_report(conn, rows, *, first=False, missing=None, missing_was=N
                          waiting=0):
     """(subject, body) for the morning email of what was done with receipts,
     drawn as one of the house's letters: categories moved to new ones first,
-    then those none of the owner's categories fits well, then each put on a
-    bank line, then those given a category on a line found before, then what
+    then those none of the owner's categories fits well, then those split
+    between categories, part by part, then each put on a bank line, then those given a category on a line found before, then what
     was set aside."""
     def told(r, column):
         return bool(r[column]) and r[column] > (r["daily_reported_at"] or "")
@@ -112822,6 +113124,9 @@ def receipt_daily_report(conn, rows, *, first=False, missing=None, missing_was=N
     gone = {r["id"] for r in moved}
     poor = [r for r in live if r["id"] not in gone and r["pl_category_suggest"]]
     gone |= {r["id"] for r in poor}
+    split = [r for r in live if r["id"] not in gone and r["pl_category_how"] == "split"
+             and receipt_split_of(r)]
+    gone |= {r["id"] for r in split}
     placed = [r for r in live if r["id"] not in gone and told(r, "pl_matched_at")]
     gone |= {r["id"] for r in placed}
     given = [r for r in live if r["id"] not in gone]
@@ -112829,6 +113134,7 @@ def receipt_daily_report(conn, rows, *, first=False, missing=None, missing_was=N
     parts = [f"{n} {words}" for n, words in (
         (on, "put on bank lines" if on != 1 else "put on a bank line"),
         (len(moved), "moved to a new category"), (len(poor), "a poor fit"),
+        (len(split), "split between categories"),
         (len(given), "given a category"), (len(aside), "set aside")) if n]
     subject = "Receipts: " + ", ".join(parts)
     lines = ["What was done with receipts since the last of these, to check each is in the "
@@ -112852,7 +113158,7 @@ def receipt_daily_report(conn, rows, *, first=False, missing=None, missing_was=N
             if differs:
                 fact("Differs", differs)
         if r["pl_category_label"]:
-            fact("Category", r["pl_category_label"])
+            fact("Category", receipt_category_words(r))
             fact("Why", receipt_category_how_words(r, "you"))
         elif r["pl_matched_at"]:
             fact("Category", "not given yet" + (f": {r['pl_category_error']}"
@@ -112867,6 +113173,7 @@ def receipt_daily_report(conn, rows, *, first=False, missing=None, missing_was=N
     for heading, group in (
             ("Moved to one of your new categories", moved),
             ("None of your categories fits these well: the nearest given", poor),
+            ("Split between categories: each part to check", split),
             ("Put on bank lines in Pennylane", placed),
             ("Given a category", given)):
         if not group:
@@ -112985,7 +113292,8 @@ def receipt_category_setup(conn):
     said = (f"Each payment a receipt goes on is given one of your {listed} categories too, picked "
             f"by what was bought, with the payee's other payments as the strongest hint. When "
             f"none fits well the nearest is given, and the one that would fit is noted, to make "
-            f"the few new ones from. "
+            f"the few new ones from. A receipt that bought several kinds, such as food and fuel "
+            f"at a supermarket, is split between categories by its own lines. "
             + (f"Each morning what was done is emailed to {receipts_email_to(conn)}, each "
                f"with its bank line and category to check. "
                if receipt_setting(conn, "receipts_category_report") == "1"
@@ -115360,6 +115668,90 @@ def admin_receipt_category(snap_id):
     return _receipt_back(snap_id)
 
 
+@app.route("/admin/receipts/<int:snap_id>/category-split", methods=["POST"])
+@owner_required
+def admin_receipt_category_split(snap_id):
+    """The owner's split of this receipt's payment between categories, by the
+    amounts on the paper (12 Dec 2026: "a Super U shop that's half food and
+    half cleaning could be split across two categories"). Up to three parts;
+    one amount left empty takes the rest; the parts must come to the
+    receipt's total. Sent to Pennylane as weights adding up to 1. Nothing is
+    folded or rounded away: the owner's amounts are the amounts."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    if not (row["pl_matched_at"] and row["bank_txn_id"]):
+        conn.close()
+        flash("This receipt is not on a bank line in Pennylane, so there is nothing to split.",
+              "error")
+        return _receipt_back(snap_id)
+    total = round(float(row["total"] or 0), 2)
+    if total <= 0:
+        conn.close()
+        flash("The receipt's total was not read, so it cannot be shared out. Nothing was "
+              "changed.", "error")
+        return _receipt_back(snap_id)
+    listed = {str(c["id"]): c for c in conn.execute(
+        "SELECT * FROM pennylane_categories WHERE gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in'").fetchall()}
+    conn.close()
+    chosen, problems = [], []
+    for i in range(1, RECEIPT_SPLIT_MAX_PARTS + 1):
+        cid = (request.form.get(f"cat_{i}") or "").strip()
+        text = (request.form.get(f"amount_{i}") or "").strip()
+        if not cid:
+            if text:
+                problems.append(f"part {i} has an amount but no category")
+            continue
+        cat = listed.get(cid)
+        if not cat:
+            problems.append(f"part {i}'s category is not on your list")
+            continue
+        amount = parse_printed_amount(text) if text else None
+        if text and (amount is None or amount <= 0):
+            problems.append(f"part {i}'s amount, “{text[:20]}”, is not an amount above nothing")
+            continue
+        chosen.append([cat, round(amount, 2) if amount is not None else None])
+    ids = [str(c["id"]) for c, _a in chosen]
+    empty = sum(1 for _c, a in chosen if a is None)
+    if len(set(ids)) != len(ids):
+        problems.append("each part needs a category of its own")
+    if empty > 1:
+        problems.append("only one amount can be left empty, to take the rest")
+    if not problems and len(chosen) < 2:
+        problems.append("a split needs two parts; to give it one category, change it above")
+    given = round(sum(a for _c, a in chosen if a is not None), 2)
+    if not problems:
+        if empty:
+            rest = round(total - given, 2)
+            if rest <= 0:
+                problems.append(f"the amounts given come to {_split_amount_words(given, row['currency'])}, "
+                                f"leaving nothing of the receipt's "
+                                f"{_split_amount_words(total, row['currency'])} for the empty one")
+            else:
+                for part in chosen:
+                    if part[1] is None:
+                        part[1] = rest
+        elif abs(given - total) >= 0.005:
+            problems.append(f"the parts come to {_split_amount_words(given, row['currency'])}, "
+                            f"not the receipt's {_split_amount_words(total, row['currency'])}")
+    if problems:
+        flash("Not split: " + "; ".join(problems) + ". Nothing was changed.", "error")
+        return _receipt_back(snap_id)
+    chosen.sort(key=lambda p: -p[1])
+    weights = receipt_split_weights([a for _c, a in chosen], total)
+    parts = [{"id": str(c["id"]), "label": " ".join(c["label"].split()), "amount": a,
+              "weight": w, "what": ""} for (c, a), w in zip(chosen, weights)]
+    user = current_user()
+    ok, why = receipt_set_category_split(row, parts, user["id"] if user else None)
+    if not ok:
+        flash(f"Pennylane would not take the split: {why}. Nothing was changed.", "error")
+        return _receipt_back(snap_id)
+    flash("Split in Pennylane: " + "; ".join(
+        f"{_split_amount_words(p['amount'], row['currency'])} to {p['label']}" for p in parts)
+        + ".", "success")
+    return _receipt_back(snap_id)
+
+
 @app.route("/admin/receipts/<int:snap_id>/category-note", methods=["POST"])
 @owner_required
 def admin_receipt_category_note(snap_id):
@@ -115375,6 +115767,11 @@ def admin_receipt_category_note(snap_id):
         conn.close()
         flash("This payment has no category yet, so there is nothing to note beside it.",
               "error")
+        return _receipt_back(snap_id)
+    if row["pl_category_split"]:
+        conn.close()
+        flash("This payment is split between categories: change its parts instead. Nothing "
+              "was noted.", "error")
         return _receipt_back(snap_id)
     name = " ".join((request.form.get("better") or "").split())[:160]
     if name:

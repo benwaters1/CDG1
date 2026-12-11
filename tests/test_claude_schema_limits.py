@@ -14,7 +14,8 @@ function through a stand-in client (test_claude_answers) accepts any schema.
 
 So this counts the way the API counts. Every call to claude_structured in the
 source is found and its schema resolved -- a named constant, a literal written
-at the call, or one passed through a helper, followed to each caller -- so a
+at the call, one built in the function that sends it, or one passed through a
+helper, followed to each caller -- so a
 new reader is counted the day it is written. The receipt readers are also
 driven through a stand-in client that refuses an over-limit schema as
 Anthropic does, and that answers the empty strings the plain-text check
@@ -24,6 +25,7 @@ Nothing reaches the network: the harness refuses anthropic.Anthropic at
 import, and this replaces it only inside each check.
 """
 import ast
+import copy
 import json
 
 from _harness import Suite
@@ -75,6 +77,29 @@ def _resolve(node):
     return (ast.dump(node)[:50] if node is not None else "no schema"), None
 
 
+class _Placeholders(ast.NodeTransformer):
+    """What is worked out as the call is made -- the owner's categories an
+    answer must be one of, list(labels) -- as an empty list: the limits count
+    parameters, not the words one of them may take."""
+
+    def visit_Call(self, node):
+        return ast.copy_location(ast.List(elts=[], ctx=ast.Load()), node)
+
+
+def _local_schema(fn, name):
+    """A schema built in the function that sends it (`schema = {...}`), as
+    the category pickers build theirs around the owner's list, or None. They
+    went unread from 11 Dec 2026, when the first was written, until this."""
+    for node in ast.walk(fn):
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
+                and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)):
+            try:
+                return ast.literal_eval(_Placeholders().visit(copy.deepcopy(node.value)))
+            except ValueError:
+                return None
+    return None
+
+
 def schemas_in_source():
     """{(line, name): schema or None} for every claude_structured call in
     app.py, a schema passed through a helper followed to each of its callers."""
@@ -105,6 +130,10 @@ def schemas_in_source():
                     found[(call.lineno, f"{name}, through {fn.name}")] = schema
             else:
                 name, schema = _resolve(given)
+                if schema is None and isinstance(given, ast.Name):
+                    local = _local_schema(fn, given.id)
+                    if local is not None:
+                        name, schema = f"{fn.name}'s {given.id}", local
                 found[(node.lineno, name)] = schema
     return found
 

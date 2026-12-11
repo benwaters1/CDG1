@@ -149,7 +149,7 @@
           {% if category.options %}
           <form method="post" action="{{ url_for('admin_receipt_category', snap_id=snap.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <label class="field-label" for="rc-category">{{ 'Change it to' if category.words else 'Give it' }}</label>
+            <label class="field-label" for="rc-category">{{ 'Give it one category instead' if category.split else ('Change it to' if category.words else 'Give it') }}</label>
             <select id="rc-category" name="category_id">
               {% for c in category.options %}<option value="{{ c.id }}"{{ ' selected' if c.id == snap.pl_category_id }}>{{ c.label }}</option>
               {% endfor %}
@@ -163,7 +163,29 @@
             <button type="submit" class="btn-mini">Save in Pennylane</button>
           </form>
           {% endif %}
-          {% if category.words %}
+          {% if category.options and category.can_split %}
+          <details class="rc-parts"{{ ' open' if category.split }}>
+            <summary>{{ 'Change the split' if category.split else 'Split it between categories' }}</summary>
+            <form method="post" action="{{ url_for('admin_receipt_category_split', snap_id=snap.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <p class="muted">The receipt's {{ category.total_words }}, shared out by what each part bought. Leave one amount empty and it takes the rest.</p>
+              {% for part in category.split_rows %}
+              <div class="rc-parts__row">
+                <label class="visually-hidden" for="rc-part-cat-{{ loop.index }}">Part {{ loop.index }}: category</label>
+                <select id="rc-part-cat-{{ loop.index }}" name="cat_{{ loop.index }}">
+                  <option value="">No category</option>
+                  {% for c in category.options %}<option value="{{ c.id }}"{{ ' selected' if c.id == part.id }}>{{ c.label }}</option>
+                  {% endfor %}
+                </select>
+                <label class="visually-hidden" for="rc-part-amount-{{ loop.index }}">Part {{ loop.index }}: amount</label>
+                <input id="rc-part-amount-{{ loop.index }}" type="text" inputmode="decimal" name="amount_{{ loop.index }}" value="{{ part.amount }}" placeholder="The rest">
+              </div>
+              {% endfor %}
+              <button type="submit" class="btn-mini">Split it in Pennylane</button>
+            </form>
+          </details>
+          {% endif %}
+          {% if category.words and not category.split %}
           <form method="post" action="{{ url_for('admin_receipt_category_note', snap_id=snap.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label class="field-label" for="rc-better">{{ 'The category that would fit it better' if snap.pl_category_suggest else 'None fits well? Name the one that would' }}</label>
@@ -297,6 +319,10 @@
   .receipt-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; align-items: start; }
   .receipt-photo img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line, #ddd); }
   @media (max-width: 760px) { .receipt-split { grid-template-columns: minmax(0, 1fr); } }
+  .rc-parts { margin-top: 8px; }
+  .rc-parts__row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .rc-parts__row select { flex: 1 1 14em; min-width: 0; max-width: 100%; }
+  .rc-parts__row input { flex: 0 0 7em; min-width: 0; }
 </style>
 
 {% endblock %}

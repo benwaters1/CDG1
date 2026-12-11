@@ -33,6 +33,13 @@ change it if need be". WHAT IS WORTH TESTING, and why:
   Pennylane since, never the owner's own choice unless they noted one, and
   each once for the categories made.
 
+  SPLIT WHEN IT BOUGHT SEVERAL KINDS. The owner: "a Super U shop that's half
+  food and half cleaning could be split across two categories". Shared out by
+  the receipt's own lines; a small part goes with the largest; parts that do
+  not come to the total are no split at all; the parts add up to the total to
+  the cent and the weights to 1 exactly. The owner can split one by hand, and
+  a split is never moved to a new category by itself.
+
   THE MORNING EMAIL TELLS WHAT WAS DONE, ONCE. The owner: "I need an email
   summary of what's occurred each day to check and make sure things are in
   the right spot". Each receipt put on a bank line, with the line and its
@@ -131,8 +138,15 @@ class Picker:
     def __init__(self, answer=("Repas / Réception - Meals / hospitality", "a day pass")):
         self.answer, self.asked, self.always, self.better = answer, [], False, ""
         self.by_shop = {}
+        self.mixed = set()          # shops whose receipts may hold several kinds
 
     def __call__(self, ask, labels):
+        answer = self._answer(ask, labels)
+        if "error" not in answer:
+            answer["mixed"] = any(f"Shop: {shop}\n" in ask for shop in self.mixed)
+        return answer
+
+    def _answer(self, ask, labels):
         self.asked.append((ask, list(labels)))
         for shop, (category, why) in self.by_shop.items():
             if f"Shop: {shop}\n" in ask:
@@ -143,6 +157,20 @@ class Picker:
         if own and not self.always and own.group(1).strip() in labels:
             return {"category": own.group(1).strip(), "why": "as before", "better": self.better}
         return {"category": self.answer[0], "why": self.answer[1], "better": self.better}
+
+
+class Splitter:
+    """Claude's share-out of a receipt between categories, stood in: what it
+    was asked and shown, and its answer for each total."""
+
+    def __init__(self):
+        self.asked, self.answers = [], {}
+
+    def __call__(self, ask, labels, block):
+        self.asked.append((ask, list(labels), block))
+        hit = re.search(r"Total to share out: ([\d.]+)", ask)
+        answer = self.answers.get(hit.group(1) if hit else "")
+        return answer if answer is not None else {"error": "the model declined"}
 
 
 def given(tid, when, amount, label, cats=None, supplier=None):
@@ -701,6 +729,219 @@ def run():
         m.ask_receipt_category = saved_picker
 
     # ------------------------------------------------------------------
+    s.section("Split between categories, when it bought several kinds")
+    ev = Everything()
+    ev.pl = BooksPennylane()
+    picker, splitter = Picker(), Splitter()
+    saved_splitter = m.ask_receipt_split
+    m.ask_receipt_category, m.ask_receipt_split = picker, splitter
+
+    def part(cat, amount, what=""):
+        return {"category": WORDS[cat], "amount": amount, "what": what}
+
+    def plain(response):
+        return m.re.sub(r"\s+", " ", html.unescape(response.get_data(as_text=True)))
+
+    try:
+        with ev:
+            picker.by_shop = {"Zzsuperu": ("Repas / Réception - Meals / hospitality", "groceries")}
+            picker.mixed = {"Zzsuperu"}
+            splitter.answers = {
+                "42.30": {"parts": [part(MEALS, 30.20, "food for the kitchen"),
+                                    part(TRANSPORT, 12.10, "fuel")], "why": "by line"},
+                "25.00": {"parts": [part(MEALS, 22.00, "food"),
+                                    part(TRANSPORT, 3.00, "a car air freshener")], "why": ""},
+                "50.00": {"parts": [part(MEALS, 30.00, "food"), part(TRANSPORT, 15.00, "fuel")],
+                          "why": ""},
+            }
+            given("99200101", day(4), -42.30, "Card transaction of 42.30 EUR issued by "
+                  "Zzsuperu Market FOIX")
+            synced_now()
+            ev.reading = {"receipts": [one("Zzsuperu", day(4), 42.30, tax=3.59, vat_lines=[
+                {"rate": 5.5, "base": 28.63, "tax": 1.57},
+                {"rate": 20.0, "base": 10.08, "tax": 2.02}])], "unreadable": False}
+            send(anon, token, photo())
+            for _n in range(4):
+                work()
+            r = receipt_on("99200101")
+            parts = m.receipt_split_of(r) if r else []
+            s.check("a receipt that bought several kinds is split between categories by its lines",
+                    r and r["pl_category_how"] == "split"
+                    and [(p["id"], p["amount"]) for p in parts] == [(MEALS, 30.20), (TRANSPORT, 12.10)],
+                    detail=str(r and dict(r)))
+            s.check("sent to Pennylane as weights adding up to exactly 1",
+                    ev.pl.put_on("99200101") == [[{"id": int(MEALS), "weight": "0.713948"},
+                                                  {"id": int(TRANSPORT), "weight": "0.286052"}]],
+                    detail=str(ev.pl.put_on("99200101")))
+            ask, _labels, block = splitter.asked[-1] if splitter.asked else ("", [], {})
+            s.check("Claude is shown the receipt itself, its total, the category given, and its "
+                    "VAT summary as a check on the sums",
+                    block.get("type") == "image" and block["source"]["media_type"] == "image/jpeg"
+                    and "Total to share out: 42.30 EUR" in ask
+                    and "before its lines were looked at: Repas / Réception - Meals / hospitality"
+                    in ask and "5.5% on 28.63, VAT 1.57; 20% on 10.08, VAT 2.02" in ask,
+                    detail=ask)
+            s.check("kept here as Pennylane has it, with each part's share",
+                    line_cats("99200101") == [MEALS, TRANSPORT]
+                    and r["pl_category_label"] == "Repas / Réception - Meals / hospitality (71%), "
+                                                  "Transports - Transport (29%)",
+                    detail=str(r and r["pl_category_label"]))
+            raw = oc.get(f"/admin/receipts/{r['id']}")
+            page = plain(raw)
+            s.check("its page gives each part, its amount and what it bought, and who split it",
+                    f"{m.money(30.20)} Repas / Réception - Meals / hospitality (food for the "
+                    f"kitchen); {m.money(12.10)} Transports - Transport (fuel): split by the house, "
+                    "by what each line of the receipt bought" in page,
+                    detail=page[page.find("Category"):][:700])
+            s.check("with the split there to change, and no note of a better category",
+                    "Change the split" in page and 'value="30.20"' in page
+                    and 'value="12.10"' in page and 'name="better"' not in page)
+
+            given("99200102", day(3), -25.00, "Card transaction of 25.00 EUR issued by "
+                  "Zzsuperu Market PAMIERS")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzsuperu", day(3), 25.00)
+            s.check("a small part of another kind goes with the rest: one category, not split",
+                    r and r["pl_category_how"] == "picked" and not r["pl_category_split"]
+                    and r["pl_category_id"] == MEALS and r["pl_category_why"] == "groceries"
+                    and ev.pl.put_on("99200102") == [[{"id": int(MEALS), "weight": "1"}]],
+                    detail=str(r and dict(r)))
+            given("99200103", day(2), -50.00, "Card transaction of 50.00 EUR issued by "
+                  "Zzsuperu Market VARILHES")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzsuperu", day(2), 50.00)
+            s.check("parts that do not come to the total are no split, and why is kept beside it",
+                    r and r["pl_category_how"] in ("picked", "copied") and not r["pl_category_split"]
+                    and "not split: its lines were read as coming to 45.00, not its total of 50.00"
+                    in (r["pl_category_why"] or ""), detail=str(r and dict(r)))
+            given("99200104", day(1), -33.00, "Card transaction of 33.00 EUR issued by "
+                  "Zzsuperu Market SAVERDUN")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzsuperu", day(1), 33.00)
+            s.check("Claude unable to look at its lines, it still gets its one category, and says so",
+                    r and r["pl_categorised_at"] and r["pl_category_id"] == MEALS
+                    and not r["pl_category_split"] and not r["pl_category_error"]
+                    and "not split: Claude could not look at its lines" in (r["pl_category_why"] or ""),
+                    detail=str(r and dict(r)))
+            asked = len(splitter.asked)
+            given("99200105", day(2), -20.00, "Card transaction of 20.00 EUR issued by "
+                  "Zzbrico Depot FOIX")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzbrico", day(2), 20.00)
+            s.check("one that bought one kind of thing is never looked at to split",
+                    r and r["pl_categorised_at"] and len(splitter.asked) == asked
+                    and not r["pl_category_split"], detail=str(r and dict(r)))
+
+            # The owner's split, by the amounts on the paper.
+            third = receipt_on("99200103")
+            url = f"/admin/receipts/{third['id']}/category-split"
+            puts = len(ev.pl.asked("PUT", r"/transactions/\d+/categories"))
+            said = []
+            for form, words in (
+                    ({"cat_1": MEALS, "amount_1": "30", "cat_2": TRANSPORT, "amount_2": "15"},
+                     f"the parts come to {m.money(45)}, not the receipt's {m.money(50)}"),
+                    ({"cat_1": MEALS, "cat_2": TRANSPORT}, "only one amount can be left empty"),
+                    ({"cat_1": MEALS, "amount_1": "20", "cat_2": MEALS},
+                     "each part needs a category of its own"),
+                    ({"cat_1": MEALS, "amount_1": "50"}, "a split needs two parts"),
+                    ({"cat_1": MEALS, "amount_1": "40", "amount_2": "10"},
+                     "part 2 has an amount but no category"),
+                    ({"cat_1": MEALS, "amount_1": "40", "cat_2": WORKSHOPS},
+                     "part 2's category is not on your list"),
+                    ({"cat_1": MEALS, "amount_1": "60", "cat_2": TRANSPORT}, "leaving nothing"),
+                    ({"cat_1": MEALS, "amount_1": "abc", "cat_2": TRANSPORT},
+                     "is not an amount above nothing")):
+                got = [html.unescape(f) for f in flashes(oc.post(url, data=form,
+                                                                  follow_redirects=True))]
+                if not any(words in f and "Nothing was changed" in f for f in got):
+                    said.append((words, got))
+            s.check("a split that does not hold together is refused, saying why, and nothing is sent",
+                    not said and len(ev.pl.asked("PUT", r"/transactions/\d+/categories")) == puts
+                    and not receipt_on("99200103")["pl_category_split"], detail=str(said))
+            r = oc.post(url, data={"cat_1": MEALS, "amount_1": "35,00", "cat_2": TRANSPORT,
+                                   "amount_2": ""}, follow_redirects=True)
+            third = receipt_on("99200103")
+            s.check("the owner's split, one amount left empty to take the rest, goes to Pennylane",
+                    ev.pl.put_on("99200103")[-1:] == [[{"id": int(MEALS), "weight": "0.7"},
+                                                       {"id": int(TRANSPORT), "weight": "0.3"}]]
+                    and [(p["id"], p["amount"]) for p in m.receipt_split_of(third)]
+                    == [(MEALS, 35.0), (TRANSPORT, 15.0)]
+                    and third["pl_category_how"] == "chosen" and third["pl_category_by_user_id"],
+                    detail=f"{ev.pl.put_on('99200103')} {dict(third)}")
+            s.check("and says what it did",
+                    any(f"Split in Pennylane: {m.money(35)} to Repas / Réception - Meals / "
+                        f"hospitality; {m.money(15)} to Transports - Transport" in f
+                        for f in flashes(r)), detail=str(flashes(r)))
+            page = plain(oc.get(f"/admin/receipts/{third['id']}"))
+            s.check("its page says who split it", "Transports - Transport: split by" in page,
+                    detail=page[page.find("Category"):][:600])
+            r = oc.post(f"/admin/receipts/{third['id']}/category-note",
+                        data={"better": "Groceries"}, follow_redirects=True)
+            s.check("a split takes no note of a better category: its parts are changed instead",
+                    any("is split between categories" in f for f in flashes(r))
+                    and receipt_on("99200103")["pl_category_suggest"] is None,
+                    detail=str(flashes(r)))
+            oc.post(f"/admin/receipts/{third['id']}/category", data={"category_id": MEALS})
+            s.check("given one category instead, it is no longer split",
+                    receipt_on("99200103")["pl_category_split"] is None
+                    and ev.pl.put_on("99200103")[-1] == [{"id": int(MEALS), "weight": "1"}])
+            oc.post(url, data={"cat_1": MEALS, "amount_1": "35", "cat_2": TRANSPORT})
+            s.check("(split again, for the morning)",
+                    len(m.receipt_split_of(receipt_on("99200103"))) == 2)
+
+            # What a split may be.
+            by = {WORDS[c]: {"id": c, "label": WORDS[c]} for c in (MEALS, TRANSPORT, SOFTWARE, BANK)}
+            split = m.receipt_split_parts
+            parts, why = split([part(MEALS, 60.00), part(TRANSPORT, 25.00), part(SOFTWARE, 14.95),
+                                part(BANK, 0.40)], 100.00, by)
+            s.check("a part too small goes with the largest, which takes the cents so the parts "
+                    "come to the total exactly",
+                    parts and [(p["id"], p["amount"]) for p in parts]
+                    == [(MEALS, 60.05), (TRANSPORT, 25.00), (SOFTWARE, 14.95)]
+                    and [p["weight"] for p in parts] == ["0.6005", "0.25", "0.1495"] and why == "",
+                    detail=str(parts))
+            parts, _why = split([part(MEALS, 40), part(TRANSPORT, 30), part(SOFTWARE, 20),
+                                 part(BANK, 10)], 100.00, by)
+            s.check("never more than three parts",
+                    parts and [(p["id"], p["amount"]) for p in parts]
+                    == [(MEALS, 50.0), (TRANSPORT, 30.0), (SOFTWARE, 20.0)], detail=str(parts))
+            parts, why = split([part(MEALS, 185), part(TRANSPORT, 15)], 200.00, by)
+            s.check("nor a part under a tenth of the total, however many euros",
+                    parts is None and why == "", detail=f"{parts} {why}")
+            parts, _why = split([part(MEALS, 20), part(MEALS, 10), part(TRANSPORT, 20)], 50.00, by)
+            s.check("two lines of one category are one part",
+                    parts and [(p["id"], p["amount"]) for p in parts]
+                    == [(MEALS, 30.0), (TRANSPORT, 20.0)], detail=str(parts))
+            parts, why = split([part(MEALS, 30), {"category": "Ateliers - Workshops",
+                                                  "amount": 20, "what": ""}], 50.00, by)
+            s.check("a category not on the list for money going out is no split",
+                    parts is None and "not on your list" in why, detail=why)
+            weights = [m.receipt_split_weights(a, t) for a, t in (([3.34, 3.33, 3.33], 10.00),
+                                                                ([30.20, 12.10], 42.30),
+                                                                ([0.07, 0.03], 0.10),
+                                                                ([10.00, 10.00, 10.00], 30.00))]
+            s.check("Pennylane's weights: at most 7 decimals, adding up to exactly 1",
+                    weights[0] == ["0.334", "0.333", "0.333"]
+                    and weights[3] == ["0.3333334", "0.3333333", "0.3333333"]
+                    and all(sum(m.Decimal(w) for w in ws) == 1
+                            and all(len(w.partition(".")[2]) <= 7 for w in ws) for ws in weights),
+                    detail=str(weights))
+            now = m.datetime.now(m.timezone.utc)
+            due = {"pl_matched_at": (now - m.timedelta(days=20)).isoformat(), "bank_txn_id": "1",
+                   "pl_categorised_at": (now - m.timedelta(days=20)).isoformat(),
+                   "pl_category_how": "picked", "pl_category_suggest": "Groceries",
+                   "pl_category_split": None, "pl_category_rechecked_at": None,
+                   "pl_category_next_at": None}
+            ctx = {"categorise_on": True, "categories_new_at": (now - m.timedelta(days=10)).isoformat()}
+            s.check("a split is never moved to a new category by itself, whatever else it carries",
+                    m.receipt_recheck_due(due, ctx)
+                    and not m.receipt_recheck_due({**due, "pl_category_split": "[{}]"}, ctx))
+            s.check("a receipt whose file cannot be opened is not looked at",
+                    m.receipt_document_block({"filename": "zz-not-there.jpg"}) is None)
+    finally:
+        m.ask_receipt_category, m.ask_receipt_split = saved_picker, saved_splitter
+
+    # ------------------------------------------------------------------
     s.section("Noted by the owner, and moved once it is made")
     ev = Everything()
     ev.pl = BooksPennylane()
@@ -844,6 +1085,9 @@ def run():
             s.check("nor the accountant's",
                     receipt_on("99200011")["pl_category_rechecked_at"] is None
                     and not ev.pl.asked("GET", r"/transactions/99200011"))
+            s.check("nor one split between categories: a new one is no home for every part",
+                    receipt_on("99200101")["pl_category_rechecked_at"] is None
+                    and not ev.pl.asked("GET", r"/transactions/99200101"))
             page = m.re.sub(r"\s+", " ", html.unescape(
                 oc.get(f"/admin/receipts/{bf['id']}").get_data(as_text=True)))
             s.check("its page says what it was moved from",
@@ -897,6 +1141,17 @@ def run():
             s.check("a move says what it was before",
                     "Category: Sport - Sport" in body
                     and "Was: “Repas / Réception - Meals / hospitality”" in body, detail=body[:1500])
+            at_split = body.find("Split between categories: each part to check")
+            s.check("a split is told part by part, under its own heading after the poor fits",
+                    at[1] < at_split < at[2] and "1 split between categories" in subject
+                    and f"Category: {m.money(30.20)} Repas / Réception - Meals / hospitality "
+                        f"(food for the kitchen); {m.money(12.10)} Transports - Transport (fuel)"
+                    in body and "Why: Split by the house, by what each line of the receipt bought"
+                    in body, detail=f"{subject} {body[at_split:][:700]}")
+            s.check("and one the owner split, as theirs",
+                    "Why: Split by you" in body
+                    and f"Category: {m.money(35)} Repas / Réception - Meals / hospitality; "
+                        f"{m.money(15)} Transports - Transport" in body)
             s.check("a poor fit names the category that would fit",
                     "Would fit better: “Dépenses personnelles / Compte courant d'associé" in body,
                     detail=body[at[1]:][:900])
