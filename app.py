@@ -481,6 +481,9 @@ AUTOMATION_SETTING_DEFAULTS = {
     "automation_stale_shift_enabled": "1",
     "automation_stale_shift_hours": "14",
     "automation_backup_email_enabled": "1",
+    # The nightly copy to OneDrive. On: it does nothing but say why until
+    # it is on the live server with OneDrive connected.
+    "automation_backup_onedrive_enabled": "1",
     "automation_health_notes_purge_enabled": "1",
     "automation_watch_tasks_enabled": "1",
     # ON: it does nothing until the calendar app is registered, and then the
@@ -9682,6 +9685,31 @@ def init_db():
         ("pennylane_transactions_by_date",
          "CREATE INDEX IF NOT EXISTS idx_pennylane_transactions_date "
          "ON pennylane_transactions(txn_date)"),
+        # The nightly copy to OneDrive (11 Dec 2026): each night's database,
+        # and every file kept beside it, so each is sent once and deleted from
+        # OneDrive on time. run_backup_onedrive_job.
+        ("offsite_database_copies_table",
+         """CREATE TABLE IF NOT EXISTS offsite_database_copies (
+                onedrive_user TEXT NOT NULL,
+                house_day TEXT NOT NULL,
+                name TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                bytes INTEGER,
+                sent_at TEXT NOT NULL,
+                PRIMARY KEY (onedrive_user, house_day))"""),
+        # path is under Files/ in the backup folder; size and mtime are the
+        # file's on the volume when it went, which is how a change is seen.
+        # missing_since: when the volume stopped having it.
+        ("offsite_files_table",
+         """CREATE TABLE IF NOT EXISTS offsite_files (
+                onedrive_user TEXT NOT NULL,
+                path TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                size INTEGER,
+                mtime REAL,
+                sent_at TEXT NOT NULL,
+                missing_since TEXT,
+                PRIMARY KEY (onedrive_user, path))"""),
     ):
         try:
             conn.execute(ddl)
@@ -43400,6 +43428,15 @@ def owner_home_queue(conn):
 # is nobody watching.
 BACKUP_STALE_HOURS = 48
 
+# What says a copy has left the building: a download, the email, or the
+# nightly copy to OneDrive. One list, so every page that asks counts all three;
+# six of them had the first two written out, and a third kind added to one
+# would have been "no backup is arriving" on the others.
+BACKUP_TAKEN_ACTIONS = ("backup_downloaded", "backup_auto_sent", "backup_onedrive")
+BACKUP_TAKEN_SQL = "action IN (%s)" % ", ".join(f"'{a}'" for a in BACKUP_TAKEN_ACTIONS)
+# The scheduled jobs that make one.
+BACKUP_JOBS = ("backup_email", "backup_onedrive")
+
 
 def backup_age_hours(conn):
     """Hours since a backup last left the building, or None if none ever has.
@@ -43409,8 +43446,8 @@ def backup_age_hours(conn):
     same volume that would be lost along with it.
     """
     last = conn.execute(
-        "SELECT created_at FROM audit_log WHERE action IN ('backup_downloaded', "
-        "'backup_auto_sent') ORDER BY created_at DESC LIMIT 1").fetchone()
+        f"SELECT created_at FROM audit_log WHERE {BACKUP_TAKEN_SQL} "
+        "ORDER BY created_at DESC LIMIT 1").fetchone()
     stamp = parse_datetime_iso(last["created_at"]) if last else None
     if stamp is None:
         return None
@@ -43422,15 +43459,18 @@ def backup_job_failure_note(conn):
     halves, instead of the owner reading the age here and the reason elsewhere.
 
     Returns "" when the job has never failed, which is its own signal: nothing
-    is failing, so either nothing is scheduled or it is switched off.
+    is failing, so either nothing is scheduled or it is switched off. Both
+    scheduled backups are asked, the email and the copy to OneDrive, and each
+    failing one says so in its own sentence.
     """
-    row = conn.execute(
-        """SELECT last_message, consecutive_failures AS fails FROM automation_runs
-            WHERE job_name = 'backup_email' AND last_status = 'failed'""").fetchone()
-    if not row:
-        return ""
-    return (f"The scheduled backup has failed {counted(row['fails'], 'run')} in a row. "
-            f"It reports: {row['last_message'] or 'no message'}\n\n")
+    rows = conn.execute(
+        f"""SELECT job_name, last_message, consecutive_failures AS fails FROM automation_runs
+             WHERE job_name IN ({", ".join("?" * len(BACKUP_JOBS))})
+               AND last_status = 'failed' ORDER BY job_name""", BACKUP_JOBS).fetchall()
+    return "".join(
+        f"{'The backup by email' if r['job_name'] == 'backup_email' else 'The backup to OneDrive'} "
+        f"has failed {counted(r['fails'], 'run')} in a row. "
+        f"It reports: {r['last_message'] or 'no message'}\n\n" for r in rows)
 
 
 def backup_gap_detail(age_h):
@@ -45111,7 +45151,7 @@ def staff_dashboard():
             "WHERE status IN ('open', 'enquiry', 'contacted')"
         ).fetchone()["c"]
         last_backup = conn.execute(
-            "SELECT created_at FROM audit_log WHERE action IN ('backup_downloaded', 'backup_auto_sent') "
+            f"SELECT created_at FROM audit_log WHERE {BACKUP_TAKEN_SQL} "
             "ORDER BY created_at DESC LIMIT 1"
         ).fetchone()
         last_backup_at = last_backup["created_at"] if last_backup else None
@@ -82353,7 +82393,7 @@ def build_owner_digest(conn):
         "WHERE status IN ('open', 'enquiry', 'contacted')"
     ).fetchone()["c"]
     last_backup = conn.execute(
-        "SELECT created_at FROM audit_log WHERE action IN ('backup_downloaded', 'backup_auto_sent') "
+        f"SELECT created_at FROM audit_log WHERE {BACKUP_TAKEN_SQL} "
         "ORDER BY created_at DESC LIMIT 1"
     ).fetchone()
     last_backup_at = last_backup["created_at"] if last_backup else None
@@ -118412,7 +118452,8 @@ def watch_task_findings(conn, today=None):
     # arriving four months ago announces itself once, on the morning the
     # database is gone.
     age_h = backup_age_hours(conn)
-    if age_h is None or age_h > BACKUP_STALE_HOURS:
+    no_backup = age_h is None or age_h > BACKUP_STALE_HOURS
+    if no_backup:
         found.append((
             "backup", "No backup is arriving",
             f"The last full backup: {backup_gap_detail(age_h)}.\n\n"
@@ -118421,16 +118462,20 @@ def watch_task_findings(conn, today=None):
               "scheduled one is switched on and whether it is failing.",
             today.isoformat(), "high"))
 
-    # Jobs that have failed more than once running. Excludes the backup, which
-    # the finding above already owns and describes better: "no copy has left
-    # the building since the ninth" is the fact that matters, and raising a
-    # second task saying the send failed would be the same problem twice.
+    # Jobs that have failed more than once running. Excludes the backups while
+    # the finding above is raised, because it already owns them and describes
+    # them better: "no copy has left the building since the ninth" is the fact
+    # that matters, and a second task saying the send failed would be the same
+    # problem twice. While a copy IS arriving, one of the two failing is its own
+    # problem -- the email can fail for weeks behind a OneDrive copy that works
+    # -- so it is raised like any other job.
     failing = [r for r in conn.execute(
         """SELECT job_name, last_message, consecutive_failures AS fails, last_ok_at
              FROM automation_runs
             WHERE last_status = 'failed' AND consecutive_failures >= ?
             ORDER BY consecutive_failures DESC, job_name""",
-        (JOB_FAILURE_STREAK,)).fetchall() if r["job_name"] != "backup_email"]
+        (JOB_FAILURE_STREAK,)).fetchall()
+        if not (no_backup and r["job_name"] in BACKUP_JOBS)]
     for j in take("job", failing):
         label = AUTOMATION_JOB_LABELS.get(j["job_name"], j["job_name"])
         # "not recorded", as Job status says, rather than "never": last_ok_at
@@ -125318,7 +125363,7 @@ def readiness_checks(conn, *, include_slow=True):
         "statement to whoever pays them. Management, Company info.")
 
     last_backup = conn.execute(
-        "SELECT created_at FROM audit_log WHERE action IN ('backup_downloaded', 'backup_auto_sent') "
+        f"SELECT created_at FROM audit_log WHERE {BACKUP_TAKEN_SQL} "
         "ORDER BY id DESC LIMIT 1").fetchone()
     days = None
     if last_backup:
@@ -125378,15 +125423,22 @@ def readiness_checks(conn, *, include_slow=True):
     # fixed number of days, so slowing the job down doesn't turn this check
     # into a permanent red light.
     auto = get_automation_settings(conn)
-    backup_on = auto.get("automation_backup_email_enabled") == "1"
+    email_on = auto.get("automation_backup_email_enabled") == "1"
+    # The nightly copy to OneDrive counts as much as the email: either is a
+    # copy off the server, and with both on it is the nightly one that sets
+    # how often one should be arriving.
+    onedrive_on = auto.get("automation_backup_onedrive_enabled") == "1"
+    backup_on = email_on or onedrive_on
     try:
         interval_h = max(1.0, float(auto.get("automation_backup_interval_hours") or 24))
     except (TypeError, ValueError):
         interval_h = 24.0
+    if onedrive_on:
+        interval_h = 24.0
     grace_h = max(48.0, interval_h * 2)
 
     last_backup = conn.execute(
-        "SELECT created_at FROM audit_log WHERE action IN ('backup_downloaded', 'backup_auto_sent') "
+        f"SELECT created_at FROM audit_log WHERE {BACKUP_TAKEN_SQL} "
         "ORDER BY created_at DESC LIMIT 1"
     ).fetchone()
     last_backup_at = last_backup["created_at"] if last_backup else None
@@ -125414,14 +125466,21 @@ def readiness_checks(conn, *, include_slow=True):
         # than speculating, and "check Automation" becomes the last resort
         # instead of the whole answer.
         days = age_h / 24
+        job = "backup_onedrive" if onedrive_on else "backup_email"
         run = conn.execute(
             """SELECT last_status, last_message, consecutive_failures AS fails
-                 FROM automation_runs WHERE job_name = 'backup_email'""").fetchone()
+                 FROM automation_runs WHERE job_name = ?""", (job,)).fetchone()
         head = (f"Last backup was {in_words(-round(days))}, but one is meant to be taken "
                 f"every {interval_h:.0f}h. ")
         if run and run["last_status"] == "failed":
             why = (f"The job has failed {counted(run['fails'], 'run')} in a row and reports: "
                    f"{run['last_message'] or 'no message'}")
+        elif run and run["last_status"] == "idle":
+            # Not set up rather than failing: OneDrive not connected, say.
+            why = f"The job could not run: {run['last_message'] or 'it did not say why'}"
+        elif run and run["last_status"] == "ok" and job == "backup_onedrive":
+            why = (f"The job reports success, and last said: {run['last_message'] or 'nothing'}. "
+                   "Admin - Automation has a Run now button to try it while you watch.")
         elif run and run["last_status"] == "ok":
             # The worst of the three: the job believes it worked, so the copy
             # is being made and is not arriving. That is an address problem or
@@ -126235,6 +126294,391 @@ def run_backup_email_job(conn):
     short = f", {len(skipped)} file(s) unreadable and left out" if skipped else ""
     return (f"sent to {to_address} ({len(zip_bytes) // 1024}KB)"
             f"{' (database only)' if note else ''}{short}")
+
+
+# ---------------------------------------------------------------------------
+# THE NIGHTLY COPY TO ONEDRIVE (11 Dec 2026).
+#
+# The email backup above cannot carry the house any more. Over 15 MB it sends
+# the database alone, and it never had the occasion files or the site's own
+# photographs at all, so the copy leaving the building each night got smaller
+# as the house got bigger, and said so only inside the zip.
+#
+# So each night a copy of the database goes to OneDrive, and every file kept
+# beside it goes there too, one at a time: each is sent once, and again only
+# if it changes. The job runs hourly, so a new contract or receipt is off the
+# volume within the hour; the database goes on the first run after two.
+#
+# KEPT THIRTY DAYS, AND THE PRIVACY NOTICE SAYS SO. A night's database copy is
+# deleted when it is thirty days old, and a file that leaves the volume leaves
+# OneDrive before thirty days are out. Deleted PERMANENTLY: an item sent to the
+# OneDrive recycle bin stays there for another ninety-three days, which would
+# make the notice untrue. test_backup_onedrive holds the number and the words
+# together.
+#
+# ONLY THE LIVE SERVER DOES THIS. A copy of the app run on a PC holds a copy of
+# the database too, and its copies landing among the real ones would be a
+# stale set of guests' details that nothing here would ever delete.
+# ---------------------------------------------------------------------------
+
+BACKUP_ONEDRIVE_FOLDER = "Gudanes backups"
+# The privacy notice says "thirty days". Change one, change the other.
+BACKUP_KEEP_DAYS = 30
+# The first run from this hour, on the house's clock, takes the night's copy.
+BACKUP_DATABASE_HOUR = 2
+# How long one run spends sending files before it leaves the rest to the next.
+# The Run now button waits for it, so it stays well inside a page load.
+BACKUP_FILES_SECONDS = 60
+# Up to this a file goes in one request; over it, through an upload session.
+BACKUP_ONE_REQUEST_BYTES = 4 * 1024 * 1024
+# An upload session's pieces: a multiple of 320 KiB, as Microsoft requires.
+BACKUP_CHUNK_BYTES = 32 * 320 * 1024
+# Where Microsoft's upload addresses are. A OneDrive for Business one is on the
+# tenant's own sharepoint.com name.
+BACKUP_UPLOAD_HOSTS = ("sharepoint.com", "microsoft.com", "office.com", "office365.com",
+                       "onedrive.com", "live.com")
+BACKUP_DATABASE_NAME = re.compile(r"^gudanes-database-(\d{4}-\d{2}-\d{2})\.zip$")
+# Folders beside the database that are NOT copied, because the site makes every
+# file in them again from one that is. backup_file_folders has the rest, and
+# test_backup_onedrive fails on any folder on the volume in neither.
+BACKUP_REMADE_FOLDERS = ("PIC_DIR", "PHOTO_DERIVED_DIR")
+_BACKUP_ONEDRIVE_LOCK = threading.Lock()
+
+BACKUP_DATABASE_README = (
+    "The Chateau de Gudanes database, as it was on the night in this file's name.\n\n"
+    "To restore: put gudanes_hr.db back on the server's volume where GUDANES_DB_PATH\n"
+    "points (/data/gudanes_hr.db on Railway), with the app stopped. The documents\n"
+    "and photographs are in the Files folder beside this one: put each folder in it\n"
+    "back beside the database. The Vault's passwords and bank details read only\n"
+    "with the VAULT_ENCRYPTION_KEY the server had, which is not in this copy.\n"
+    "DEPLOY.md, 'The nightly copy to OneDrive'.\n")
+
+
+def backup_runs_here():
+    """Whether this is the live server. Railway sets these on its own services
+    and nowhere else; read each time, so the suite can say so for one test."""
+    return bool(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
+                or os.environ.get("RAILWAY_GIT_COMMIT_SHA"))
+
+
+def backup_file_folders():
+    """(name in the copy, folder on the volume, folders inside it left out)."""
+    return (("uploads", UPLOAD_DIR, ()),
+            ("room_photos", ROOM_PHOTO_DIR, ()),
+            ("occasion_files", OCCASION_FILES_DIR, ()),
+            ("mirrored", MIRROR_DIR, (PIC_DIR,)))
+
+
+def backup_onedrive_user(conn):
+    """Whose OneDrive the copy goes to: the one the receipts are filed in."""
+    return receipts_onedrive_user(conn)
+
+
+def backup_files_on_disk():
+    """{path under Files/: (full path, size, mtime)} for every file kept."""
+    found = {}
+    for name, folder, leave_out in backup_file_folders():
+        skip = {os.path.abspath(p) for p in leave_out}
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs
+                             if os.path.abspath(os.path.join(root, d)) not in skip)
+            for fname in sorted(files):
+                full = os.path.join(root, fname)
+                try:
+                    st = os.stat(full)
+                except OSError:
+                    continue                 # gone between the listing and the look
+                rel = os.path.relpath(full, folder).replace(os.sep, "/")
+                found[f"{name}/{rel}"] = (full, st.st_size, st.st_mtime)
+    return found
+
+
+def _drive_path_url(user, path, tail):
+    return (f"{GRAPH_BASE_URL}/users/{quote(user, safe='@')}/drive/root:/"
+            f"{quote(path)}:{tail}")
+
+
+def _backup_upload_url_ok(url):
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and any(host == h or host.endswith("." + h)
+                                           for h in BACKUP_UPLOAD_HOSTS)
+
+
+def backup_upload(token, user, path, full):
+    """One file from the volume to `path` in `user`'s OneDrive, over whatever
+    is there. (item id, None), or (None, Microsoft's words for why not)."""
+    size = os.path.getsize(full)
+    if size <= BACKUP_ONE_REQUEST_BYTES:
+        with open(full, "rb") as fh:
+            data = fh.read()
+        ok, item = onedrive_request(
+            "PUT", _drive_path_url(user, path, "/content?@microsoft.graph.conflictBehavior=replace"),
+            token=token, data=data, content_type="application/octet-stream")
+        if not ok:
+            return None, item
+        if not (item or {}).get("id"):
+            return None, "Microsoft took it but did not say where it put it"
+        return item["id"], None
+    ok, made = onedrive_request(
+        "POST", _drive_path_url(user, path, "/createUploadSession"), token=token,
+        data=json.dumps({"item": {"@microsoft.graph.conflictBehavior": "replace"}}).encode("utf-8"),
+        content_type="application/json")
+    if not ok:
+        return None, made
+    url = (made or {}).get("uploadUrl")
+    if not _backup_upload_url_ok(url):
+        return None, "Microsoft's upload address was not one of its own, so nothing was sent to it"
+    status, body, start = 0, None, 0
+    with open(full, "rb") as fh:
+        while start < size:
+            piece = fh.read(min(BACKUP_CHUNK_BYTES, size - start))
+            if not piece:
+                return None, "it got shorter while it was being copied, so it goes next time"
+            status, body, words = graph_upload_chunk(url, piece, start, size)
+            if status not in (200, 201, 202):
+                return None, words or f"Microsoft answered {status}"
+            start += len(piece)
+    if status in (200, 201) and (body or {}).get("id"):
+        return body["id"], None
+    return None, "Microsoft took every piece but did not say the file was finished"
+
+
+def backup_remove(token, user, item_id):
+    """Delete one of the copy's own items for good, versions and all -- not to
+    the recycle bin. None once it is gone (or was already), else why not."""
+    ok, why = onedrive_request(
+        "POST", f"{GRAPH_BASE_URL}/users/{quote(user, safe='@')}/drive/items/"
+                f"{quote(item_id, safe='')}/permanentDelete",
+        token=token, data=b"", content_type="application/json")
+    if ok or str(why).startswith("Microsoft answered 404"):
+        return None
+    return why
+
+
+def backup_database_copies(token, user):
+    """[(day, item id)] of every database copy in `user`'s backup folder, read
+    from OneDrive itself rather than from the table here: a database put back
+    from an older copy does not know about the copies made after it, and those
+    still have to go when they are thirty days old."""
+    url = _drive_path_url(user, f"{BACKUP_ONEDRIVE_FOLDER}/Database",
+                          "/children?$select=id,name&$top=200")
+    out = []
+    while url:
+        ok, page = onedrive_request("GET", url, token=token)
+        if not ok:
+            if str(page).startswith("Microsoft answered 404"):
+                return out                   # no folder yet, so nothing to expire
+            raise JobFailed(f"could not list the database copies in OneDrive: {page}")
+        for item in (page or {}).get("value") or []:
+            named = BACKUP_DATABASE_NAME.match(item.get("name") or "")
+            day = parse_date(named.group(1)) if named else None
+            if day and item.get("id"):
+                out.append((day, item["id"]))
+        url = (page or {}).get("@odata.nextLink")
+        # The token goes with it, so only ever to Microsoft Graph.
+        if url and not url.startswith(GRAPH_BASE_URL + "/"):
+            raise JobFailed("OneDrive's next page was not on Microsoft Graph, so it was not read")
+    return out
+
+
+def _backup_database_zip(path):
+    """The database, as one consistent copy, zipped to `path` with a README."""
+    snap = path + ".db"
+    try:
+        src = sqlite3.connect(DB_PATH)
+        dst = sqlite3.connect(snap)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+            zf.write(snap, "gudanes_hr.db")
+            zf.writestr("README.txt", BACKUP_DATABASE_README)
+    finally:
+        if os.path.exists(snap):
+            os.remove(snap)
+
+
+def _backup_send_database(conn, token, user, day):
+    """Tonight's database copy to OneDrive. (bytes, None) or (None, why)."""
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix="gudanes-database-", suffix=".zip")
+    os.close(fd)
+    name = f"gudanes-database-{day}.zip"
+    try:
+        _backup_database_zip(tmp)
+        size = os.path.getsize(tmp)
+        item, why = backup_upload(token, user, f"{BACKUP_ONEDRIVE_FOLDER}/Database/{name}", tmp)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    if not item:
+        return None, why
+    conn.execute(
+        """INSERT OR REPLACE INTO offsite_database_copies
+             (onedrive_user, house_day, name, item_id, bytes, sent_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (user, day, name, item, size, datetime.now(timezone.utc).isoformat()))
+    # What backup_age_hours reads: a copy has left the building.
+    log_audit(conn, "backup_onedrive", day, f"{name}, {size // 1024} KB, to {user}'s OneDrive",
+              actor=None)
+    conn.commit()
+    return size, None
+
+
+def _backup_expire_database_copies(conn, token, user, problems):
+    """Delete every database copy thirty days old. Both what the table says
+    went (to whichever OneDrive it went to) and what OneDrive holds."""
+    oldest_kept = house_today() - timedelta(days=BACKUP_KEEP_DAYS - 1)
+    due = {(r["onedrive_user"], r["item_id"]): r["house_day"] for r in conn.execute(
+        "SELECT onedrive_user, item_id, house_day FROM offsite_database_copies "
+        "WHERE house_day < ?", (oldest_kept.isoformat(),))}
+    for day, item_id in backup_database_copies(token, user):
+        if day < oldest_kept:
+            due.setdefault((user, item_id), day.isoformat())
+    gone = 0
+    for (who, item_id), day in sorted(due.items(), key=lambda kv: kv[1]):
+        why = backup_remove(token, who, item_id)
+        if why:
+            problems.append(f"the database copy for {day} could not be deleted: {why}")
+            continue
+        conn.execute("DELETE FROM offsite_database_copies WHERE onedrive_user = ? AND item_id = ?",
+                     (who, item_id))
+        conn.commit()
+        gone += 1
+    return gone
+
+
+def _backup_sync_files(conn, token, user, problems, deadline):
+    """Send what is new or changed, note what has gone, and delete from
+    OneDrive what has been gone long enough. (sent, still to send, deleted)."""
+    now = datetime.now(timezone.utc)
+    on_disk = backup_files_on_disk()
+    held = {r["path"]: r for r in conn.execute(
+        "SELECT * FROM offsite_files WHERE onedrive_user = ?", (user,))}
+    for path, row in held.items():
+        if path not in on_disk and not row["missing_since"]:
+            conn.execute("UPDATE offsite_files SET missing_since = ? "
+                         "WHERE onedrive_user = ? AND path = ?", (now.isoformat(), user, path))
+        elif path in on_disk and row["missing_since"]:
+            conn.execute("UPDATE offsite_files SET missing_since = NULL "
+                         "WHERE onedrive_user = ? AND path = ?", (user, path))
+    # Copies in a OneDrive the house no longer sends to are not kept up to
+    # date, so they go on the same clock as a file that has left the volume.
+    conn.execute("UPDATE offsite_files SET missing_since = ? "
+                 "WHERE onedrive_user != ? AND missing_since IS NULL", (now.isoformat(), user))
+    conn.commit()
+
+    # A day inside the thirty, so a file deleted here is out of OneDrive
+    # before thirty days are up even if a run or two is missed.
+    cutoff = (now - timedelta(days=BACKUP_KEEP_DAYS - 1)).isoformat()
+    deleted = 0
+    for row in conn.execute("SELECT * FROM offsite_files WHERE missing_since IS NOT NULL "
+                            "AND missing_since <= ? ORDER BY path", (cutoff,)).fetchall():
+        why = backup_remove(token, row["onedrive_user"], row["item_id"])
+        if why:
+            problems.append(f"{row['path']} could not be deleted from OneDrive: {why}")
+            continue
+        conn.execute("DELETE FROM offsite_files WHERE onedrive_user = ? AND path = ?",
+                     (row["onedrive_user"], row["path"]))
+        conn.commit()
+        deleted += 1
+
+    todo = [(path, full, size, mtime, held.get(path))
+            for path, (full, size, mtime) in on_disk.items()
+            if not (held.get(path) and held[path]["size"] == size
+                    and held[path]["mtime"] == mtime)]
+    tried = sent = 0
+    for path, full, size, mtime, row in todo:
+        if tried and time.monotonic() >= deadline:
+            break
+        tried += 1
+        if row:
+            # Changed in place. The old one goes first and for good: sent over
+            # the top, OneDrive would keep it as an earlier version for ever.
+            why = backup_remove(token, user, row["item_id"])
+            if why:
+                problems.append(f"{path}: the old copy could not be deleted: {why}")
+                continue
+            conn.execute("DELETE FROM offsite_files WHERE onedrive_user = ? AND path = ?",
+                         (user, path))
+            conn.commit()
+        item, why = backup_upload(token, user, f"{BACKUP_ONEDRIVE_FOLDER}/Files/{path}", full)
+        if not item:
+            problems.append(f"{path}: {why}")
+            continue
+        conn.execute(
+            """INSERT OR REPLACE INTO offsite_files
+                 (onedrive_user, path, item_id, size, mtime, sent_at, missing_since)
+               VALUES (?, ?, ?, ?, ?, ?, NULL)""",
+            (user, path, item, size, mtime, datetime.now(timezone.utc).isoformat()))
+        conn.commit()
+        sent += 1
+    return sent, len(todo) - tried, deleted
+
+
+def run_backup_onedrive_job(conn):
+    """The nightly copy to OneDrive: tonight's database, every file new or
+    changed since the last run, and the deletions thirty days brings. Hourly;
+    the database goes once a night."""
+    if not backup_runs_here():
+        raise JobNotSetUp("only the live server copies itself to OneDrive, and this is "
+                          "not it: its copies would land among the real ones")
+    if not onedrive_configured():
+        raise JobNotSetUp("OneDrive is not connected (DEPLOY.md, Receipts to OneDrive)")
+    user = backup_onedrive_user(conn)
+    if not user:
+        raise JobNotSetUp("no OneDrive is chosen: say whose on the Receipts page, "
+                          "under Where they go")
+    if not _BACKUP_ONEDRIVE_LOCK.acquire(blocking=False):
+        return "a copy was already being made, so this run left it to finish"
+    try:
+        return _backup_onedrive(conn, user)
+    finally:
+        _BACKUP_ONEDRIVE_LOCK.release()
+
+
+def _backup_onedrive(conn, user):
+    conn.commit()                            # nothing held open across the network
+    token = onedrive_token()
+    if not token:
+        raise JobFailed("could not sign in to Microsoft: "
+                        + str(_onedrive_token_cache.get("error") or "no answer"))
+    problems, said = [], []
+    day = house_today_iso()
+    taken = conn.execute("SELECT bytes FROM offsite_database_copies "
+                         "WHERE onedrive_user = ? AND house_day = ?", (user, day)).fetchone()
+    if taken is None and datetime.now(LOCAL_TZ).hour >= BACKUP_DATABASE_HOUR:
+        size, why = _backup_send_database(conn, token, user, day)
+        if why:
+            problems.append(f"the database copy for {day} did not go up: {why}")
+        else:
+            said.append(f"the database for {day} is up ({size // 1024} KB)")
+    elif taken is not None:
+        said.append(f"the database for {day} went up earlier")
+    else:
+        said.append(f"the database for {day} goes after {BACKUP_DATABASE_HOUR:02d}:00")
+
+    deadline = time.monotonic() + BACKUP_FILES_SECONDS
+    sent, left, deleted = _backup_sync_files(conn, token, user, problems, deadline)
+    said.append(f"{counted(sent, 'file')} sent" + (f", {left} still to send" if left else ""))
+    if deleted:
+        said.append(f"{counted(deleted, 'file')} deleted from OneDrive, a month after "
+                    "leaving the server")
+    expired = _backup_expire_database_copies(conn, token, user, problems)
+    if expired:
+        said.append(f"{counted(expired, 'database copy', 'database copies')} "
+                    f"{BACKUP_KEEP_DAYS} days old deleted")
+    summary = f"to {user}'s OneDrive: " + "; ".join(said)
+    if problems:
+        shown = "; ".join(problems[:3])
+        more = f"; and {len(problems) - 3} more" if len(problems) > 3 else ""
+        raise JobFailed(f"{shown}{more}. Otherwise {summary}")
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -140240,6 +140684,10 @@ AUTOMATION_JOBS = [
     # Every run of the thread: a letter set for 9:00 goes by 9:05.
     ("group_letters", "automation_group_letters_enabled", None, 240, run_group_letters_job),
     ("backup_email", "automation_backup_email_enabled", "automation_backup_interval_hours", None, run_backup_email_job),
+    # Hourly, so a new document is off the volume within the hour; the
+    # database goes on the first run after two in the morning.
+    ("backup_onedrive", "automation_backup_onedrive_enabled", None, 3600,
+     run_backup_onedrive_job),
     # Daily is enough: it works a month ahead, so a missed day costs
     # nothing and a slot is never generated at short notice.
     ("social_schedule", "automation_social_schedule_enabled", None, 24 * 3600, run_social_schedule_job),
@@ -140942,6 +141390,15 @@ AUTOMATION_SWITCHES = [
      "label": "Keep the house's own copy of the site's photographs",
      "what": "So the site stops depending on a Squarespace account it no longer "
              "publishes from."},
+    {"key": "automation_backup_onedrive_enabled", "job": "backup_onedrive",
+     "runs": ("run_backup_onedrive_job",), "group": "records", "reaches": (),
+     "label": "Backup to OneDrive",
+     "what": "A copy of the database every night after two, and every document and "
+             "photograph kept with it, new ones within the hour, into the Gudanes "
+             "backups folder of the OneDrive set on the Receipts page. Each night's "
+             "copy is kept thirty days; a file deleted here goes from OneDrive within "
+             "thirty days. Deleted for good, not to the recycle bin. Only the live "
+             "server sends."},
     {"key": "automation_page_translation_enabled", "job": "page_translation",
      "runs": ("run_page_translation_job",), "group": "records", "reaches": (),
      "label": "Translate new public-page text",

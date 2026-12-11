@@ -394,6 +394,8 @@ SUITES = [
     "test_booking_race",
     "test_restore_drill",
     "test_backup_resilience",
+    # The nightly copy to OneDrive: the database and every file, thirty days.
+    "test_backup_onedrive",
     "test_comms_and_escalation",
     "test_house_config",
     "test_accessibility",

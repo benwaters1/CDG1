@@ -1228,6 +1228,46 @@ and read a second time only when the figures do not add up.
 
 ---
 
+## The nightly copy to OneDrive (11 Dec 2026)
+
+Everything on the Railway volume is copied to OneDrive, into a folder called
+**Gudanes backups** in the OneDrive the receipts go to (the Receipts page,
+*Where they go*). Nothing more to set up: it uses the same Files.ReadWrite.All
+permission as the receipts, and it is on (Management → Automation, "Backup to
+OneDrive").
+
+- **Database/** — one zip a night, `gudanes-database-YYYY-MM-DD.zip`, taken on
+  the first run after 02:00. Inside: `gudanes_hr.db` and a README.
+- **Files/** — every file kept beside the database, one by one, in the same
+  folders as on the volume: `uploads`, `room_photos`, `occasion_files` and
+  `mirrored`. The job runs every hour and sends what is new or changed, so a
+  new document is off the server within the hour. `mirrored/sized` and
+  `photo_sizes` are left out: the site makes every file in them again by itself.
+- **Thirty days.** A night's database zip is deleted when it is thirty days
+  old, and a file deleted on the server is deleted from OneDrive within thirty
+  days. Deleted for good, not to the recycle bin, because the privacy notice
+  says thirty days and the recycle bin would keep it another ninety-three. If
+  you want to keep a copy for longer, download one from the folder: anything
+  you put elsewhere is yours to look after.
+- **Only the live server sends.** A copy of the app run on a PC refuses
+  ("only the live server copies itself to OneDrive"), so a stale database never
+  lands among the real ones.
+
+The emailed backup still runs beside it, and the owner home counts either as a
+copy leaving the building.
+
+**To restore,** with the app stopped:
+
+1. Unzip the night you want and put `gudanes_hr.db` where `GUDANES_DB_PATH`
+   points (`/data/gudanes_hr.db`).
+2. Put the four folders from **Files/** back beside it (`/data/uploads`,
+   `/data/room_photos`, `/data/occasion_files`, `/data/mirrored`).
+3. Start it. The Vault's passwords and bank details read only with the same
+   `VAULT_ENCRYPTION_KEY` the server had: keep your copy of it outside Railway
+   (see "Changing the vault key").
+
+---
+
 ## Option B — A cheap VPS (more control, ~€5/month, ~30-45 minutes)
 
 Providers: Hetzner, DigitalOcean, or similar. Any small/cheapest tier works
