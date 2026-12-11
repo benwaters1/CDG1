@@ -112485,10 +112485,10 @@ def receipt_category_setup(conn):
     refused = receipt_setting(conn, "receipts_categories_error")
     if refused:
         return {"name": "Categories", "ok": False,
-                "said": (f"Held: Pennylane refuses the house's key this. {refused} Its key "
+                "said": (f"Waiting for Pennylane's key to allow it. {refused} The key "
                          f"needs categories and transactions allowed, with writing, when it "
                          f"is made in Pennylane. Nothing is lost meanwhile: each payment is "
-                         f"given its category once it does.")}
+                         f"given its category once it can be.")}
     listed = conn.execute(
         "SELECT COUNT(*) FROM pennylane_categories WHERE gone_at IS NULL "
         "AND COALESCE(direction, 'cash_out') != 'cash_in'").fetchone()[0]
