@@ -11650,11 +11650,12 @@ AREA_TITLES = {
 # can see, which is how 181 of them accumulated unnoticed.
 # The receipts' pages besides the list (see RECEIPTS FROM A PHONE).
 RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
-                 "admin_receipt_bank", "admin_receipt_no_bank", "admin_receipt_read_again",
+                 "admin_receipt_bank", "admin_receipt_read_again",
                  "admin_receipt_retry", "admin_receipt_set_aside", "admin_receipts_upload",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
                  "admin_receipts_mail_now", "admin_receipts_inbox",
+                 "admin_receipts_mail_again",
                  "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget")
 
 OWNER_ONLY_AREAS = {
@@ -108793,23 +108794,35 @@ RECEIPT_MAX_TOKENS = 20000
 # paper prints it, the figure before VAT, the VAT table, whether the reader was
 # sure of every digit. All required and nullable, so the reader says "none"
 # rather than leaving one out, and the schema gains no optional fields.
+# 11 Dec 2026: Anthropic allows 16 parameters that may be null (a type list
+# such as ["string", "null"], or anyOf) across one request, counting those
+# inside an array's items. These fields took the receipt readers to 20, and
+# every photograph, PDF and invoice email was refused with a 400 before a word
+# of it was read -- 46 on the first morning the inbox reader ran. No test
+# could see it: every one stands the reader in. So the text fields here that
+# only check a reading are plain strings, empty when nothing is printed, and
+# made None again where the answer arrives (receipt_blanks_to_none); a VAT
+# line is three plain numbers, left out when they are not all printed.
+# test_claude_schema_limits counts every schema the app sends.
 RECEIPT_CHECK_FIELDS = {
-    "total_label": {"type": ["string", "null"],
+    "total_label": {"type": "string",
                     "description": "The words printed beside the total you took, as printed: "
-                                   "'Total TTC', 'Net à payer', 'TOTAL', 'À PAYER'."},
-    "total_as_printed": {"type": ["string", "null"],
+                                   "'Total TTC', 'Net à payer', 'TOTAL', 'À PAYER'. Empty "
+                                   "when there are none."},
+    "total_as_printed": {"type": "string",
                          "description": "That total exactly as printed, every character: "
-                                        "'1 234,56 €', '37,70'."},
+                                        "'1 234,56 €', '37,70'. Empty when there is none."},
     "amount_before_tax": {"type": ["number", "null"],
                           "description": "The total before VAT (Total HT), if printed."},
     "vat_lines": {"type": "array",
                   "description": "Each line of the VAT summary (TVA): the rate in percent, the "
                                  "amount it is charged on (base HT) and the VAT. Empty when "
-                                 "there is none.",
+                                 "there is none. Leave out a line whose three figures are not "
+                                 "all printed.",
                   "items": {"type": "object",
-                            "properties": {"rate": {"type": ["number", "null"]},
-                                           "base": {"type": ["number", "null"]},
-                                           "tax": {"type": ["number", "null"]}},
+                            "properties": {"rate": {"type": "number"},
+                                           "base": {"type": "number"},
+                                           "tax": {"type": "number"}},
                             "required": ["rate", "base", "tax"],
                             "additionalProperties": False}},
     "amount_due": {"type": ["number", "null"],
@@ -108826,16 +108839,17 @@ RECEIPT_CHECK_FIELDS = {
                                      "'Prélevé le'). to_pay: a bill the house still has to pay "
                                      "(an échéance, 'à régler', bank details for a transfer). "
                                      "unknown: it does not say."},
-    "iban": {"type": ["string", "null"],
+    "iban": {"type": "string",
              "description": "The supplier's IBAN printed for paying it (RIB, coordonnées "
-                            "bancaires), as printed. Never the house's own."},
-    "payment_reference": {"type": ["string", "null"],
+                            "bancaires), as printed. Never the house's own. Empty when none "
+                            "is printed."},
+    "payment_reference": {"type": "string",
                           "description": "A reference the supplier asks to be put on the "
-                                         "payment, if it asks for one."},
-    "vendor_vat_number": {"type": ["string", "null"],
+                                         "payment, if it asks for one. Empty if not."},
+    "vendor_vat_number": {"type": "string",
                           "description": "The supplier's VAT number (N° TVA intracommunautaire, "
                                          "FR and eleven characters), or its SIRET if it prints "
-                                         "no VAT number."},
+                                         "no VAT number. Empty when it prints neither."},
     "issued_by_house": {"type": "boolean",
                         "description": "True if the Château de Gudanes issued this document (its "
                                        "own bill or receipt to a guest), rather than a supplier "
@@ -108846,9 +108860,25 @@ RECEIPT_CHECK_FIELDS = {
     "total_sure": {"type": "boolean",
                    "description": "False if any digit of the total, or of the date, was hard "
                                   "to make out."},
-    "doubts": {"type": ["string", "null"],
-               "description": "Anything you were unsure of, in a few words, or null."},
+    "doubts": {"type": "string",
+               "description": "Anything you were unsure of, in a few words. Empty when "
+                              "nothing was."},
 }
+
+# Asked for as plain strings (above), so an empty one means nothing printed.
+RECEIPT_BLANK_MEANS_NONE = ("total_label", "total_as_printed", "iban", "payment_reference",
+                            "vendor_vat_number", "doubts")
+
+
+def receipt_blanks_to_none(reading):
+    """A reading as the rest of the app expects it: a check field the reader
+    left empty is None, as it was when it could answer null. In place, and
+    returned."""
+    if isinstance(reading, dict):
+        for key in RECEIPT_BLANK_MEANS_NONE:
+            if isinstance(reading.get(key), str) and not reading[key].strip():
+                reading[key] = None
+    return reading
 
 RECEIPT_SCHEMA = {
     "type": "object",
@@ -108988,7 +109018,7 @@ def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None):
     if parsed.get("unreadable"):
         _LAST_RECEIPT_READ.why = "unreadable"
         return None
-    return parsed
+    return receipt_blanks_to_none(parsed)
 
 
 
@@ -109235,6 +109265,8 @@ def _receipt_listing(block, schema, system, ask, what):
     if parsed.get("unreadable") or not parsed.get("receipts"):
         _LAST_RECEIPT_READ.why = "unreadable"
         return None
+    for each in parsed["receipts"]:
+        receipt_blanks_to_none(each)
     return parsed
 
 
@@ -109390,9 +109422,6 @@ RECEIPT_SETTING_DEFAULTS = {
     "receipts_onedrive_folder": "Receipts",
     # Matched receipts go to Pennylane by themselves.
     "receipts_auto_pennylane": "1",
-    # A bill still to pay goes to Pennylane as soon as it is read, and its
-    # payment is matched to it when it reaches the bank.
-    "receipts_bills_early": "1",
     # Invoices read from the inboxes (9 Dec 2026). Off until the owner ticks
     # it, because it reads, tags and can move mail in a live mailbox.
     "receipts_mail_on": "0",
@@ -111039,6 +111068,11 @@ def _receipt_pennylane_step(snap_id):
     txn = (conn.execute("SELECT * FROM pennylane_transactions WHERE id = ?",
                         (snap["bank_txn_id"],)).fetchone() if snap["bank_txn_id"] else None)
     conn.close()
+    if txn is None and not snap["pl_invoice_id"]:
+        # No bank line, nothing in Pennylane: not one request is made.
+        _receipt_set(snap_id, pl_error="no bank line, so nothing goes to Pennylane",
+                     next_try_at=None)
+        return
     ref = f"gudanes-receipt-{snap_id}"
 
     if txn is not None and not snap["pl_invoice_id"]:
@@ -111300,14 +111334,14 @@ RECEIPT_EMAIL_WHY = {
     "no_line": ("no bank line yet",
                 "No bank line in Pennylane has matched it in the {days} days since its date. "
                 "Paid in cash, on a card Pennylane does not read, or a figure misread? Check the "
-                "total and the date on its page, or send it to Pennylane without a bank line. It "
-                "is still looked for every hour, and goes to Pennylane by itself if one comes."),
+                "total and the date on its page. It is still looked for every hour, and goes on "
+                "its bank line in Pennylane if one comes."),
     "choose": ("pick its bank line",
                "{choices} bank lines have exactly this total near its date, so it was not sent "
                "by itself. Pick the right one on its page and it goes."),
     "cash": ("paid in cash",
-             "Paid in cash, so there is no bank line to match it to. Send it to Pennylane from "
-             "its page."),
+             "Paid in cash, so there is no bank line to put it on. It stays here and on "
+             "OneDrive, and nothing goes to Pennylane."),
     "doubt": ("check its figures",
               "It was read twice and its figures still do not add up: {doubt}. Check them "
               "against {off} on its page; once saved, it carries on by itself."),
@@ -111328,8 +111362,7 @@ def receipt_context(conn):
     return {"synced_at": receipt_setting(conn, "receipts_bank_synced_at"),
             "wait_days": _receipt_int_setting(conn, "receipts_wait_days", 1, 60),
             "today": house_today(), "reader_on": claude_configured(),
-            "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured(),
-            "bills_early": receipt_setting(conn, "receipts_bills_early") != "0"}
+            "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured()}
 
 
 def receipt_retake_pending(snap):
@@ -111463,16 +111496,18 @@ def receipt_next_step(conn, snap, *, ctx=None):
         return "settle"
     if not snap["pdf_filename"]:
         return "pdf"
-    # Matching runs whether or not sending by itself is on: with it off a match
-    # is only counted, never taken (_receipt_match_step), and a line the owner
-    # chose, or a receipt they sent without one, goes because they said so.
+    # Nothing goes to Pennylane but a receipt on the bank line it paid (owner,
+    # 11 Dec 2026: "it shouldn't create anything in Pennylane, only match" --
+    # the whole of this is photographs on reconciliations). Its photograph
+    # goes in as that line's purchase invoice, the only way Pennylane holds a
+    # paper on a line, and is matched to it at once. A bill before its
+    # payment, a cash receipt, one with no line: none goes; each stays here
+    # and on OneDrive. Matching runs whether or not sending by itself is on:
+    # with it off a match is only counted, never taken (_receipt_match_step),
+    # and a line the owner chose goes because they said so.
     if receipt_ready(snap) and ctx["pennylane_on"] and not snap["pl_matched_at"]:
         tries_left = (snap["pl_attempts"] or 0) < RECEIPT_PENNYLANE_TRIES
         if snap["bank_txn_id"] and tries_left:
-            return "pennylane"
-        if snap["pl_no_bank"] and not snap["pl_sent_at"] and tries_left:
-            return "pennylane"
-        if ctx["bills_early"] and receipt_is_bill(snap) and not snap["pl_sent_at"] and tries_left:
             return "pennylane"
         synced = ctx["synced_at"]
         if (not snap["bank_txn_id"] and not snap["paid_cash"] and not snap["pl_no_bank"]
@@ -111880,6 +111915,35 @@ def email_to_pdf(meta, html=None, text=None):
 
     buf = io.BytesIO()
     width = A4[0] - 36 * mm
+    # The page inside its margins and the frame's own padding.
+    frame_h = A4[1] - 32 * mm - 12
+
+    def table_of(rows, widths, style):
+        """Rows as a table, except a row taller than a page. A table breaks
+        between rows, never inside one, so a row too tall for any page stops
+        the whole PDF (reportlab's LayoutError). On 11 Dec one email's layout
+        table did, and the inbox reader stopped on it every hour. Such a row
+        is laid out as its cells' paragraphs, one after another, which break
+        across pages like any other words."""
+        out, run = [], []
+
+        def close():
+            if run:
+                t = Table(list(run), colWidths=widths)
+                t.setStyle(TableStyle(style))
+                out.append(t)
+                run.clear()
+        for row in rows:
+            # A cell's words have its width less 6 points each side.
+            tall = max(p.wrap(w - 12, frame_h * 8)[1] for p, w in zip(row, widths))
+            if tall + 6 < frame_h - 12:
+                run.append(row)
+            else:
+                close()
+                out.extend(p for p in row if p.getPlainText().strip())
+        close()
+        return out
+
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
                             topMargin=16 * mm, bottomMargin=16 * mm,
                             title=_pdf_safe(meta.get("subject") or "Email"),
@@ -111887,13 +111951,14 @@ def email_to_pdf(meta, html=None, text=None):
     rows = [(k, meta.get(key)) for k, key in (("From", "from"), ("To", "to"), ("Date", "date"),
                                                ("Subject", "subject"),
                                                ("Received in", "mailbox"))]
-    box = Table([[para(k, label), para(xml_escape(str(v or "—")), small)] for k, v in rows],
-                colWidths=[28 * mm, width - 28 * mm])
-    box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f1efe9")),
-                             ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                             ("TOPPADDING", (0, 0), (-1, -1), 3),
-                             ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
-    story = [box, Spacer(1, 8 * mm)]
+    story = table_of([[para(k, label), para(xml_escape(str(v or "—")), small)]
+                      for k, v in rows],
+                     [28 * mm, width - 28 * mm],
+                     [("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f1efe9")),
+                      ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                      ("TOPPADDING", (0, 0), (-1, -1), 3),
+                      ("BOTTOMPADDING", (0, 0), (-1, -1), 3)])
+    story.append(Spacer(1, 8 * mm))
     if html and html.strip():
         blocks = email_blocks(html[:EMAIL_PDF_MAX_CHARS])
     else:
@@ -111912,14 +111977,14 @@ def email_to_pdf(meta, html=None, text=None):
                           default=0)
             weights.append(min(max(longest, 4), 40))
         widths = [width * w / sum(weights) for w in weights]
-        grid = Table([[para(r[i] if i < len(r) else "", small) for i in range(ncols)]
-                      for r in cells], colWidths=widths, repeatRows=0)
-        grid.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
-                                  ("LINEBELOW", (0, 0), (-1, -1), 0.25,
-                                   colors.HexColor("#d9d4c7")),
-                                  ("TOPPADDING", (0, 0), (-1, -1), 2),
-                                  ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
-        story.extend([grid, Spacer(1, 3 * mm)])
+        story.extend(table_of([[para(r[i] if i < len(r) else "", small) for i in range(ncols)]
+                               for r in cells], widths,
+                              [("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LINEBELOW", (0, 0), (-1, -1), 0.25,
+                                colors.HexColor("#d9d4c7")),
+                               ("TOPPADDING", (0, 0), (-1, -1), 2),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+        story.append(Spacer(1, 3 * mm))
     if not blocks:
         story.append(para("(The email has no words in it.)", body))
     doc.build(story)
@@ -111954,6 +112019,10 @@ RECEIPT_MAIL_PER_RUN = 40
 RECEIPT_MAIL_FILE_MAX = 20 * 1024 * 1024
 # A picture smaller than this in an email is a logo or a signature.
 RECEIPT_MAIL_IMAGE_MIN = 12 * 1024
+# A picture set in an email's own words is a logo, a signature or a banner --
+# unless it is this big, which is a photograph. iPhone Mail sends every photo
+# inline, so a phone's photographed receipts arrive that way.
+RECEIPT_MAIL_INLINE_PHOTO_MIN = 100 * 1024
 RECEIPT_MAIL_TRIAGE_MODEL = "claude-haiku-5-5"
 RECEIPT_MAIL_PREFER = {"Prefer": 'IdType="ImmutableId"'}
 RECEIPT_MAIL_TYPES = {"application/pdf": "pdf", "image/jpeg": "img", "image/jpg": "img",
@@ -112035,19 +112104,33 @@ def receipt_mail_is_ours(msg, mailbox=None):
     return bool(sent)
 
 
+# 11 Dec 2026, the first morning on the real accounts inbox: asked only WHERE
+# an invoice was, the sorter answered "email" for newsletters, alerts, quotes
+# and payment reminders -- the email being where the words were -- while
+# writing in the same answer that each was not an invoice. 33 of the first 40
+# emails were taken in; 15 were nothing of the kind, and every one of those
+# would have been read, emailed to accounts as unreadable, or sent to
+# Pennylane as a bill. So whether it IS one is now asked on its own, after
+# the why, so the answer follows the reasoning rather than coming before it,
+# and receipt_mail_one keeps to it.
 RECEIPT_MAIL_TRIAGE_SCHEMA = {
     "type": "object",
     "properties": {
+        "why": {"type": "string", "description": "A few words on what the email is."},
+        "bought": {"type": "boolean",
+                   "description": "True only if the email, or a file attached to it, is an "
+                                  "invoice or bill, a receipt, a credit note, or an order's or "
+                                  "a subscription's confirmation stating the amount, for "
+                                  "something the house bought. False for everything else."},
         "holds": {"type": "string", "enum": ["attachments", "email", "none"],
-                  "description": "attachments: an attached file is an invoice, receipt or "
-                                 "credit note. email: none is attached, and the email itself "
-                                 "is one. none: anything else."},
+                  "description": "Where it is. attachments: an attached file is one. email: "
+                                 "none is attached, and the email's own words are one, the "
+                                 "amount included. none: bought is false."},
         "attachments": {"type": "array", "items": {"type": "string"},
                         "description": "The names of the attached files that are invoices, "
                                        "receipts or credit notes, exactly as listed."},
-        "why": {"type": "string", "description": "A few words on what the email is."},
     },
-    "required": ["holds", "attachments", "why"],
+    "required": ["why", "bought", "holds", "attachments"],
     "additionalProperties": False,
 }
 
@@ -112057,11 +112140,20 @@ RECEIPT_MAIL_TRIAGE_SYSTEM = (
     "document the house must account for as something it bought: a supplier's invoice "
     "or bill (facture), a receipt (reçu, ticket), a credit note (avoir), an online "
     "order's or a subscription's confirmation that states what was bought and the "
-    "amount. Not a cost: a guest writing, a booking, a newsletter or an advert, a quote "
-    "(devis) not yet accepted, a statement of account (relevé), a payment the house "
-    "RECEIVED, an invoice the house itself SENT, a delivery note with no prices. When "
-    "an attached PDF may be an invoice and you cannot tell, say attachments: it is read "
-    "properly afterwards, and one missed is worse than one read for nothing."
+    "amount. Most email is not one. Not a cost: a guest writing, a booking, a newsletter "
+    "or an advert, a welcome, a notice or an alert (usage, renewal, a trial ending), a "
+    "sign-in or a review request, terms and conditions, a brochure, a quote (devis) not "
+    "yet accepted, a statement of account (relevé), a reminder that a bill is due or "
+    "overdue, a payment that failed or a card that was declined (the bill itself is the "
+    "document, not what is said about it afterwards), a payment the house RECEIVED, an "
+    "invoice the house itself SENT, a delivery note with no prices. When an invoice and "
+    "a receipt for the same payment are both attached, name only the invoice: they are "
+    "one purchase. When an attached PDF may be an invoice and you cannot tell, say "
+    "attachments: it is read properly afterwards, and one missed is worse than one read "
+    "for nothing. Photographs sent with a few words of the sender's own (\"the receipts "
+    "from this morning\") are receipts sent in to be filed: say attachments and name them. "
+    "An email with nothing attached is one only when its own words say what "
+    "was bought and for how much."
 )
 
 
@@ -112090,9 +112182,34 @@ def triage_invoice_mail(subject, sender, text, files):
     return parsed
 
 
+# A figure that could be a price: a decimal one, or one beside a currency.
+_RECEIPT_MAIL_AMOUNT = re.compile(
+    r"\d[,.]\d\d\b|[€$£]\s?\d|\d\s?(?:€|\b(?:EUR|USD|AUD|GBP|CHF)\b)"
+    r"|\b(?:EUR|USD|AUD|GBP|CHF)\s?\d", re.I)
+
+
+def receipt_mail_has_amount(words):
+    """Whether these words state an amount at all. An email taken in as its
+    own invoice must: one that states none cannot be booked, and is a notice
+    about a purchase rather than the record of one."""
+    return bool(_RECEIPT_MAIL_AMOUNT.search(words or ""))
+
+
 _RECEIPT_MAIL_WORDS = re.compile(
     r"\b(factur\w*|invoice|re[çc]u|receipt|avoir|credit note|ticket|commande|order|"
     r"abonnement|subscription|paiement|payment|montant|total)\b", re.I)
+
+
+# A phone's or a mail program's own sign-off, which is not the sender's words.
+_RECEIPT_MAIL_SIGN_OFF = re.compile(
+    r"(?im)^\s*(sent from|envoy[ée] (de|depuis)|enviado desde|get outlook|obtenir outlook)\b.*$")
+RECEIPT_MAIL_FEW_WORDS = 12
+
+
+def receipt_mail_wordless(text):
+    """Whether an email says next to nothing of its own: its sign-off aside,
+    a dozen words at most ("Receipts from this morning")."""
+    return len(_RECEIPT_MAIL_SIGN_OFF.sub(" ", text or "").split()) <= RECEIPT_MAIL_FEW_WORDS
 
 
 def receipt_mail_guess(subject, text, files):
@@ -112146,7 +112263,8 @@ def _receipt_mail_files(token, mailbox, message_id):
         size = int(a.get("size") or 0)
         if not kind or size > RECEIPT_MAIL_FILE_MAX:
             continue
-        if kind == "img" and (a.get("isInline") or size < RECEIPT_MAIL_IMAGE_MIN):
+        if kind == "img" and size < (RECEIPT_MAIL_INLINE_PHOTO_MIN if a.get("isInline")
+                                     else RECEIPT_MAIL_IMAGE_MIN):
             continue
         files.append({"id": a.get("id"), "name": name, "type": ctype, "kind": kind,
                       "size": size})
@@ -112233,18 +112351,34 @@ def receipt_mail_one(token, mailbox, msg):
     body = full.get("body") or {}
     is_html = (body.get("contentType") or "").lower() == "html"
     text = receipt_mail_text(body.get("content") or "", is_html)
-    files = []
-    if msg.get("hasAttachments"):
-        files = _receipt_mail_files(token, mailbox, msg["id"])
-        if files is None:
-            return None, None, 0, graph_last_error() or "its attachments could not be listed"
+    # Asked of every email, never only of those Microsoft says have files:
+    # it says an email has none when every file in it is inline, and iPhone
+    # Mail sends photographs inline. On 11 Dec four photographed receipts
+    # were passed over as a blank email so.
+    files = _receipt_mail_files(token, mailbox, msg["id"])
+    if files is None:
+        return None, None, 0, graph_last_error() or "its attachments could not be listed"
     sender = ((msg.get("from") or {}).get("emailAddress") or {})
     sender_words = f"{sender.get('name') or ''} <{sender.get('address') or ''}>".strip()
     subject = msg.get("subject") or ""
-    sorted_ = triage_invoice_mail(subject, sender_words, text, files) \
-        or receipt_mail_guess(subject, text, files)
+    photos = [f["name"] for f in files if f["kind"] == "img"]
+    if photos and len(photos) == len(files) and receipt_mail_wordless(f"{subject}\n{text}"):
+        # Photographs and next to no words: receipts sent in to be filed. The
+        # sorter is told files' names, never shown the pictures, so it has
+        # nothing to go on and is not asked; each is read properly next.
+        sorted_ = {"holds": "attachments", "attachments": photos, "bought": True,
+                   "why": ("a photograph and next to no words: a receipt sent in to be filed"
+                           if len(photos) == 1 else
+                           f"{len(photos)} photographs and next to no words: receipts sent "
+                           "in to be filed")}
+    else:
+        sorted_ = triage_invoice_mail(subject, sender_words, text, files) \
+            or receipt_mail_guess(subject, text, files)
     holds = sorted_.get("holds")
     why = (sorted_.get("why") or "").strip()
+    if sorted_.get("bought") is False:
+        # Said not to be a purchase: kept to, wherever it says the words are.
+        holds = "none"
     meta = {"source": "mail", "mail_box": mailbox, "mail_id": msg["id"]}
     made = 0
     if holds == "attachments":
@@ -112264,6 +112398,9 @@ def receipt_mail_one(token, mailbox, msg):
                 made += 1
             except ValueError as e:
                 why = f"{why}; {f['name']} is not a document that can be read ({e})"
+    if holds == "email" and not receipt_mail_has_amount(f"{subject}\n{text}"):
+        holds = "none"
+        why = f"{why}; it states no amount" if why else "it states no amount"
     if holds == "email":
         when = msg.get("receivedDateTime") or ""
         try:
@@ -112339,7 +112476,16 @@ def receipt_mail_read_box(token, mailbox, since):
                 break
             if msg["id"] in seen:
                 continue
-            outcome, why, documents, error = receipt_mail_one(token, mailbox, msg)
+            try:
+                outcome, why, documents, error = receipt_mail_one(token, mailbox, msg)
+            except Exception as e:
+                # Something in the house broke on this one email. It is tried
+                # again like one Microsoft would not give, and passed after
+                # three, so one email never holds back every one after it: on
+                # 11 Dec a layout fault in one stopped the reader for good.
+                note_site_error("job", "reading one email for invoices", e)
+                outcome, why, documents = None, None, 0
+                error = f"{type(e).__name__}: {str(e)[:300]}"
             conn = get_db()
             if error:
                 prior = conn.execute(
@@ -113454,32 +113600,6 @@ def admin_receipt_bank_name_forget(name_id):
     return redirect(url_for("admin_receipts") + "#bank-names")
 
 
-@app.route("/admin/receipts/<int:snap_id>/no-bank-line", methods=["POST"])
-@owner_required
-def admin_receipt_no_bank(snap_id):
-    """Send it to Pennylane with no bank line: paid in cash, by somebody who
-    is paid back, or on a card whose bank Pennylane does not read."""
-    conn = get_db()
-    row = _receipt_row(conn, snap_id)
-    if row["pl_sent_at"] or not receipt_ready(row):
-        conn.close()
-        flash("It needs a date and a total first, and must not be in Pennylane already.",
-              "error")
-        return _receipt_back(snap_id)
-    conn.execute(
-        """UPDATE receipt_snaps SET pl_no_bank = 1, bank_txn_id = NULL, bank_how = NULL,
-                  pl_error = NULL, pl_attempts = 0, next_try_at = NULL,
-                  checked_at = COALESCE(checked_at, ?) WHERE id = ?""",
-        (datetime.now(timezone.utc).isoformat(), snap_id))
-    log_audit(conn, "receipt_sent_without_bank_line", f"receipt #{snap_id}",
-              f"{row['vendor']} {row['total']}")
-    conn.commit()
-    conn.close()
-    wake_receipt_worker()
-    flash("It goes to Pennylane without a bank line in a moment.", "success")
-    return _receipt_back(snap_id)
-
-
 @app.route("/admin/receipts/<int:snap_id>/read-again", methods=["POST"])
 @owner_required
 def admin_receipt_read_again(snap_id):
@@ -113657,7 +113777,6 @@ def admin_receipts_settings():
         except ValueError:
             values[key] = RECEIPT_SETTING_DEFAULTS[key]
     values["receipts_auto_pennylane"] = "1" if f.get("receipts_auto_pennylane") else "0"
-    values["receipts_bills_early"] = "1" if f.get("receipts_bills_early") else "0"
     values["receipts_mail_on"] = "1" if f.get("receipts_mail_on") else "0"
     boxes = [a.strip().lower() for a in re.split(r"[,;\s]+", f.get("receipts_mail_boxes") or "")
              if a.strip()]
@@ -113735,6 +113854,67 @@ def admin_receipts_mail_now():
     return redirect(url_for("admin_receipts_inbox"))
 
 
+# What the owner can have looked at again: one passed over as not an
+# invoice, or one given up on. Never a guest's (not this reader's to read),
+# the app's own, or one already taken in, which would be taken in twice.
+RECEIPT_MAIL_AGAIN = ("not_a_bill", "failed")
+
+
+@app.route("/admin/receipts/inbox/again", methods=["POST"])
+@owner_required
+def admin_receipts_mail_again():
+    """One email the reader passed over, looked at again now: for the one it
+    got wrong. The hourly reader never goes back, since it reads on from
+    where it stopped."""
+    mailbox = (request.form.get("mailbox") or "").strip()
+    message_id = (request.form.get("message_id") or "").strip()
+    back = redirect(url_for("admin_receipts_inbox"))
+    conn = get_db()
+    row = conn.execute("SELECT outcome FROM receipt_mail_seen WHERE mailbox = ? "
+                       "AND message_id = ?", (mailbox, message_id)).fetchone()
+    on = receipt_mail_on(conn)
+    conn.close()
+    if row is None or row["outcome"] not in RECEIPT_MAIL_AGAIN:
+        flash("That email cannot be looked at again: only one passed over as not an invoice, "
+              "or one that could not be read, can.", "error")
+        return back
+    if not on:
+        flash("Reading the inboxes is switched off, or Microsoft 365 is not connected.",
+              "error")
+        return back
+    token = get_graph_token()
+    msg = graph_get(f"/users/{mailbox}/messages/{message_id}", token,
+                    headers=RECEIPT_MAIL_PREFER,
+                    params={"$select": "id,internetMessageId,receivedDateTime,from,subject,"
+                                       "hasAttachments,internetMessageHeaders"}) \
+        if token else None
+    if msg is None:
+        flash("Microsoft would not give the email: "
+              f"{graph_last_error() or 'no token'}. Try again in a while.", "error")
+        return back
+    try:
+        outcome, why, documents, error = receipt_mail_one(token, mailbox, msg)
+    except Exception as e:
+        note_site_error("page", "looking at one email again", e)
+        outcome, why, documents = None, None, 0
+        error = f"{type(e).__name__}: {str(e)[:300]}"
+    if error:
+        flash(f"It could not be read this time: {error}", "error")
+        return back
+    conn = get_db()
+    _receipt_mail_seen(conn, mailbox, msg, outcome, why, documents)
+    conn.commit()
+    conn.close()
+    if documents:
+        wake_receipt_worker()
+        flash(f"Taken in: {documents} {'document' if documents == 1 else 'documents'} from "
+              f"that email ({why}). Each is read in the next few minutes.", "success")
+    else:
+        flash(f"Looked at again, and still not taken in: {why or 'no invoice in it'}.",
+              "success")
+    return back
+
+
 @app.route("/admin/receipts/inbox")
 @owner_required
 def admin_receipts_inbox():
@@ -113773,7 +113953,8 @@ def admin_receipts_inbox():
         search_hint="Search the subject, the sender or why")
     lv = list_page(lv, request.args)
     return render_template("admin_receipts_inbox.html", lv=lv, rows=lv["rows"], on=on,
-                           graph_on=graph_enabled(), tag=RECEIPT_MAIL_TAG)
+                           graph_on=graph_enabled(), tag=RECEIPT_MAIL_TAG,
+                           again=RECEIPT_MAIL_AGAIN)
 
 
 @app.route("/admin/receipts/missing")

@@ -128,10 +128,10 @@
           {% elif snap.pl_sent_at %}Sent {{ local_datetime_str(snap.pl_sent_at) }}; matching it to its bank line has not worked yet.
           {% elif bank %}Matched to “{{ bank.label }}” of {{ bank.txn_date|date_short }}, and on its way.
           {% elif not pennylane_on %}Not connected.
-          {% elif snap.paid_cash %}Paid in cash, so there is no bank line. Send it below when you are ready.
+          {% elif snap.paid_cash %}Paid in cash, so there is no bank line to put it on: it stays here and on OneDrive.
           {% elif snap.stage == 'waiting' %}Waiting for a bank line with exactly this total.
           {% elif snap.stage == 'no_line' %}No bank line has matched in all this time. Paid in cash or on another card,
-            or a figure is misread: check the total and the date, or send it without a bank line.
+            or a figure is misread: check the total and the date. It is still looked for every hour.
           {% else %}Not sent.{% endif %}
           {% if snap.pl_account and snap.pl_sent_at %}<br>Filed under {{ snap.pl_account }}, where the accountant files this supplier's invoices.{% endif %}
           {% if snap.pl_error %}<br><strong>{{ snap.pl_error }}</strong>{% endif %}</span>
@@ -225,13 +225,6 @@
     <div class="detail-card">
       <h2 class="section-heading">Other things to do with it</h2>
       <div class="filter-bar">
-        {% if not snap.pl_sent_at and file_name and pennylane_on and not snap.set_aside_at %}
-        <form method="post" action="{{ url_for('admin_receipt_no_bank', snap_id=snap.id) }}"
-              onsubmit="return confirm('Send it to Pennylane with no bank line?');">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="btn-mini">Send to Pennylane without a bank line</button>
-        </form>
-        {% endif %}
         {% if not snap.pl_sent_at and not snap.checked_at %}
         <form method="post" action="{{ url_for('admin_receipt_read_again', snap_id=snap.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
