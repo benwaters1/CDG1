@@ -226,6 +226,7 @@ SUITES = [
     "test_page_translation",
     "test_translation_guest_words",
     "test_claude_answers",
+    "test_claude_schema_limits",
     "test_staff_language",
     "test_whats_on",
     "test_whats_on_through_the_year",

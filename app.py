@@ -108793,23 +108793,35 @@ RECEIPT_MAX_TOKENS = 20000
 # paper prints it, the figure before VAT, the VAT table, whether the reader was
 # sure of every digit. All required and nullable, so the reader says "none"
 # rather than leaving one out, and the schema gains no optional fields.
+# 11 Dec 2026: Anthropic allows 16 parameters that may be null (a type list
+# such as ["string", "null"], or anyOf) across one request, counting those
+# inside an array's items. These fields took the receipt readers to 20, and
+# every photograph, PDF and invoice email was refused with a 400 before a word
+# of it was read -- 46 on the first morning the inbox reader ran. No test
+# could see it: every one stands the reader in. So the text fields here that
+# only check a reading are plain strings, empty when nothing is printed, and
+# made None again where the answer arrives (receipt_blanks_to_none); a VAT
+# line is three plain numbers, left out when they are not all printed.
+# test_claude_schema_limits counts every schema the app sends.
 RECEIPT_CHECK_FIELDS = {
-    "total_label": {"type": ["string", "null"],
+    "total_label": {"type": "string",
                     "description": "The words printed beside the total you took, as printed: "
-                                   "'Total TTC', 'Net à payer', 'TOTAL', 'À PAYER'."},
-    "total_as_printed": {"type": ["string", "null"],
+                                   "'Total TTC', 'Net à payer', 'TOTAL', 'À PAYER'. Empty "
+                                   "when there are none."},
+    "total_as_printed": {"type": "string",
                          "description": "That total exactly as printed, every character: "
-                                        "'1 234,56 €', '37,70'."},
+                                        "'1 234,56 €', '37,70'. Empty when there is none."},
     "amount_before_tax": {"type": ["number", "null"],
                           "description": "The total before VAT (Total HT), if printed."},
     "vat_lines": {"type": "array",
                   "description": "Each line of the VAT summary (TVA): the rate in percent, the "
                                  "amount it is charged on (base HT) and the VAT. Empty when "
-                                 "there is none.",
+                                 "there is none. Leave out a line whose three figures are not "
+                                 "all printed.",
                   "items": {"type": "object",
-                            "properties": {"rate": {"type": ["number", "null"]},
-                                           "base": {"type": ["number", "null"]},
-                                           "tax": {"type": ["number", "null"]}},
+                            "properties": {"rate": {"type": "number"},
+                                           "base": {"type": "number"},
+                                           "tax": {"type": "number"}},
                             "required": ["rate", "base", "tax"],
                             "additionalProperties": False}},
     "amount_due": {"type": ["number", "null"],
@@ -108826,16 +108838,17 @@ RECEIPT_CHECK_FIELDS = {
                                      "'Prélevé le'). to_pay: a bill the house still has to pay "
                                      "(an échéance, 'à régler', bank details for a transfer). "
                                      "unknown: it does not say."},
-    "iban": {"type": ["string", "null"],
+    "iban": {"type": "string",
              "description": "The supplier's IBAN printed for paying it (RIB, coordonnées "
-                            "bancaires), as printed. Never the house's own."},
-    "payment_reference": {"type": ["string", "null"],
+                            "bancaires), as printed. Never the house's own. Empty when none "
+                            "is printed."},
+    "payment_reference": {"type": "string",
                           "description": "A reference the supplier asks to be put on the "
-                                         "payment, if it asks for one."},
-    "vendor_vat_number": {"type": ["string", "null"],
+                                         "payment, if it asks for one. Empty if not."},
+    "vendor_vat_number": {"type": "string",
                           "description": "The supplier's VAT number (N° TVA intracommunautaire, "
                                          "FR and eleven characters), or its SIRET if it prints "
-                                         "no VAT number."},
+                                         "no VAT number. Empty when it prints neither."},
     "issued_by_house": {"type": "boolean",
                         "description": "True if the Château de Gudanes issued this document (its "
                                        "own bill or receipt to a guest), rather than a supplier "
@@ -108846,9 +108859,25 @@ RECEIPT_CHECK_FIELDS = {
     "total_sure": {"type": "boolean",
                    "description": "False if any digit of the total, or of the date, was hard "
                                   "to make out."},
-    "doubts": {"type": ["string", "null"],
-               "description": "Anything you were unsure of, in a few words, or null."},
+    "doubts": {"type": "string",
+               "description": "Anything you were unsure of, in a few words. Empty when "
+                              "nothing was."},
 }
+
+# Asked for as plain strings (above), so an empty one means nothing printed.
+RECEIPT_BLANK_MEANS_NONE = ("total_label", "total_as_printed", "iban", "payment_reference",
+                            "vendor_vat_number", "doubts")
+
+
+def receipt_blanks_to_none(reading):
+    """A reading as the rest of the app expects it: a check field the reader
+    left empty is None, as it was when it could answer null. In place, and
+    returned."""
+    if isinstance(reading, dict):
+        for key in RECEIPT_BLANK_MEANS_NONE:
+            if isinstance(reading.get(key), str) and not reading[key].strip():
+                reading[key] = None
+    return reading
 
 RECEIPT_SCHEMA = {
     "type": "object",
@@ -108988,7 +109017,7 @@ def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None):
     if parsed.get("unreadable"):
         _LAST_RECEIPT_READ.why = "unreadable"
         return None
-    return parsed
+    return receipt_blanks_to_none(parsed)
 
 
 
@@ -109235,6 +109264,8 @@ def _receipt_listing(block, schema, system, ask, what):
     if parsed.get("unreadable") or not parsed.get("receipts"):
         _LAST_RECEIPT_READ.why = "unreadable"
         return None
+    for each in parsed["receipts"]:
+        receipt_blanks_to_none(each)
     return parsed
 
 
