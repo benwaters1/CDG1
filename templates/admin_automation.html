@@ -140,6 +140,10 @@
             {# Something it needs is not set up. Not a failure, and not
                "Worked" either, which is what it used to say. #}
             <strong style="color:var(--rust);">Couldn't run</strong>{% if run['last_message'] %} &mdash; {{ run['last_message']|house_words }}{% endif %}
+          {% elif run['last_status'] == 'cut_off' %}
+            {# A restart stopped it part way (RESTARTS in app.py). It is put
+               back to run again, so this is seen only until it has. #}
+            <strong style="color:var(--rust);">Cut off by a restart</strong>{% if run['last_message'] %} &mdash; {{ run['last_message']|house_words }}{% endif %}
           {% else %}
             <strong style="color:var(--danger);">Failed
               {%- if run['consecutive_failures'] and run['consecutive_failures'] > 1 %}

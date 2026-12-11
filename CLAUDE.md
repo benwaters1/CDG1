@@ -215,6 +215,17 @@ page rendered perfectly while doing the wrong thing.
   reporter: it names items rather than counting them, groups a shared reason,
   and is an error the moment anything is skipped. Use it for any new one.
 
+- **A restart must not lose a job's run.** Every push to main restarts the
+  site (five times in one hour on 11 Dec), and Railway stops the old copy
+  outright. `claim_job_run` stamps a run as it STARTS, so a run cut off
+  counted as done: a daily job waited a day, and the job page still said
+  "Worked". A claim now marks the run in hand and whoever claims must end it
+  (`record_job_run`, `release_job_run` or `job_done`); at start-up
+  `recover_cut_off_jobs` puts back anything still marked. A long job checks
+  `automation_stopping()` between pieces of work. `test_restart_safe_jobs`
+  reads every caller of `claim_job_run` from the source, so a new one that
+  never says it ended is red.
+
 - **The warnings panel must be able to be empty.** If it can never be empty
   it becomes furniture. There is a test for exactly that.
 

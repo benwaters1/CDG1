@@ -7922,6 +7922,16 @@ def init_db():
         ("job_last_ok_at", "ALTER TABLE automation_runs ADD COLUMN last_ok_at TEXT"),
         ("job_fail_streak", "ALTER TABLE automation_runs ADD COLUMN "
                             "consecutive_failures INTEGER NOT NULL DEFAULT 0"),
+        # A run that started and a run that finished, apart (11 Dec 2026). The
+        # claim writes last_ran_at as a run STARTS, so a run a restart cut off
+        # read exactly like one that had finished: a daily job waited a day.
+        # running_since is set by the claim and cleared when the run ends;
+        # claimed_from is the last_ran_at the claim replaced, so a cut-off run
+        # can be put back as though it had not started. See RESTARTS.
+        ("job_running_since", "ALTER TABLE automation_runs ADD COLUMN running_since TEXT"),
+        ("job_claimed_from", "ALTER TABLE automation_runs ADD COLUMN claimed_from TEXT"),
+        ("job_cut_offs", "ALTER TABLE automation_runs ADD COLUMN "
+                         "cut_offs INTEGER NOT NULL DEFAULT 0"),
         # A link per supplier. One shared token could not be withdrawn from a
         # supplier who no longer deals with the house without withdrawing it
         # from everybody, and told you nothing about who had sent what.
@@ -81922,9 +81932,22 @@ def status_page():
     translation = {}
     translation_on = None
     translation_error = None
+    restarts = {}
     try:
         conn = get_db()
         try:
+            # WAS THE LAST COPY GIVEN TIME TO STOP? (RESTARTS, 11 Dec 2026.)
+            # Written at start-up by note_this_start. Names of jobs are the
+            # house's business, so outside it is told how many.
+            kept = {r["key"]: r["value"] for r in conn.execute(
+                """SELECT key, value FROM app_settings WHERE key IN
+                   ('restart_previous_stop_clean', 'restart_cut_off')""")}
+            clean = kept.get("restart_previous_stop_clean") or ""
+            cut = kept.get("restart_cut_off") or ""
+            restarts = {
+                "previous_copy_stopped_cleanly": {"1": True, "0": False}.get(clean),
+                "jobs_cut_off": len([n for n in cut.split(",") if n.strip()]),
+            }
             tables = conn.execute(
                 "SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table'"
             ).fetchone()["c"]
@@ -82031,6 +82054,7 @@ def status_page():
             "enabled": translation_on,
             "last_error": translation_error,
         },
+        "restarts": restarts,
         "configured": {
             "assistant": env("ANTHROPIC_API_KEY"),
             "email_resend": env("RESEND_API_KEY"),
@@ -127392,6 +127416,10 @@ def readiness_checks(conn, *, include_slow=True):
         elif run and run["last_status"] == "idle":
             # Not set up rather than failing: OneDrive not connected, say.
             why = f"The job could not run: {run['last_message'] or 'it did not say why'}"
+        elif run and run["last_status"] == "cut_off":
+            # A restart stopped the copy part way (RESTARTS). It is put back
+            # to run again, so this lasts only until the site is back.
+            why = f"The last copy was cut off part way: {run['last_message'] or 'by a restart'}"
         elif run and run["last_status"] == "ok" and job == "backup_onedrive":
             why = (f"The job reports success, and last said: {run['last_message'] or 'nothing'}. "
                    "Admin - Automation has a Run now button to try it while you watch.")
@@ -134904,28 +134932,212 @@ def get_automation_settings(conn):
     return {k: values.get(k, default) for k, default in AUTOMATION_SETTING_DEFAULTS.items()}
 
 
-def claim_job_run(conn, job_name, cooldown_seconds):
+def claim_job_run(conn, job_name, cooldown_seconds, track=True):
     """True if this call may run job_name now, i.e. it either has never run
     or last ran more than cooldown_seconds ago. The UPDATE...WHERE is the
     lock, not a prior SELECT — two workers ticking at the same moment can't
     both claim the same run, since only one UPDATE can actually change the
-    row (or win the INSERT race on first-ever run)."""
+    row (or win the INSERT race on first-ever run).
+
+    A claim also marks the run as in hand (running_since), and whoever claims
+    must say when it ends: record_job_run, release_job_run or job_done. A mark
+    still there when the site next starts is a run a restart cut off, and
+    recover_cut_off_jobs runs it again. `track=False` is for a pass that comes
+    round every few seconds anyway (the house calendar's), where a lost one is
+    replaced before anybody could notice. test_restart_safe_jobs reads every
+    caller."""
     now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
     cutoff_iso = (now - timedelta(seconds=cooldown_seconds)).isoformat()
+    running = now_iso if track else None
+    # claimed_from = last_ran_at reads the value BEFORE this update: SQLite
+    # works out every new value from the row as it was.
     cur = conn.execute(
-        "UPDATE automation_runs SET last_ran_at = ? WHERE job_name = ? AND last_ran_at < ?",
-        (now.isoformat(), job_name, cutoff_iso),
+        """UPDATE automation_runs
+              SET claimed_from = last_ran_at, last_ran_at = ?, running_since = ?
+            WHERE job_name = ? AND last_ran_at < ?""",
+        (now_iso, running, job_name, cutoff_iso),
     )
     if cur.rowcount:
         conn.commit()
+        if track:
+            _JOBS_IN_HAND.add(job_name)
         return True
     try:
-        conn.execute("INSERT INTO automation_runs (job_name, last_ran_at) VALUES (?, ?)", (job_name, now.isoformat()))
+        conn.execute(
+            "INSERT INTO automation_runs (job_name, last_ran_at, running_since) VALUES (?, ?, ?)",
+            (job_name, now_iso, running))
         conn.commit()
+        if track:
+            _JOBS_IN_HAND.add(job_name)
         return True
     except sqlite3.IntegrityError:
         conn.rollback()
         return False
+
+
+# ---------------------------------------------------------------------------
+# RESTARTS (11 Dec 2026).
+#
+# Every push to main restarts the site -- five times between seven and eight
+# one evening -- and Railway stops the old copy before the new one starts,
+# because two copies cannot share the database's volume. Whatever a job was
+# doing at that moment simply stopped. The claim above had already written
+# last_ran_at, so the cut-off run counted as a run: the translation job sat
+# ten minutes doing nothing, a daily job (the morning summary, the letters,
+# the health-notes purge) would have waited until the next day, and the job
+# page went on showing the previous run's "Worked". Nothing said so.
+#
+# Now a run is marked in hand when it is claimed and unmarked when it ends.
+#   - At start-up, recover_cut_off_jobs finds any run still marked, puts it
+#     back as though it had never started, so the first tick runs it again,
+#     and writes it in the audit log.
+#   - When Railway asks the old copy to stop, stop_background_work lets the
+#     job in hand finish (up to RESTART_WAIT_SECONDS), starts no new one, and
+#     notes the stop. A long job (the translations) checks automation_stopping()
+#     between batches and hands back what is left rather than being killed.
+#   - A job cut off RESTART_CUT_OFF_LIMIT times in a row is not started again
+#     straight away: one that is itself bringing the site down would otherwise
+#     do it again on every start. It waits its usual turn and shows as failed.
+# Railway only gives the old copy time to finish if it is told to: the
+# RAILWAY_DEPLOYMENT_DRAINING_SECONDS variable (DEPLOY.md, "Restarts").
+# ---------------------------------------------------------------------------
+
+_JOBS_IN_HAND = set()
+_AUTOMATION_STOPPING = threading.Event()
+RESTART_WAIT_SECONDS = 40       # under gunicorn's --graceful-timeout (Procfile)
+RESTART_CUT_OFF_LIMIT = 3
+# What a run cut off before it had ever run is put back to: older than any
+# cooldown, and never "today" for a job that runs once a day.
+NEVER_RAN = "1970-01-01T00:00:00+00:00"
+
+
+class StoppedForRestart(Exception):
+    """A job's own way of saying the site is stopping and it has stopped
+    between two pieces of work. Caught by the tick, which puts the run back
+    so it carries on when the site is back."""
+
+
+def automation_stopping():
+    """True once this copy of the site has been asked to stop."""
+    return _AUTOMATION_STOPPING.is_set()
+
+
+def job_done(conn, job_name):
+    """The run has ended, however it went. Idempotent: record_job_run and
+    release_job_run have usually said so already."""
+    _JOBS_IN_HAND.discard(job_name)
+    try:
+        cur = conn.execute(
+            """UPDATE automation_runs SET running_since = NULL, cut_offs = 0
+                WHERE job_name = ? AND running_since IS NOT NULL""", (job_name,))
+        if cur.rowcount:
+            conn.commit()
+    except sqlite3.Error as e:
+        # Left marked, it is run again at the next start. Better that than a
+        # tick that dies here and takes the jobs after it down with it.
+        log_line(f"[automation] could not mark {job_name} finished: {e}")
+
+
+def release_job_run(conn, job_name, words):
+    """Put a run back as though it had not started, so it is due again now,
+    and say why on the job page."""
+    _JOBS_IN_HAND.discard(job_name)
+    conn.execute(
+        """UPDATE automation_runs
+              SET last_ran_at = COALESCE(claimed_from, ?), running_since = NULL,
+                  last_status = 'cut_off', last_message = ?
+            WHERE job_name = ?""", (NEVER_RAN, (words or "")[:500], job_name))
+    conn.commit()
+
+
+def recover_cut_off_jobs(conn):
+    """At start-up: every run the last copy of the site left unfinished.
+
+    Only ever called before this copy's own jobs start, and only one copy runs
+    at a time (one gunicorn worker; Railway stops the old copy first), so a
+    run still marked in hand can only be one that was cut off. Returns the
+    names, put back to run again or, after RESTART_CUT_OFF_LIMIT in a row,
+    left to their usual timetable."""
+    rows = conn.execute(
+        """SELECT job_name, running_since, cut_offs FROM automation_runs
+            WHERE running_since IS NOT NULL ORDER BY job_name""").fetchall()
+    names = []
+    for r in rows:
+        name, times = r["job_name"], (r["cut_offs"] or 0) + 1
+        started = local_datetime_str(r["running_since"], unknown="a time not recorded")
+        if times >= RESTART_CUT_OFF_LIMIT:
+            words = (f"Cut off by a restart {times} times in a row, the last after it started "
+                     f"at {started}. Left to its usual timetable rather than started again at "
+                     "once, in case it is what stops the site.")
+            conn.execute(
+                """UPDATE automation_runs
+                      SET running_since = NULL, cut_offs = ?, last_status = 'failed',
+                          last_message = ?, consecutive_failures = consecutive_failures + 1
+                    WHERE job_name = ?""", (times, words, name))
+        else:
+            words = (f"Cut off by a restart. It had started at {started}, and it is started "
+                     "again as the site comes back.")
+            release_job_run(conn, name, words)
+            conn.execute("UPDATE automation_runs SET cut_offs = ? WHERE job_name = ?",
+                         (times, name))
+        log_audit(conn, "job_cut_off_by_restart", target=name, details=words, actor=None)
+        names.append(name)
+    conn.commit()
+    return names
+
+
+def note_this_start(conn):
+    """At start-up: put the last copy's cut-off runs back, and write down what
+    the /status page says about the restart. Never stops the site starting."""
+    try:
+        cut_off = recover_cut_off_jobs(conn)
+        settings = {r["key"]: r["value"] for r in conn.execute(
+            """SELECT key, value FROM app_settings
+                WHERE key IN ('restart_booted_at', 'restart_last_stop_at')""")}
+        previous_boot = settings.get("restart_booted_at") or ""
+        last_stop = settings.get("restart_last_stop_at") or ""
+        # The last copy stopped cleanly if it wrote its stop after it started.
+        # Unknown the first time, when there was no last copy to ask about.
+        clean = "" if not previous_boot else ("1" if last_stop > previous_boot else "0")
+        _set_setting_value(conn, "restart_booted_at", BOOTED_AT)
+        _set_setting_value(conn, "restart_previous_stop_clean", clean)
+        _set_setting_value(conn, "restart_cut_off", ", ".join(cut_off))
+        conn.commit()
+        if cut_off:
+            log_line(f"[automation] put back after a restart: {', '.join(cut_off)}")
+        return cut_off
+    except Exception as e:
+        log_line(f"[automation] could not look for runs a restart cut off: {e}")
+        note_site_error("loop", "looking for runs a restart cut off", e)
+        return []
+
+
+def stop_background_work(wait_seconds=None):
+    """When this copy of the site is asked to stop: start no new job, let the
+    one in hand finish, and write the stop down. Run at exit (atexit), which
+    gunicorn reaches after SIGTERM once its own requests are done. Returns the
+    jobs still running when the wait ran out, which the next start puts back."""
+    _AUTOMATION_STOPPING.set()
+    wait = RESTART_WAIT_SECONDS if wait_seconds is None else wait_seconds
+    deadline = time.monotonic() + wait
+    while _JOBS_IN_HAND and time.monotonic() < deadline:
+        time.sleep(0.2)
+    left = sorted(_JOBS_IN_HAND)
+    try:
+        conn = get_db()
+        try:
+            _set_setting_value(conn, "restart_last_stop_at",
+                               datetime.now(timezone.utc).isoformat())
+            _set_setting_value(conn, "restart_last_stop_left", ", ".join(left))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        log_line(f"[automation] could not write down the stop: {e}")
+    log_line("[automation] stopped for a restart"
+             + (f"; still running: {', '.join(left)}" if left else ", nothing left running"))
+    return left
 
 
 def run_housekeeping_job(conn):
@@ -135171,6 +135383,13 @@ def run_page_translation_job(conn, limit=None):
     failures = []
     for lang, sources in by_lang.items():
         for i in range(0, len(sources), TRANSLATION_BATCH):
+            # A run is six calls to the model and takes minutes, longer than
+            # the site is given to stop in. Every batch is already written
+            # down, so between two of them is the place to hand the rest back
+            # (RESTARTS); the next start carries on from there.
+            if automation_stopping():
+                translation_memory(force=True)
+                raise StoppedForRestart(f"{written + skipped} of {len(rows)} done")
             chunk = sources[i:i + TRANSLATION_BATCH]
             done, leave, why = translate_batch_with_claude(chunk, lang)
             if why:
@@ -137919,9 +138138,12 @@ def record_job_run(conn, job_name, ok, message, idle=False):
     ok = bool(ok) and not idle
     streak = held if idle else (0 if ok else held + 1)
     status = "idle" if idle else ("ok" if ok else "failed")
+    # However it went, it ended: no longer in hand, and not cut off (RESTARTS).
+    _JOBS_IN_HAND.discard(job_name)
     cur = conn.execute(
         """UPDATE automation_runs SET last_ran_at = ?, last_status = ?, last_message = ?,
-             consecutive_failures = ?, last_ok_at = COALESCE(?, last_ok_at)
+             consecutive_failures = ?, last_ok_at = COALESCE(?, last_ok_at),
+             running_since = NULL, cut_offs = 0
            WHERE job_name = ?""",
         (now_iso, status, message, streak,
          now_iso if ok else None, job_name))
@@ -141884,7 +142106,10 @@ def house_calendar_tick():
         try:
             if not house_calendar_switched_on(conn):
                 return None
-            if not claim_job_run(conn, "house_calendar_sync", HOUSE_CALENDAR_POLL_SECONDS - 5):
+            # Untracked: a pass every thirty seconds, each one whole, so one a
+            # restart cuts off is replaced half a minute later (RESTARTS).
+            if not claim_job_run(conn, "house_calendar_sync", HOUSE_CALENDAR_POLL_SECONDS - 5,
+                                 track=False):
                 return None
             conn.actor, conn.endpoint = "job", "house_calendar_sync"
             try:
@@ -142805,6 +143030,10 @@ def automation_tick():
         conn = get_db()
         settings = get_automation_settings(conn)
         for job_name, enabled_key, interval_key, fixed_cooldown, job_fn in AUTOMATION_JOBS:
+            # Asked to stop: nothing new is started. What is not claimed is
+            # simply still due when the site is back (RESTARTS).
+            if automation_stopping():
+                break
             if settings[enabled_key] != "1":
                 continue
             cooldown = fixed_cooldown
@@ -142833,6 +143062,11 @@ def automation_tick():
                 result = job_fn(conn)
                 record_job_run(conn, job_name, True, str(result))
                 log_line(f"[automation] {job_name}: {result}")
+            except StoppedForRestart as e:
+                release_job_run(conn, job_name,
+                                f"Stopped for a restart with {e}. It carries on when the "
+                                "site is back.")
+                log_line(f"[automation] {job_name} stopped for a restart: {e}")
             except JobNotSetUp as e:
                 record_job_run(conn, job_name, False, str(e), idle=True)
                 log_line(f"[automation] {job_name} could not run: {e}")
@@ -142842,6 +143076,12 @@ def automation_tick():
                 # next Tuesday.
                 record_job_run(conn, job_name, False, f"{type(e).__name__}: {e}")
                 log_line(f"[automation] {job_name} failed: {e}")
+            finally:
+                job_done(conn, job_name)
+
+        if automation_stopping():
+            conn.close()
+            return
 
         if settings["automation_room_balance_reminder_enabled"] == "1":
             try:
@@ -142856,6 +143096,8 @@ def automation_tick():
                 except Exception as e:
                     record_job_run(conn, "room_balance_reminder", False, f"{type(e).__name__}: {e}")
                     log_line(f"[automation] room_balance_reminder failed: {e}")
+                finally:
+                    job_done(conn, "room_balance_reminder")
 
         if settings["automation_workshop_balance_reminder_enabled"] == "1":
             if claim_job_run(conn, "workshop_balance_reminder", 24 * 3600):
@@ -142870,6 +143112,8 @@ def automation_tick():
                     record_job_run(conn, "workshop_balance_reminder", False,
                                    f"{type(e).__name__}: {e}")
                     log_line(f"[automation] workshop_balance_reminder failed: {e}")
+                finally:
+                    job_done(conn, "workshop_balance_reminder")
 
         if settings["automation_event_balance_reminder_enabled"] == "1":
             try:
@@ -142885,6 +143129,8 @@ def automation_tick():
                     record_job_run(conn, "event_balance_reminder", False,
                                    f"{type(e).__name__}: {e}")
                     log_line(f"[automation] event_balance_reminder failed: {e}")
+                finally:
+                    job_done(conn, "event_balance_reminder")
 
         if settings["automation_stale_shift_enabled"] == "1":
             try:
@@ -142897,6 +143143,8 @@ def automation_tick():
                     log_line(f"[automation] stale_shift_cleanup: {result}")
                 except Exception as e:
                     log_line(f"[automation] stale_shift_cleanup failed: {e}")
+                finally:
+                    job_done(conn, "stale_shift_cleanup")
         conn.close()
 
 
@@ -142907,7 +143155,10 @@ def automation_loop():
         except Exception as e:
             log_line(f"[automation] tick failed: {e}")
             note_site_error("loop", "the automation loop", e)
-        time.sleep(AUTOMATION_TICK_SECONDS)
+        # Waits as the sleep did, but wakes the moment the site is asked to
+        # stop, and then starts nothing more (RESTARTS).
+        if _AUTOMATION_STOPPING.wait(AUTOMATION_TICK_SECONDS):
+            return
 
 
 # ---------------------------------------------------------------------------
@@ -153445,6 +153696,16 @@ def start_background_work():
     Kept out of module import on purpose: importing app.py should never start
     a thread that emails people. The test suite imports this module.
     """
+    # Before any job of this copy's own can start: the runs the last copy was
+    # cut off in the middle of are put back to run again (RESTARTS).
+    conn = get_db()
+    try:
+        note_this_start(conn)
+    finally:
+        conn.close()
+    # And when this copy is asked to stop, the job in hand is let finish.
+    import atexit
+    atexit.register(stop_background_work)
     threading.Thread(target=automation_loop, daemon=True).start()
     # The house calendar keeps up on its own clock: every thirty seconds, so a
     # change is in everybody's Outlook within a minute. A no-op until set up.

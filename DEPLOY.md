@@ -649,6 +649,39 @@ fix, check `/status` shows the new commit before telling anyone it is live.
 
 ---
 
+## Restarts: letting the old copy finish (11 Dec 2026)
+
+Every push to `main` restarts the site. Because the database lives on a
+volume, Railway stops the old copy before it starts the new one (two copies
+cannot share the volume), so the site is away for a few seconds each time.
+By default Railway gives the old copy no time at all: whatever a background
+job was doing simply stops.
+
+The app copes with that on its own. A job marks itself as running when it
+starts and unmarks itself when it ends. When the site starts, any job still
+marked was cut off, so it is put back and run again straight away, and a line
+goes in the audit log (`job_cut_off_by_restart`). One cut off three times in a
+row waits its usual turn instead and shows as failed on **Admin → Automation**,
+in case it is the thing bringing the site down.
+
+Better still is to let the job in hand finish. One variable:
+
+- Railway → CDG1 → **Variables** → `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` =
+  `60`, then **Deploy**.
+
+With it, a stopping copy starts no new job and gives the one in hand up to 40
+seconds (the Procfile's `--graceful-timeout 50` is the ceiling gunicorn sets).
+The translations, which take minutes, hand back what is left between batches.
+
+**Checking it works.** `/status` has a `restarts` section.
+`previous_copy_stopped_cleanly` is `true` once the copy before this one wrote
+down its own stop, which it can only do if it was given the time; `false`
+means it was killed outright (the variable is missing, or the stop signal is
+not reaching gunicorn). `jobs_cut_off` is how many runs this start found
+unfinished and put back.
+
+---
+
 ## Scheduling automatic calendar sync
 
 Each room's iCal import (its Airbnb/Booking.com/VRBO calendars) only syncs

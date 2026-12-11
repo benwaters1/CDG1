@@ -473,6 +473,7 @@ SUITES = [
     "test_who_decided",
     "test_rate_limit_retention",
     "test_nightly_machinery",
+    "test_restart_safe_jobs",
     "test_nightly_jobs",
     "test_who_did_it",
     "test_stated_windows",
