@@ -346,12 +346,11 @@ def run():
 
     def sorter(subject, sender, text, files):
         if "nouveautés" in subject:
-            return {"holds": "none", "attachments": [], "why": "a newsletter"}
+            return {"why": "a newsletter", "bought": False, "holds": "none", "attachments": []}
         if files:
-            return {"holds": "attachments", "attachments": [f["name"] for f in files
-                                                            if f["name"].endswith(".pdf")],
-                    "why": "a supplier's invoice"}
-        return {"holds": "email", "attachments": [], "why": "an order confirmation"}
+            return {"why": "a supplier's invoice", "bought": True, "holds": "attachments",
+                    "attachments": [f["name"] for f in files if f["name"].endswith(".pdf")]}
+        return {"why": "an order confirmation", "bought": True, "holds": "email", "attachments": []}
 
     with Inboxes(g, sorter) as ib:
         try:
@@ -433,6 +432,58 @@ def run():
             and not snaps_of("m-supplier-copy", OTHER_BOX))
     setting("receipts_mail_boxes", BOX)
 
+    # ------------------------------------------------------------------
+    s.section("Not an invoice, wherever its words are")
+    # 11 Dec 2026, the real accounts inbox: the sorter put "email" on alerts,
+    # newsletters and payment reminders -- the email being where the words
+    # were -- while writing in the same answer that each was not an invoice,
+    # and every one was taken in. 15 of the first 40.
+    g.add(BOX, "m-alert", "Your organization has used 75% of its usage credits",
+          "no-reply@usage.example.invalid", text="You have used 75% of this month's credits.",
+          when="2026-12-01T14:00:00Z")
+    g.add(BOX, "m-reminder", "Action required: pay your past due invoice",
+          "billing@cloud.example.invalid", text="Invoice G1849 for AUD 20.86 is past due.",
+          when="2026-12-01T14:05:00Z")
+    g.add(BOX, "m-renewed", "You've renewed your subscription", "billing@cloud.example.invalid",
+          text="Thanks for renewing Apps for business, 25 licences.", when="2026-12-01T14:10:00Z")
+
+    def said_not_but_filed_as_email(subject, sender, text, files):
+        if "renewed" in subject:
+            return {"why": "a renewal confirmation", "bought": True, "holds": "email",
+                    "attachments": []}
+        return {"why": "an alert, not an invoice", "bought": False, "holds": "email",
+                "attachments": []}
+
+    with Inboxes(g, said_not_but_filed_as_email):
+        run_job()
+    alert = seen("m-alert")
+    s.check("an email the sorter says is no purchase is not taken in, wherever it says its words are",
+            alert is not None and alert["outcome"] == "not_a_bill" and not snaps_of("m-alert")
+            and alert["why"] == "an alert, not an invoice", detail=str(dict(alert or {})))
+    reminder = seen("m-reminder")
+    s.check("nor a reminder about a bill, though it names the amount",
+            reminder is not None and reminder["outcome"] == "not_a_bill"
+            and not snaps_of("m-reminder"), detail=str(dict(reminder or {})))
+    renewed = seen("m-renewed")
+    s.check("an email taken as its own invoice must state an amount: one with none is left, saying so",
+            renewed is not None and renewed["outcome"] == "not_a_bill" and not snaps_of("m-renewed")
+            and "states no amount" in (renewed["why"] or ""), detail=str(dict(renewed or {})))
+
+    s.section("What the sorter is asked")
+    props = list(m.RECEIPT_MAIL_TRIAGE_SCHEMA["properties"])
+    s.check("whether it is a purchase is asked on its own, and must be answered",
+            "bought" in props and "bought" in m.RECEIPT_MAIL_TRIAGE_SCHEMA["required"]
+            and m.RECEIPT_MAIL_TRIAGE_SCHEMA["properties"]["bought"]["type"] == "boolean",
+            detail=str(props))
+    s.check("after the why, so the answer follows the reasoning instead of coming first",
+            props.index("why") < props.index("bought") < props.index("holds"), detail=str(props))
+    told = m.RECEIPT_MAIL_TRIAGE_SYSTEM
+    s.check("and it is told what is not one: alerts, reminders, declined cards, quotes, terms",
+            all(w in told for w in ("alert", "reminder", "declined", "devis",
+                                    "terms and conditions")))
+    s.check("and to name only the invoice when the receipt for it comes too",
+            "name only the invoice" in told)
+
     s.section("The reader's door into a mailbox opens nowhere else")
     # The writer underneath is stood in, so a door left open is a red check
     # here rather than a request to Microsoft.
@@ -461,6 +512,12 @@ def run():
     s.check("an email whose words are an invoice's is drawn as one",
             m.receipt_mail_guess("Votre facture", "Montant total : 89,90 €", [])["holds"] == "email")
     s.check("and anything else is left", m.receipt_mail_guess("Bonjour", "À bientôt", [])["holds"] == "none")
+    s.check("an amount is found however it is written",
+            all(m.receipt_mail_has_amount(w) for w in
+                ("Total 89,90", "AUD 20.86", "€5", "12 €", "45 EUR", "USD 9")))
+    s.check("and words with none have none",
+            not any(m.receipt_mail_has_amount(w) for w in
+                    ("You have used 75% of your credits", "25 licences", "Bonjour", "")))
 
     s.section("Microsoft not answering")
     g.add(BOX, "m-flaky", "Facture FA-120", "compta@bricomarche.example.invalid",

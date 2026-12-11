@@ -112035,19 +112035,33 @@ def receipt_mail_is_ours(msg, mailbox=None):
     return bool(sent)
 
 
+# 11 Dec 2026, the first morning on the real accounts inbox: asked only WHERE
+# an invoice was, the sorter answered "email" for newsletters, alerts, quotes
+# and payment reminders -- the email being where the words were -- while
+# writing in the same answer that each was not an invoice. 33 of the first 40
+# emails were taken in; 15 were nothing of the kind, and every one of those
+# would have been read, emailed to accounts as unreadable, or sent to
+# Pennylane as a bill. So whether it IS one is now asked on its own, after
+# the why, so the answer follows the reasoning rather than coming before it,
+# and receipt_mail_one keeps to it.
 RECEIPT_MAIL_TRIAGE_SCHEMA = {
     "type": "object",
     "properties": {
+        "why": {"type": "string", "description": "A few words on what the email is."},
+        "bought": {"type": "boolean",
+                   "description": "True only if the email, or a file attached to it, is an "
+                                  "invoice or bill, a receipt, a credit note, or an order's or "
+                                  "a subscription's confirmation stating the amount, for "
+                                  "something the house bought. False for everything else."},
         "holds": {"type": "string", "enum": ["attachments", "email", "none"],
-                  "description": "attachments: an attached file is an invoice, receipt or "
-                                 "credit note. email: none is attached, and the email itself "
-                                 "is one. none: anything else."},
+                  "description": "Where it is. attachments: an attached file is one. email: "
+                                 "none is attached, and the email's own words are one, the "
+                                 "amount included. none: bought is false."},
         "attachments": {"type": "array", "items": {"type": "string"},
                         "description": "The names of the attached files that are invoices, "
                                        "receipts or credit notes, exactly as listed."},
-        "why": {"type": "string", "description": "A few words on what the email is."},
     },
-    "required": ["holds", "attachments", "why"],
+    "required": ["why", "bought", "holds", "attachments"],
     "additionalProperties": False,
 }
 
@@ -112057,11 +112071,18 @@ RECEIPT_MAIL_TRIAGE_SYSTEM = (
     "document the house must account for as something it bought: a supplier's invoice "
     "or bill (facture), a receipt (reçu, ticket), a credit note (avoir), an online "
     "order's or a subscription's confirmation that states what was bought and the "
-    "amount. Not a cost: a guest writing, a booking, a newsletter or an advert, a quote "
-    "(devis) not yet accepted, a statement of account (relevé), a payment the house "
-    "RECEIVED, an invoice the house itself SENT, a delivery note with no prices. When "
-    "an attached PDF may be an invoice and you cannot tell, say attachments: it is read "
-    "properly afterwards, and one missed is worse than one read for nothing."
+    "amount. Most email is not one. Not a cost: a guest writing, a booking, a newsletter "
+    "or an advert, a welcome, a notice or an alert (usage, renewal, a trial ending), a "
+    "sign-in or a review request, terms and conditions, a brochure, a quote (devis) not "
+    "yet accepted, a statement of account (relevé), a reminder that a bill is due or "
+    "overdue, a payment that failed or a card that was declined (the bill itself is the "
+    "document, not what is said about it afterwards), a payment the house RECEIVED, an "
+    "invoice the house itself SENT, a delivery note with no prices. When an invoice and "
+    "a receipt for the same payment are both attached, name only the invoice: they are "
+    "one purchase. When an attached PDF may be an invoice and you cannot tell, say "
+    "attachments: it is read properly afterwards, and one missed is worse than one read "
+    "for nothing. An email with nothing attached is one only when its own words say what "
+    "was bought and for how much."
 )
 
 
@@ -112088,6 +112109,19 @@ def triage_invoice_mail(subject, sender, text, files):
         log_line(f"[claude] invoice mail sorting failed: {why}")
         return None
     return parsed
+
+
+# A figure that could be a price: a decimal one, or one beside a currency.
+_RECEIPT_MAIL_AMOUNT = re.compile(
+    r"\d[,.]\d\d\b|[€$£]\s?\d|\d\s?(?:€|\b(?:EUR|USD|AUD|GBP|CHF)\b)"
+    r"|\b(?:EUR|USD|AUD|GBP|CHF)\s?\d", re.I)
+
+
+def receipt_mail_has_amount(words):
+    """Whether these words state an amount at all. An email taken in as its
+    own invoice must: one that states none cannot be booked, and is a notice
+    about a purchase rather than the record of one."""
+    return bool(_RECEIPT_MAIL_AMOUNT.search(words or ""))
 
 
 _RECEIPT_MAIL_WORDS = re.compile(
@@ -112245,6 +112279,9 @@ def receipt_mail_one(token, mailbox, msg):
         or receipt_mail_guess(subject, text, files)
     holds = sorted_.get("holds")
     why = (sorted_.get("why") or "").strip()
+    if sorted_.get("bought") is False:
+        # Said not to be a purchase: kept to, wherever it says the words are.
+        holds = "none"
     meta = {"source": "mail", "mail_box": mailbox, "mail_id": msg["id"]}
     made = 0
     if holds == "attachments":
@@ -112264,6 +112301,9 @@ def receipt_mail_one(token, mailbox, msg):
                 made += 1
             except ValueError as e:
                 why = f"{why}; {f['name']} is not a document that can be read ({e})"
+    if holds == "email" and not receipt_mail_has_amount(f"{subject}\n{text}"):
+        holds = "none"
+        why = f"{why}; it states no amount" if why else "it states no amount"
     if holds == "email":
         when = msg.get("receivedDateTime") or ""
         try:
