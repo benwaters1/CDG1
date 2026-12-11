@@ -113206,8 +113206,12 @@ def admin_receipts():
     except ValueError:
         ms_check = []
     ms_checked_at = receipt_setting(conn, "receipts_ms_checked_at")
+    # With who taught it, so a wrong one can be asked about, not just forgotten.
     bank_names = conn.execute(
-        "SELECT * FROM receipt_bank_names ORDER BY vendor COLLATE NOCASE, bank_words").fetchall()
+        "SELECT receipt_bank_names.*, u.name AS learned_by FROM receipt_bank_names "
+        "LEFT JOIN users u ON u.id = receipt_bank_names.learned_by_user_id "
+        "ORDER BY receipt_bank_names.vendor COLLATE NOCASE, receipt_bank_names.bank_words"
+    ).fetchall()
     email_default = house_address_for(conn, "accounts")
     conn.close()
     return render_template(

@@ -162,7 +162,7 @@
         <tr>
           <th scope="row">{{ b.vendor }}</th>
           <td>{{ b.bank_words }}</td>
-          <td>{{ local_datetime_str(b.learned_at) }}</td>
+          <td>{{ local_datetime_str(b.learned_at) }}{% if b.learned_by %}, by {{ b.learned_by }}{% endif %}</td>
           <td>
             <form method="post" action="{{ url_for('admin_receipt_bank_name_forget', name_id=b.id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

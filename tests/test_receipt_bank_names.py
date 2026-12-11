@@ -241,6 +241,14 @@ def _run(s, oc, ec):
     s.check("the receipts page lists what it learned, shop beside the bank's words",
             "Shops the bank calls something else" in page and "DISTRIB ARIEG" in page
             and "MARCHE BIO" in page, detail=page[:300])
+    html = r.get_data(as_text=True)
+    card = (visible_text(html.split('id="bank-names"', 1)[1].split("</table>", 1)[0])
+            if 'id="bank-names"' in html else "")
+    conn = db()
+    who = conn.execute("SELECT name FROM users WHERE role = 'owner' LIMIT 1").fetchone()["name"]
+    conn.close()
+    s.check("and who taught it each one, on the card itself",
+            "DISTRIB ARIEG" in card and f", by {who}" in card, detail=card[-400:])
     entry = [x for x in learned() if x["vendor"] == "Carrefour Market"][0]
     r = ec.post(f"/admin/receipts/bank-names/{entry['id']}/forget")
     s.check("staff cannot forget one", r.status_code in (302, 403)
