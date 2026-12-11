@@ -408,6 +408,16 @@ assert m.triage_invoice_mail.__name__ == "_blocked", (
     "the invoice mail sorter is not blocked under test")
 assert not m.graph_enabled() and m.get_graph_token() is None, (
     "Microsoft is reachable under test — the invoice reader would tag and move real mail")
+# Files on a draft in a house inbox (11 Dec 2026) go up in pieces to an
+# address Microsoft hands back, which needs no token -- so clearing the
+# credentials above is not what keeps a run off it. Stood down by name;
+# tests/_graph_double.py plays the upload session in its place.
+REAL_GRAPH_PUT_BYTES = m._graph_put_bytes
+m._graph_put_bytes = _refuse(
+    "Microsoft, to upload a file onto a draft",
+    "use tests/_graph_double.FakeGraph, which plays the upload session")
+assert m._graph_put_bytes.__name__ == "_blocked", (
+    "the draft upload is not blocked under test — its address needs no token")
 assert m.onedrive_request.__name__ == "_blocked" and not m.onedrive_configured(), (
     "the OneDrive filing is not blocked under test, or its credentials are "
     "still set — a run would file test photographs among the real receipts")

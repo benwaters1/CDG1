@@ -61,6 +61,11 @@ class FakeGraph:
         self.refuse_draft_writes = None   # a status, e.g. 403 before Mail.ReadWrite
         self.refuse_draft_patch = False   # createReply works, the edit is refused
         self.refuse_draft_delete = False
+        # Files on a draft (test_mailbox_drafts_attachments). A name here is
+        # refused when it is attached, in one request or in its upload session.
+        self.refuse_attachment_names = set()
+        self.uploads = {}                 # session id -> what has come in
+        self.puts = []                    # (url, length, headers) of every PUT
         self._next = 0
         self._lock = threading.Lock()
         self._saved = []
@@ -105,6 +110,15 @@ class FakeGraph:
                 if people & wanted:
                     out.append(msg)
             return {"value": out[: int(params.get("$top", "50"))]}
+        hit = re.match(r"^messages/([^/]+)/attachments/([^/]+)$", rest)
+        if hit:
+            # One file on an email, with its bytes, as a draft copies it.
+            for msg in self.inbox.get(mailbox, []) + self.messages.get(mailbox, []):
+                if msg["id"] == hit.group(1):
+                    for a in msg.get("attachments") or []:
+                        if a["id"] == hit.group(2):
+                            return dict(a)
+            return self._fail(404)
         hit = re.match(r"^messages/([^/]+)$", rest)
         if hit:
             # One message's headers, as the scan asks for an older flag's.
@@ -122,9 +136,20 @@ class FakeGraph:
         if rest == "mailFolders/sentitems/messages":
             return {"value": list(self.sent.get(mailbox, []))}
         if rest == "mailFolders/inbox/messages":
-            if self.list_headers:
-                return {"value": list(self.inbox.get(mailbox, []))}
-            return {"value": [dict(msg, internetMessageHeaders=[]) for msg in self.inbox.get(mailbox, [])]}
+            value = [dict(msg) for msg in self.inbox.get(mailbox, [])]
+            # As Microsoft does: an email's files come with it only when
+            # $expand asks for them, and without their bytes when the
+            # expand's own $select leaves contentBytes out.
+            expand = params.get("$expand", "")
+            for msg in value:
+                if "attachments" not in expand:
+                    msg.pop("attachments", None)
+                elif "$select=" in expand and "contentBytes" not in expand:
+                    msg["attachments"] = [{k: v for k, v in a.items() if k != "contentBytes"}
+                                          for a in msg.get("attachments") or []]
+                if not self.list_headers:
+                    msg["internetMessageHeaders"] = []
+            return {"value": value}
         if rest == "calendars":
             return {"value": [{"id": cid, "name": c["name"]} for cid, c in self.calendars.items()]}
         if rest == "calendar":
@@ -173,6 +198,9 @@ class FakeGraph:
             if ends < begins or (body.get("isAllDay") and ends[:10] <= begins[:10]):
                 return 400, None, ("Microsoft answered 400 (ErrorPropertyValidationFailure: "
                                    "At least one property failed validation.)")
+        attached = self._attachments(method, hit, rest, body)
+        if attached is not None:
+            return attached
         drafted = self._drafts(method, hit, rest, body)
         if drafted is not None:
             return drafted
@@ -267,6 +295,65 @@ class FakeGraph:
         box[one.group(1)].update(body or {})
         return 200, dict(box[one.group(1)]), None
 
+    def _attachments(self, method, hit, rest, body):
+        """Microsoft's part for a file put on a draft: one request with its
+        bytes, or an upload session whose address the PUTs go to. None when
+        the call is not one of these."""
+        if not hit or method != "POST":
+            return None
+        one = re.match(r"^messages/([^/]+)/attachments$", rest)
+        session = re.match(r"^messages/([^/]+)/attachments/createUploadSession$", rest)
+        if not (one or session):
+            return None
+        mailbox = unquote(hit.group(1)).lower()
+        did = (one or session).group(1)
+        draft = self.drafts.get(mailbox, {}).get(did)
+        if draft is None:
+            return 404, None, "Microsoft answered 404 (ErrorItemNotFound: not found)"
+        if one:
+            if body.get("name") in self.refuse_attachment_names:
+                return 413, None, ("Microsoft answered 413 (ErrorMessageSizeExceeded: "
+                                   "the double refused this file)")
+            draft.setdefault("attachments", []).append(dict(body))
+            return 201, dict(body, id=self._id("att")), None
+        item = body.get("AttachmentItem") or {}
+        sid = self._id("upl")
+        self.uploads[sid] = {"mailbox": mailbox, "draft": did, "item": dict(item),
+                             "data": bytearray(), "ranges": []}
+        return 201, {"uploadUrl": f"https://outlook.office.com/api/v2.0/AttachmentSessions('{sid}')"
+                                  f"?authtoken=fake-session-{sid}",
+                     "nextExpectedRanges": ["0-"]}, None
+
+    def put(self, url, data, headers):
+        """A PUT of one range to an upload session's address."""
+        with self._lock:
+            self.calls.append(("PUT", url, None, dict(headers)))
+            self.puts.append((url, len(data), dict(headers)))
+        hit = re.search(r"AttachmentSessions\('([^']+)'\)", url)
+        up = self.uploads.get(hit.group(1)) if hit else None
+        if up is None:
+            return 404, None, "Microsoft answered 404 (ErrorItemNotFound: no such session)"
+        rng = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", headers.get("Content-Range") or "")
+        if not rng:
+            return 400, None, "Microsoft answered 400 (InvalidRange: no Content-Range)"
+        start, end, total = (int(x) for x in rng.groups())
+        if start != len(up["data"]) or end - start + 1 != len(data) \
+                or total != up["item"].get("size") or headers.get("Content-Length") != str(len(data)):
+            return 416, None, "Microsoft answered 416 (InvalidRange: the range does not follow on)"
+        if up["item"].get("name") in self.refuse_attachment_names and start > 0:
+            return 500, None, "Microsoft answered 500 (ErrorInternalServerError: the double gave up)"
+        up["data"] += data
+        up["ranges"].append((start, end, total))
+        if len(up["data"]) < total:
+            return 200, {"nextExpectedRanges": [f"{len(up['data'])}-"]}, None
+        draft = self.drafts.get(up["mailbox"], {}).get(up["draft"])
+        if draft is None:
+            return 404, None, "Microsoft answered 404 (ErrorItemNotFound: the draft is gone)"
+        draft.setdefault("attachments", []).append(
+            {"name": up["item"].get("name"), "contentType": up["item"].get("contentType"),
+             "data": bytes(up["data"])})
+        return 201, None, None
+
     # -- installing ---------------------------------------------------------
     def _swap(self, owner, name, value):
         self._saved.append((owner, name, getattr(owner, name)))
@@ -276,6 +363,7 @@ class FakeGraph:
         self._swap(m, "graph_get", self.get)
         self._swap(m, "graph_send", self.send)
         self._swap(m, "_graph_write", self.send)
+        self._swap(m, "_graph_put_bytes", self.put)
         self._swap(m, "get_graph_token", lambda: "fake-mail-token")
         self._swap(m, "get_calendar_graph_token", lambda: "fake-calendar-token")
         self._swap(m, "graph_enabled", lambda: bool(self.mailboxes))

@@ -2081,6 +2081,12 @@ def bare_domain_goes_to_www():
 # The drawn signature is the next largest field, capped at 200,000 characters
 # by SIGNATURE_MAX_CHARS, so it fits the default.
 FORM_FIELD_ROOM = {"photo_intake": MAX_UPLOAD_MB * 1024 * 1024}
+# And room for FILES above MAX_UPLOAD_MB, on the one page that sends them on:
+# a draft left in a house inbox carries up to 25 MB, and under the default a
+# 20 MB brochure would get Flask's bare "Request Entity Too Large" before the
+# page ran -- with what was written lost. Filled in beside that page
+# (MAILBOX_DRAFT_UPLOAD_ROOM), and set here for the same reason as above.
+UPLOAD_ROOM = {}
 
 
 @app.before_request
@@ -2088,6 +2094,9 @@ def room_for_a_photograph_in_a_form_field():
     room = FORM_FIELD_ROOM.get(request.endpoint)
     if room:
         request.max_form_memory_size = room
+    room = UPLOAD_ROOM.get(request.endpoint)
+    if room:
+        request.max_content_length = room
 
 
 csrf = CSRFProtect(app)
@@ -9606,6 +9615,30 @@ def init_db():
         # what real photographs do.
         ("receipt_snaps_phone_check",
          "ALTER TABLE receipt_snaps ADD COLUMN phone_check TEXT"),
+        # The photograph as the phone had it, before the phone made it smaller
+        # (11 Dec 2026). Several chosen at once from the phone's photos will
+        # sooner or later include one sent before; this is how the house knows
+        # it, even when the smaller copy comes out a byte different, so it is
+        # never a second receipt. SHA-256, hex. receive_receipt_photo.
+        ("receipt_snaps_original_sha",
+         "ALTER TABLE receipt_snaps ADD COLUMN original_sha256 TEXT"),
+        ("receipt_snaps_by_original",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_original ON receipt_snaps(original_sha256)"),
+        # How a shop appears on the bank, learned from the line the owner
+        # picked for one of its receipts (10 Dec 2026): "CB DISTRIB ARIEG
+        # 03/12" is Carrefour Market, though no word of the one is in the
+        # other. bank_words are the label's own words, space-separated, as
+        # receipt_bank_name_words gives them. receipt_learn_bank_name.
+        ("receipt_bank_names_table",
+         """CREATE TABLE IF NOT EXISTS receipt_bank_names (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                vendor TEXT NOT NULL,
+                vendor_vat TEXT,
+                bank_words TEXT NOT NULL,
+                learned_from_snap_id INTEGER REFERENCES receipt_snaps(id) ON DELETE SET NULL,
+                learned_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                learned_at TEXT NOT NULL,
+                UNIQUE (vendor, bank_words))"""),
         ("receipt_snaps_by_mail",
          "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_mail ON receipt_snaps(mail_box, mail_id)"),
         # A bill read from the receipts is an expense, so every page that
@@ -11622,7 +11655,7 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipt_link_new", "admin_receipt_link_off", "admin_receipts_bank_sync",
                  "admin_receipts_settings", "admin_receipts_missing",
                  "admin_receipts_mail_now", "admin_receipts_inbox",
-                 "admin_receipts_microsoft_check")
+                 "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
@@ -110303,6 +110336,70 @@ def receipt_name_matches(shop, label):
         len(w) >= 5 and w in " ".join(mine) for w in theirs)
 
 
+# Card-machine and payment companies whose name heads the bank line for many
+# different shops: "SUMUP *BOULANGERIE MARTIN". Never learned as a shop's
+# name, or every SumUp payment of the same amount would be taken as that shop.
+RECEIPT_BANK_PROCESSORS = {
+    "SUMUP", "ZETTLE", "IZETTLE", "PAYPAL", "STRIPE", "SQUARE", "LYDIA", "PAYPLUG",
+    "WORLDLINE", "INGENICO", "NEPTING", "MOLLIE", "ADYEN", "PAYZEN", "SYSTEMPAY",
+    "MONETICO", "LYRA", "HELLOASSO", "VIVA", "WALLET", "APPLE", "GOOGLE", "PAY",
+}
+
+
+def receipt_bank_name_words(label):
+    """The words of a bank label that say which shop it was: _receipt_words
+    without the payment companies that head lines for many shops, and without
+    any word with a figure in it -- a date, a card number, a mandate or
+    invoice reference -- since those change from one payment to the next."""
+    plain = " ".join(t for t in (label or "").split() if not re.search(r"\d", t))
+    return [w for w in _receipt_words(plain) if w not in RECEIPT_BANK_PROCESSORS]
+
+
+def receipt_learn_bank_name(conn, snap, label, user_id=None):
+    """Remember how this receipt's shop appears on the bank, from the line the
+    owner picked for it. Returns the words learned, or None when there is
+    nothing to learn: the label names the shop already, or has no word that
+    could only be this shop's.
+
+    Every receipt from the same shop still waiting for its bank line is looked
+    at again at once, since one of them may now match by itself.
+    """
+    if not (snap["vendor"] or "").strip() or receipt_name_matches(snap["vendor"], label):
+        return None
+    words = receipt_bank_name_words(label)
+    if not any(len(w) >= 4 for w in words):
+        return None
+    said = " ".join(words)
+    conn.execute(
+        """INSERT OR IGNORE INTO receipt_bank_names (vendor, vendor_vat, bank_words,
+               learned_from_snap_id, learned_by_user_id, learned_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (snap["vendor"].strip()[:80], snap["vendor_vat"], said, snap["id"], user_id,
+         datetime.now(timezone.utc).isoformat()))
+    waiting = conn.execute(
+        """SELECT * FROM receipt_snaps WHERE id != ? AND bank_txn_id IS NULL
+             AND pl_sent_at IS NULL AND set_aside_at IS NULL""", (snap["id"],)).fetchall()
+    for other in waiting:
+        if receipt_same_supplier(other, snap):
+            conn.execute("UPDATE receipt_snaps SET bank_looked_at = NULL WHERE id = ?",
+                         (other["id"],))
+    return said
+
+
+def receipt_bank_names_for(conn, snap):
+    """The bank wordings learned for this receipt's shop, each a list of words."""
+    return [row["bank_words"].split()
+            for row in conn.execute("SELECT * FROM receipt_bank_names").fetchall()
+            if receipt_same_supplier(row, snap)]
+
+
+def receipt_label_learned(learned, label):
+    """Whether a bank label carries every word of one wording learned for the
+    shop. Every word, so a branch in another town is not taken for it."""
+    words = set(receipt_bank_name_words(label))
+    return any(ws and all(w in words for w in ws) for ws in learned)
+
+
 def receipt_bank_candidates(conn, snap, *, wider=False):
     """The bank lines this receipt could be, best first.
 
@@ -110340,11 +110437,14 @@ def receipt_bank_candidates(conn, snap, *, wider=False):
          float(total), float(snap["amount_due"] or total), currency, currency,
          snap["id"])).fetchall()
     out = []
+    # Read once: how the owner's picks say this shop appears on the bank.
+    learned = receipt_bank_names_for(conn, snap) if rows else []
     for t in rows:
         t_day = parse_date(t["txn_date"] or "")
         out.append({"row": t, "id": t["id"], "date": t["txn_date"], "label": t["label"],
                     "amount": t["amount"], "needs": bool(t["attachment_required"]),
-                    "named": receipt_name_matches(snap["vendor"], t["label"]),
+                    "named": (receipt_name_matches(snap["vendor"], t["label"])
+                              or receipt_label_learned(learned, t["label"])),
                     "days": (t_day - day).days if t_day else 99,
                     # Money going out is negative on a bank feed. A refund of
                     # the same amount is the commonest look-alike, so it sorts
@@ -112683,7 +112783,7 @@ def receipt_tiff_pages_as_pdf(data):
 
 
 def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_box=None,
-                          mail_id=None):
+                          mail_id=None, original=None):
     """Keep one photograph of a receipt. (receipt id, already had it).
 
     `source` is where it came from -- 'phone', 'upload', 'mail' or 'scanner'
@@ -112692,16 +112792,27 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
 
     Raises ValueError, in words for the phone, when it is not a photograph.
     The same bytes twice -- a phone retrying after the answer was lost on a
-    bad signal -- is the receipt it already made, not a second one.
+    bad signal -- is the receipt it already made, not a second one. So is
+    the same picture chosen again from the phone's photos: `original` is the
+    phone's fingerprint of the photograph before it made it smaller (SHA-256,
+    hex), which holds even when the smaller copy comes out a byte different.
     """
     if not raw:
         raise ValueError("The photograph arrived empty. Try it again.")
     if len(raw) > RECEIPT_MAX_BYTES:
         raise ValueError("That photograph is too big to send.")
     digest = hashlib.sha256(raw).hexdigest()
+    # Only a fingerprint in the shape of one is believed; anything else is no
+    # fingerprint, never an error -- the photograph still counts.
+    original = (original or "").strip().lower() if isinstance(original, str) else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", original):
+        original = None
     conn = get_db()
     seen = conn.execute("SELECT id, mail_id FROM receipt_snaps WHERE sha256 = ?",
                         (digest,)).fetchone()
+    if not seen and original:
+        seen = conn.execute("SELECT id, mail_id FROM receipt_snaps WHERE original_sha256 = ? "
+                            "ORDER BY id LIMIT 1", (original,)).fetchone()
     if seen and mail_id and not seen["mail_id"]:
         # The same document, photographed or dropped already, now come by
         # email too: the email is tagged when that receipt reaches Pennylane.
@@ -112730,9 +112841,10 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
     try:
         cur = conn.execute(
             "INSERT INTO receipt_snaps (link_id, uploaded_by_user_id, filename, sha256, "
-            "received_at, source, mail_box, mail_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "received_at, source, mail_box, mail_id, original_sha256) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (link_id, user_id, stored, digest, now,
-             source or ("phone" if link_id else "upload"), mail_box, mail_id))
+             source or ("phone" if link_id else "upload"), mail_box, mail_id, original))
     except sqlite3.IntegrityError:
         # The same photograph, arriving twice at the same moment.
         conn.close()
@@ -112937,7 +113049,8 @@ def receipt_camera_photo(token):
     upload = request.files.get("photo")
     try:
         snap_id, had = receive_receipt_photo(upload.read() if upload else b"",
-                                             link_id=link["id"])
+                                             link_id=link["id"],
+                                             original=request.form.get("original"))
     except ValueError as e:
         return jsonify(error=str(e)), 400
     check = receipt_phone_check(request.form.get("check"))
@@ -112948,7 +113061,21 @@ def receipt_camera_photo(token):
         conn.commit()
         conn.close()
     replaced = receipt_replace(link["id"], request.form.get("replaces"), snap_id)
-    return jsonify(id=snap_id, already_had_it=had, replaced=replaced)
+    # When the house first had it, in milliseconds (a date with six places
+    # of seconds is not read alike by every phone). The phone tells one
+    # chosen again (had before she chose it) from its own retry after a lost
+    # answer (had only since), and says "sent before" for the first alone.
+    received_ms = None
+    if had:
+        conn = get_db()
+        got = conn.execute("SELECT received_at FROM receipt_snaps WHERE id = ?",
+                           (snap_id,)).fetchone()
+        conn.close()
+        try:
+            received_ms = int(datetime.fromisoformat(got["received_at"]).timestamp() * 1000)
+        except (TypeError, ValueError):
+            received_ms = None
+    return jsonify(id=snap_id, already_had_it=had, replaced=replaced, received_ms=received_ms)
 
 
 def receipt_replace(link_id, old_id, new_id):
@@ -113088,12 +113215,19 @@ def admin_receipts():
     except ValueError:
         ms_check = []
     ms_checked_at = receipt_setting(conn, "receipts_ms_checked_at")
+    # With who taught it, so a wrong one can be asked about, not just forgotten.
+    bank_names = conn.execute(
+        "SELECT receipt_bank_names.*, u.name AS learned_by FROM receipt_bank_names "
+        "LEFT JOIN users u ON u.id = receipt_bank_names.learned_by_user_id "
+        "ORDER BY receipt_bank_names.vendor COLLATE NOCASE, receipt_bank_names.bank_words"
+    ).fetchall()
     email_default = house_address_for(conn, "accounts")
     conn.close()
     return render_template(
         "admin_receipts.html", lv=lv, rows=lv["rows"], links=links, overview=overview,
         setup=setup, settings=settings, graph_on=graph_enabled(),
         source_words=RECEIPT_SOURCE_WORDS, ms_check=ms_check, ms_checked_at=ms_checked_at,
+        bank_names=bank_names,
         ms_on=graph_enabled() or onedrive_configured(),
         email_default=email_default, pennylane_on=pennylane_configured(),
         since_default=date(house_today().year - 1, 1, 1).isoformat())
@@ -113286,11 +113420,38 @@ def admin_receipt_bank(snap_id):
     line = offered[wanted]
     log_audit(conn, "receipt_bank_line_chosen", f"receipt #{snap_id}",
               f"bank line {wanted}: {line['label']} {line['date']}")
+    learned = receipt_learn_bank_name(conn, row, line["label"] or "",
+                                      user["id"] if user else None)
+    if learned:
+        log_audit(conn, "receipt_bank_name_learned", f"receipt #{snap_id}",
+                  f"{row['vendor']} = bank lines reading {learned}")
     conn.commit()
     conn.close()
     wake_receipt_worker()
-    flash("Chosen. It goes to Pennylane, matched to that line, in a moment.", "success")
+    flash("Chosen. It goes to Pennylane, matched to that line, in a moment."
+          + (f" From now on a bank line reading “{learned}” is taken as {row['vendor']}’s, "
+             "so its next receipt matches by itself." if learned else ""), "success")
     return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/bank-names/<int:name_id>/forget", methods=["POST"])
+@owner_required
+def admin_receipt_bank_name_forget(name_id):
+    """Undo a wording learned from a pick: a wrong pick should not go on
+    matching the wrong receipts."""
+    conn = get_db()
+    row = conn.execute("SELECT * FROM receipt_bank_names WHERE id = ?", (name_id,)).fetchone()
+    if row is None:
+        conn.close()
+        abort(404)
+    conn.execute("DELETE FROM receipt_bank_names WHERE id = ?", (name_id,))
+    log_audit(conn, "receipt_bank_name_forgotten", f"bank name #{name_id}",
+              f"{row['vendor']} = bank lines reading {row['bank_words']}")
+    conn.commit()
+    conn.close()
+    flash(f"Forgotten: a bank line reading “{row['bank_words']}” is no longer taken as "
+          f"{row['vendor']}’s.", "success")
+    return redirect(url_for("admin_receipts") + "#bank-names")
 
 
 @app.route("/admin/receipts/<int:snap_id>/no-bank-line", methods=["POST"])
@@ -147763,15 +147924,359 @@ def _draft_refused(status, words):
     return said
 
 
+# ---------------------------------------------------------------------------
+# Files on a draft (11 Dec 2026)
+#
+# THE GAP. The draft took text only, so a reply that should carry a menu, a
+# brochure or an invoice went without it, or somebody added the file by hand
+# in Outlook. On 11 Dec a reply to a guest about the New Year's Eve dinner had
+# the restaurant's menu typed into the body, because the photograph of it
+# could not be attached.
+#
+# ALL OR NOTHING. A draft that is missing one of its files and looks finished
+# is the worst outcome here, because it gets sent. So every file is checked
+# before anything is made at Microsoft, and if any one of them then fails on
+# the way in, the draft is taken out again and the page names the file and
+# gives Microsoft's words. If even the taking out fails, the page says which
+# file the draft is missing and to delete it before anybody sends it.
+#
+# Under 3 MB a file goes in one request. Up to 25 MB it goes through an
+# upload session, in pieces, PUT to the address Microsoft gives back. That
+# address is pre-authorised, so the house's token is never sent to it. Over
+# 25 MB, in one file or all of them together, is refused before anything is
+# made: many guests' mail servers turn away more. Programs and scripts are
+# refused by their name and by what their bytes say they are.
+#
+# A file somebody sent the house (a supplier's menu, a signed contract) can be
+# ticked in the inbox list and is copied across inside Microsoft, from the
+# same inbox the draft goes in: the same rule as reading, and never another's.
+# ---------------------------------------------------------------------------
+
+import mimetypes  # noqa: E402
+
+# Microsoft says "under 3 MB" for one request and means the REQUEST under 4 MB.
+# Base64 turns 3 MB into 4, so the line is drawn a little short of it.
+MAILBOX_DRAFT_ONE_REQUEST_BYTES = 2_900_000
+MAILBOX_DRAFT_MAX_FILE_BYTES = 25 * 1024 * 1024
+MAILBOX_DRAFT_MAX_FILES = 20
+# Microsoft takes an upload in ranges of under 4 MB, each a multiple of
+# 320 KiB except the last: twelve of them is 3.75 MiB.
+MAILBOX_DRAFT_CHUNK_BYTES = 12 * 320 * 1024
+# The request may be bigger than the files' limit, so that a choice a little
+# over it reaches the page and is refused in words, with what was written
+# kept. Far over it, Flask's 413 answers first; the page's own script stops
+# that being sent at all.
+MAILBOX_DRAFT_UPLOAD_ROOM = 2 * MAILBOX_DRAFT_MAX_FILE_BYTES + 1024 * 1024
+UPLOAD_ROOM["admin_mailbox_drafts"] = MAILBOX_DRAFT_UPLOAD_ROOM
+
+# What Outlook itself will not let anybody open (Microsoft's "Blocked
+# attachments in Outlook"), which covers the brief's list -- .exe .bat .cmd .js
+# .vbs .ps1 .scr .msi -- and the disc images programs are smuggled in.
+DRAFT_BLOCKED_EXTENSIONS = frozenset("""
+ade adp app appcontent-ms application appref-ms appx appxbundle asp aspx asx bas bat
+bgi cab cdxml cer chm cmd cnt com cpl crt csh der diagcab exe fxp gadget grp hlp hpj
+hta htc img inf ins iso isp its jar jnlp js jse ksh lnk mad maf mag mam maq mar mas
+mat mau mav maw mcf mda mdb mde mdt mdw mdz msc msh msh1 msh1xml msh2 msh2xml mshxml
+msi msix msixbundle msp mst msu ops osd pcd pif pl plg prf prg printerexport ps1
+ps1xml ps2 ps2xml psc1 psc2 psd1 psdm1 pst py pyc pyo pyw pyz pyzw reg scf scr sct
+settingcontent-ms shb shs sys theme tmp udl url vb vbe vbp vbs vhd vhdx vsmacros vsw
+webpnp website ws wsb wsc wsf wsh xbap xll xnk
+""".split())
+# The hosts an upload session's address may be on. Microsoft's is
+# outlook.office.com; anything else is not sent a guest's file.
+DRAFT_UPLOAD_HOSTS = ("office.com", "office365.com", "outlook.com", "microsoft.com")
+
+
+def draft_size_words(n):
+    """A file's size as a person says it: 820 bytes, 64 KB, 3.4 MB."""
+    n = int(n or 0)
+    if n < 1024:
+        return f"{n} bytes"
+    if n < 1024 * 1024:
+        return f"{round(n / 1024)} KB"
+    return f"{n / (1024 * 1024):.1f}".rstrip("0").rstrip(".") + " MB"
+
+
+def draft_file_name(raw):
+    """The name a guest will see on the file: the last part of whatever path a
+    browser sent, without control or direction characters (the trick that
+    turns a name ending 'fdp.exe' round on screen to end '.pdf'), without the
+    trailing dots and spaces Windows ignores, accents kept."""
+    name = re.split(r"[\\/]", unicodedata.normalize("NFC", raw or ""))[-1]
+    name = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
+    name = name.strip().strip(". ").strip()
+    if len(name) > 200:
+        stem, dot, ext = name.rpartition(".")
+        name = (stem[:190] + "." + ext[:9]) if dot and len(ext) <= 9 else name[:200]
+    return name or "attachment"
+
+
+def _draft_extension(name):
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def draft_name_refusal(name):
+    """Why a file of this NAME cannot go to a guest, or None."""
+    if _draft_extension(name) in DRAFT_BLOCKED_EXTENSIONS:
+        return (f"{name} is a program or a script, and those are not sent to guests "
+                "from here. Outlook blocks them too.")
+    return None
+
+
+def _draft_over_words(size):
+    """A size over the limit, said so it never reads as the limit itself:
+    25 MB and a byte is 'just over 25 MB', not '25 MB'."""
+    said = draft_size_words(size)
+    return ("just over " + said) if said == draft_size_words(MAILBOX_DRAFT_MAX_FILE_BYTES) else said
+
+
+def _draft_size_refusal(name, size):
+    if size > MAILBOX_DRAFT_MAX_FILE_BYTES:
+        return (f"{name} is {_draft_over_words(size)}. A draft here carries up to "
+                f"{draft_size_words(MAILBOX_DRAFT_MAX_FILE_BYTES)}, because many guests' mail "
+                "servers turn away more. Share it from OneDrive as a link instead.")
+    return None
+
+
+def _draft_total_refusal(total):
+    if total > MAILBOX_DRAFT_MAX_FILE_BYTES:
+        return (f"Together the files come to {_draft_over_words(total)}. A draft here carries "
+                f"up to {draft_size_words(MAILBOX_DRAFT_MAX_FILE_BYTES)}, because many guests' "
+                "mail servers turn away more. Leave some out, or share them from OneDrive "
+                "as a link.")
+    return None
+
+
+def _draft_program_inside(data):
+    """What the first bytes say the file is, whatever its name: 'a program'
+    (Windows, Linux or Mac), 'a script' (one that names its interpreter), 'a
+    shortcut', or None. A zip -- which a .docx is too -- is opened only to
+    read its list of names, and is 'a program' if any of them is one."""
+    if data[:2] == b"MZ" and len(data) >= 64:
+        at = int.from_bytes(data[60:64], "little")
+        if data[at:at + 4] == b"PE\0\0":
+            return "a program", None
+    if data[:4] in (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf",
+                    b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+        return "a program", None
+    if data[:2] == b"#!":
+        return "a script", None
+    if data[:8] == b"L\0\0\0\x01\x14\x02\0":
+        return "a shortcut", None
+    if data[:4] == b"PK\x03\x04":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for inner in z.namelist():
+                    if _draft_extension(draft_file_name(inner)) in DRAFT_BLOCKED_EXTENSIONS:
+                        return "a program", inner
+        except (zipfile.BadZipFile, ValueError, OSError, RuntimeError, NotImplementedError):
+            pass
+    return None, None
+
+
+def draft_file_refusal(name, data):
+    """Why this file cannot go on a draft to a guest, as the sentence the page
+    shows, or None. Empty, a program by name, a program by its bytes, or too
+    big."""
+    if not data:
+        return (f"{name} is empty: nothing came through for it. Choose it again, or "
+                "attach it in Outlook.")
+    why = draft_name_refusal(name)
+    if why:
+        return why
+    what, inner = _draft_program_inside(data)
+    if inner:
+        return (f"{name} has a program inside it ({draft_file_name(inner)}), and those are "
+                "not sent to guests from here.")
+    if what:
+        return (f"{name} is {what} underneath, whatever its name says, and those are not "
+                "sent to guests from here.")
+    return _draft_size_refusal(name, len(data))
+
+
+def _draft_content_type(name, said=""):
+    """What Outlook is told the file is: from its name first, as Outlook would
+    tell, then what the browser said, then plain bytes."""
+    guessed = mimetypes.guess_type(name)[0]
+    if guessed:
+        return guessed
+    said = (said or "").split(";")[0].strip().lower()
+    if re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", said) and said != "application/octet-stream":
+        return said
+    return "application/octet-stream"
+
+
+def draft_uploads(uploads):
+    """The files chosen on the page, read, each as {"name", "data", "type"}.
+
+    The sizes are taken from the spooled upload BEFORE anything is read, so a
+    file over the limit is refused without being held in memory."""
+    files, total = [], 0
+    for up in uploads:
+        if not up or not (up.filename or "").strip():
+            continue
+        name = draft_file_name(up.filename)
+        stream = up.stream
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(0)
+        total += size
+        why = _draft_size_refusal(name, size) or _draft_total_refusal(total)
+        if why:
+            raise MailboxDraftError(why)
+        files.append({"name": name, "data": stream.read(), "type": _draft_content_type(name, up.mimetype)})
+    return files
+
+
+def check_draft_files(files):
+    """Every file, before anything is made at Microsoft. Raises
+    MailboxDraftError naming the file; returns nothing when all may go."""
+    if len(files) > MAILBOX_DRAFT_MAX_FILES:
+        raise MailboxDraftError(f"That is {len(files)} files; a draft here carries up to "
+                                f"{MAILBOX_DRAFT_MAX_FILES}.")
+    for f in files:
+        why = draft_file_refusal(f["name"], f["data"])
+        if why:
+            raise MailboxDraftError(why)
+    why = _draft_total_refusal(sum(len(f["data"]) for f in files))
+    if why:
+        raise MailboxDraftError(why)
+
+
+def _draft_names_words(names):
+    names = list(names)
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def draft_inbox_files(msg):
+    """The files on an email in the inbox list that could be copied onto a
+    draft: real attachments only (not the logo in somebody's signature, not an
+    attached email or a OneDrive link), each with why it cannot go, if it
+    cannot."""
+    out = []
+    for a in msg.get("attachments") or []:
+        kind = (a.get("@odata.type") or "#microsoft.graph.fileAttachment").lower()
+        if a.get("isInline") or kind != "#microsoft.graph.fileattachment":
+            continue
+        if not _GRAPH_ID.fullmatch(a.get("id") or ""):
+            continue
+        name = draft_file_name(a.get("name"))
+        size = int(a.get("size") or 0)
+        refusal = None
+        if draft_name_refusal(name):
+            refusal = "a program or a script: it cannot go to a guest"
+        elif size > MAILBOX_DRAFT_MAX_FILE_BYTES:
+            refusal = f"over {draft_size_words(MAILBOX_DRAFT_MAX_FILE_BYTES)}"
+        out.append({"id": a["id"], "name": name, "size": size, "refusal": refusal})
+    return out
+
+
+def _draft_house_file(token, box, ref):
+    """A file on an email in the inbox the draft goes in, copied across:
+    {"name", "data", "type"}. `ref` is "<email id>:<attachment id>"."""
+    msg_id, _sep, att_id = (ref or "").partition(":")
+    if not (_GRAPH_ID.fullmatch(msg_id) and _GRAPH_ID.fullmatch(att_id)):
+        raise MailboxDraftError("A file chosen from the inbox could not be found. Tick it again.")
+    got = graph_get(f"/users/{box}/messages/{msg_id}/attachments/{att_id}", token)
+    if got is None:
+        raise MailboxDraftError("A file chosen from the inbox could not be copied: "
+                                f"{graph_last_error() or 'Microsoft did not answer'}.")
+    name = draft_file_name(got.get("name"))
+    if (got.get("@odata.type") or "").lower() != "#microsoft.graph.fileattachment":
+        raise MailboxDraftError(f"{name} is an email or a link rather than a file, so it "
+                                "cannot be copied here. Forward it from Outlook instead.")
+    try:
+        data = base64.b64decode(got.get("contentBytes") or "", validate=True)
+    except (binascii.Error, ValueError):
+        raise MailboxDraftError(f"{name} came back from Microsoft unreadable, so it was not "
+                                "copied. Attach it in Outlook.")
+    return {"name": name, "data": data, "type": _draft_content_type(name, got.get("contentType"))}
+
+
+def _upload_url_is_microsofts(url):
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and any(host == h or host.endswith("." + h)
+                                           for h in DRAFT_UPLOAD_HOSTS)
+
+
+def _graph_put_bytes(url, data, headers):
+    """PUT raw bytes to an upload session's address: (status, parsed body or
+    None, Microsoft's words on failure or None). Never raises. The headers are
+    the caller's alone -- nothing here adds a token."""
+    req = Request(url, data=data, method="PUT", headers=dict(headers))
+    try:
+        with urlopen(req, timeout=60) as resp:
+            raw = resp.read()
+            try:
+                body = json.loads(raw.decode("utf-8")) if raw else None
+            except ValueError:
+                body = None
+            return resp.status, body, None
+    except HTTPError as e:
+        return e.code, None, graph_failure_words(e)
+    except Exception as e:
+        return 0, None, graph_failure_words(e)
+
+
+def graph_upload_chunk(url, piece, start, total):
+    """One range of a file to an upload session. The address carries its own
+    authorisation, and Microsoft says not to send the bearer token to it: a
+    token sent where it is not needed is a token that can leak."""
+    return _graph_put_bytes(url, piece, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(len(piece)),
+        "Content-Range": f"bytes {start}-{start + len(piece) - 1}/{total}",
+    })
+
+
+def _attach_to_draft(token, box, draft_id, f):
+    """One file onto a draft that exists. None when it is on, otherwise
+    Microsoft's words for why not."""
+    base = f"/users/{box}/messages/{draft_id}/attachments"
+    data = f["data"]
+    if len(data) < MAILBOX_DRAFT_ONE_REQUEST_BYTES:
+        status, _made, words = graph_send("POST", base, token, body={
+            "@odata.type": "#microsoft.graph.fileAttachment", "name": f["name"],
+            "contentType": f["type"], "contentBytes": base64.b64encode(data).decode("ascii")})
+        return None if status in (200, 201) else _draft_refused(status, words)
+    status, made, words = graph_send("POST", base + "/createUploadSession", token, body={
+        "AttachmentItem": {"attachmentType": "file", "name": f["name"], "size": len(data),
+                           "contentType": f["type"]}})
+    url = (made or {}).get("uploadUrl") or ""
+    if status not in (200, 201) or not url:
+        return _draft_refused(status, words)
+    if not _upload_url_is_microsofts(url):
+        return "Microsoft gave an upload address that is not its own, so the file was not sent to it"
+    start = 0
+    while start < len(data):
+        piece = data[start:start + MAILBOX_DRAFT_CHUNK_BYTES]
+        status, _got, words = graph_upload_chunk(url, piece, start, len(data))
+        if status not in (200, 201):
+            return words or f"Microsoft answered {status or 'nothing'}"
+        start += len(piece)
+    return None
+
+
+def _draft_take_out(token, box, draft_id):
+    """Take a draft back out of a mailbox's Drafts. True when it is gone."""
+    gone, _x, _w = graph_send("DELETE", f"/users/{box}/messages/{draft_id}", token)
+    return gone in (200, 204)
+
+
 def mailbox_inbox_messages(mailbox, find=""):
     """The latest emails in a house inbox, or those Microsoft finds for `find`,
-    to choose the one a reply answers. (messages, why): messages is None when
-    the inbox could not be read, and why says what Microsoft said."""
+    to choose the one a reply answers, each with the files on it that could
+    go on the draft ("files"). (messages, why): messages is None when the
+    inbox could not be read, and why says what Microsoft said."""
     token = get_graph_token()
     if not token:
         return None, "The app could not sign in to Microsoft just now."
     params = {"$top": str(MAILBOX_DRAFT_INBOX_COUNT),
-              "$select": "id,subject,from,receivedDateTime,bodyPreview"}
+              "$select": "id,subject,from,receivedDateTime,bodyPreview,hasAttachments",
+              "$expand": "attachments($select=id,name,contentType,size,isInline)"}
     find = re.sub(r'["\\]', " ", find or "").strip()[:120]
     if find:
         # Microsoft refuses $orderby beside $search; a search comes back by
@@ -147779,20 +148284,35 @@ def mailbox_inbox_messages(mailbox, find=""):
         params["$search"] = f'"{find}"'
     else:
         params["$orderby"] = "receivedDateTime desc"
-    data = graph_get(f"/users/{quote(mailbox)}/mailFolders/inbox/messages", token, params=params)
+    path = f"/users/{quote(mailbox)}/mailFolders/inbox/messages"
+    data = graph_get(path, token, params=params)
+    if data is None:
+        # The files are a help, not the point: an inbox Microsoft will list
+        # but not with its attachments is still listed, without them.
+        del params["$expand"]
+        data = graph_get(path, token, params=params)
     if data is None:
         return None, graph_last_error() or f"{mailbox} could not be read."
-    return data.get("value") or [], None
+    messages = data.get("value") or []
+    for msg in messages:
+        msg["files"] = draft_inbox_files(msg)
+    return messages, None
 
 
-def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", subject=""):
+def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", subject="",
+                       files=(), house_files=()):
     """Leave a draft in one house mailbox's Drafts folder, and nothing more.
 
     With `reply_to` (the id of an email in that mailbox) it is Outlook's own
     reply -- addressed back, threaded, the original quoted beneath -- with the
     text written above the quote. Without it, a new email to `to`.
 
-    Returns {"mailbox", "subject", "web_link", "reply"}; raises
+    `files` go on it ({"name", "data", "type"} each, as draft_uploads gives
+    them), and so do `house_files`, "<email id>:<attachment id>" of files on
+    emails in the same inbox, copied across. All of them or none: if one does
+    not go on, the draft is taken out again.
+
+    Returns {"mailbox", "subject", "web_link", "reply", "files"}; raises
     MailboxDraftError with the sentence to show when it was not left."""
     mb = (mailbox or "").strip().lower()
     if mb not in draft_mailboxes(conn, user):
@@ -147810,12 +148330,24 @@ def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", 
     copies = _draft_addresses(cc)
     if not reply_to and not recipients:
         raise MailboxDraftError("A new email needs somebody to go to.")
+    # Every file chosen here is checked before Microsoft is asked anything.
+    files = list(files or ())
+    check_draft_files(files)
+    house_files = list(dict.fromkeys(r for r in (house_files or ()) if r))
+    if len(files) + len(house_files) > MAILBOX_DRAFT_MAX_FILES:
+        raise MailboxDraftError(f"That is {len(files) + len(house_files)} files; a draft here "
+                                f"carries up to {MAILBOX_DRAFT_MAX_FILES}.")
     token = get_graph_token()
     if not token:
         raise MailboxDraftError("The app could not sign in to Microsoft just now, so nothing "
                                 "was left. Try again in a minute.")
-    written = draft_text_to_html(text) + draft_signature_html(conn, mb)
     box = quote(mb)
+    # The inbox's own files are read (never written) and checked with the rest
+    # before the draft is made, so a refusal still leaves nothing behind.
+    if house_files:
+        files += [_draft_house_file(token, box, ref) for ref in house_files]
+        check_draft_files(files)
+    written = draft_text_to_html(text) + draft_signature_html(conn, mb)
     if reply_to:
         status, made, words = graph_send(
             "POST", f"/users/{box}/messages/{reply_to}/createReply", token, body={})
@@ -147835,14 +148367,13 @@ def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", 
         if status != 200:
             # Not left behind as an empty reply nobody wrote, which reads in
             # the Drafts folder as one somebody started and abandoned.
-            gone, _x, _w = graph_send("DELETE", f"/users/{box}/messages/{made['id']}", token)
             raise MailboxDraftError(
                 _draft_refused(status, words) + (
                     " The empty reply Outlook had started was taken out again."
-                    if gone in (200, 204) else
+                    if _draft_take_out(token, box, made["id"]) else
                     " Outlook had started an empty reply, and it could not be taken out: "
                     f"delete it from {mb}'s Drafts."))
-        found = patched or made
+        found = dict(made, **(patched or {}))
     else:
         status, found, words = graph_send(
             "POST", f"/users/{box}/messages", token,
@@ -147851,12 +148382,31 @@ def save_mailbox_draft(conn, user, mailbox, text, *, reply_to="", to="", cc="", 
                   "toRecipients": recipients, "ccRecipients": copies})
         if status not in (200, 201) or not (found or {}).get("id"):
             raise MailboxDraftError(_draft_refused(status, words))
-    # Who left a draft where, never what it says: the trail is kept for ever.
+    for at, f in enumerate(files):
+        why = _attach_to_draft(token, box, found["id"], f)
+        if why:
+            # A draft without one of its files reads as finished, and gets
+            # sent. So it does not stay.
+            failed = f"{f['name']} could not be attached: {why.rstrip('.')}."
+            if _draft_take_out(token, box, found["id"]):
+                raise MailboxDraftError(
+                    failed + f" The draft was taken out again, so nothing half-finished is "
+                    f"waiting in {mb}'s Drafts.")
+            # This file and every one after it never went on.
+            missing = _draft_names_words([x["name"] for x in files[at:]])
+            raise MailboxDraftError(
+                failed + f" The draft could not be taken out again: delete it from {mb}'s "
+                f"Drafts before anybody sends it, because it is missing {missing}.")
+    names = [f["name"] for f in files]
+    # Who left a draft where, and the names of the files on it -- never what
+    # it says or what they hold: the trail is kept for ever.
     log_audit(conn, "mailbox_draft", target=mb,
-              details=("a reply" if reply_to else "a new email") + " left in Drafts; not sent")
+              details=("a reply" if reply_to else "a new email") + " left in Drafts"
+              + (f" with {len(names)} file{'s' if len(names) != 1 else ''} "
+                 f"({', '.join(names)})"[:600] if names else "") + "; not sent")
     conn.commit()
     return {"mailbox": mb, "subject": found.get("subject") or (subject or "").strip(),
-            "web_link": found.get("webLink") or "", "reply": bool(reply_to)}
+            "web_link": found.get("webLink") or "", "reply": bool(reply_to), "files": names}
 
 
 @app.route("/admin/mailbox-drafts", methods=["GET", "POST"])
@@ -147865,39 +148415,54 @@ def admin_mailbox_drafts():
     """Write a reply, or a new email, and leave it in a house inbox's Drafts."""
     conn = get_db()
     user = current_user()
-    boxes = draft_mailboxes(conn, user)
     if request.method == "POST":
         mailbox = (request.form.get("mailbox") or "").strip().lower()
+        uploads = [u for u in request.files.getlist("files") if u and (u.filename or "").strip()]
+        house_files = [r for r in request.form.getlist("house_files") if r][:MAILBOX_DRAFT_MAX_FILES + 1]
         try:
             left = save_mailbox_draft(
                 conn, user, mailbox, request.form.get("text", ""),
                 reply_to=request.form.get("reply_to", ""), to=request.form.get("to", ""),
-                cc=request.form.get("cc", ""), subject=request.form.get("subject", ""))
+                cc=request.form.get("cc", ""), subject=request.form.get("subject", ""),
+                files=draft_uploads(uploads), house_files=house_files)
         except MailboxDraftError as e:
-            conn.close()
-            flash(f"No draft was left. {e}", "error")
+            chosen = [draft_file_name(u.filename) for u in uploads]
+            flash(f"No draft was left. {e}" + (
+                " What was written is still here, but a browser cannot put chosen files "
+                f"back: choose {_draft_names_words(chosen)} again." if chosen else ""), "error")
             # What was written comes back, so a refusal costs nobody a reply.
-            session["mailbox_draft_kept"] = {
-                k: (request.form.get(k) or "")[:MAILBOX_DRAFT_MAX_TEXT]
-                for k in ("text", "reply_to", "to", "cc", "subject")}
-            return redirect(url_for("admin_mailbox_drafts", mailbox=mailbox))
+            # Drawn straight back rather than kept in the session for a
+            # redirect: the session is a cookie, and a browser drops a cookie
+            # over 4 KB -- so a long reply came back as nothing at all.
+            kept = {k: (request.form.get(k) or "")[:MAILBOX_DRAFT_MAX_TEXT]
+                    for k in ("text", "reply_to", "to", "cc", "subject")}
+            kept.update(house_files=house_files, chosen=chosen)
+            return _mailbox_drafts_page(conn, user, mailbox, kept=kept)
         conn.close()
         session["mailbox_draft_left"] = left
-        flash(f"Left in {left['mailbox']}'s Drafts. Nothing was sent.", "success")
+        flash(f"Left in {left['mailbox']}'s Drafts"
+              + (f" with {_draft_names_words(left['files'])}" if left["files"] else "")
+              + ". Nothing was sent.", "success")
         return redirect(url_for("admin_mailbox_drafts", mailbox=left["mailbox"]))
-    mailbox = (request.args.get("mailbox") or "").strip().lower()
+    return _mailbox_drafts_page(conn, user, (request.args.get("mailbox") or "").strip().lower(),
+                                find=(request.args.get("find") or "").strip()[:120],
+                                left=session.pop("mailbox_draft_left", None))
+
+
+def _mailbox_drafts_page(conn, user, mailbox, *, find="", kept=None, left=None):
+    """The page, for `mailbox` (or the first inbox this person may use).
+    Closes conn before Microsoft is asked for the inbox."""
+    boxes = draft_mailboxes(conn, user)
     if mailbox not in boxes:
         mailbox = boxes[0] if boxes else ""
     signature = mailbox_signature(conn, mailbox) if mailbox else ""
     conn.close()
-    find = (request.args.get("find") or "").strip()[:120]
     messages, why = (mailbox_inbox_messages(mailbox, find) if mailbox else ([], None))
     return render_template(
         "admin_mailbox_drafts.html", connected=graph_enabled(), boxes=boxes, mailbox=mailbox,
-        find=find, messages=messages, why=why,
-        signature=signature,
-        left=session.pop("mailbox_draft_left", None),
-        kept=session.pop("mailbox_draft_kept", None) or {})
+        find=find, messages=messages, why=why, signature=signature, left=left, kept=kept or {},
+        size_words=draft_size_words, file_limit=MAILBOX_DRAFT_MAX_FILE_BYTES,
+        file_count_limit=MAILBOX_DRAFT_MAX_FILES, blocked_extensions=sorted(DRAFT_BLOCKED_EXTENSIONS))
 
 
 @app.route("/api/draft-reply", methods=["GET", "POST"])

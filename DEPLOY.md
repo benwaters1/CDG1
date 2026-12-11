@@ -1061,6 +1061,11 @@ Until it is granted, Microsoft refuses and the page says so in Microsoft's
 words; what was written is kept on the page. A token already issued keeps
 its old permissions for up to an hour, so allow that long after granting.
 
+Files on a draft (a menu, a brochure, an invoice, or a file somebody sent
+the inbox, ticked in its list) need nothing more: Mail.ReadWrite covers
+them. Up to 25 MB in all; programs and scripts are refused. If one file
+cannot go on, no draft is left, so nothing waits in Drafts missing a file.
+
 ---
 
 ## Receipts to OneDrive and Pennylane (the camera link)

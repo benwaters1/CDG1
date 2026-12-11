@@ -157,6 +157,8 @@ SUITES = [
     "test_invoices_from_inboxes",
     "test_receipts_microsoft_check",
     "test_receipt_photo_check",
+    "test_receipt_bank_names",
+    "test_receipt_photo_batch",
     "test_invoices_to_pay",
     "test_supplier_accounts_learned",
     "test_reference_prefixes",
@@ -779,6 +781,8 @@ SUITES = [
     "test_inbox_replies_everywhere",
     # A draft left in a house mailbox's own Drafts, never sent (9 Dec 2026).
     "test_mailbox_drafts",
+    # And files on it -- a menu, a brochure, an invoice -- all or none (11 Dec 2026).
+    "test_mailbox_drafts_attachments",
     # 27 November 2026 (owner: "I don't want all the emails on there" -- "just a notification of guest
     # replies"): the inbox panel off the owner home, and one notification an email from a guest the app knows.
     "test_guest_reply_notice",

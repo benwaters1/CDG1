@@ -148,6 +148,35 @@
   </form>
 </div>
 
+{% if bank_names %}
+<div class="detail-card" id="bank-names">
+  <h2 class="section-heading">Shops the bank calls something else</h2>
+  <p class="upload-hint">Learned from the bank lines you picked by hand: a receipt from the shop matches a
+    payment carrying these words by itself. Forget one picked by mistake.</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th scope="col">Shop</th><th scope="col">On the bank</th><th scope="col">Learned</th>
+        <th scope="col"></th></tr></thead>
+      <tbody>
+        {% for b in bank_names %}
+        <tr>
+          <th scope="row">{{ b.vendor }}</th>
+          <td>{{ b.bank_words }}</td>
+          <td>{{ local_datetime_str(b.learned_at) }}{% if b.learned_by %}, by {{ b.learned_by }}{% endif %}</td>
+          <td>
+            <form method="post" action="{{ url_for('admin_receipt_bank_name_forget', name_id=b.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn-mini btn-mini-danger">Forget</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 <details class="detail-card" id="settings">
   <summary class="small-link">Where they go, and how matching works</summary>
   <form method="post" action="{{ url_for('admin_receipts_settings') }}">
