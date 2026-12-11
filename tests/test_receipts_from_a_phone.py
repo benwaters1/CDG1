@@ -316,6 +316,11 @@ def one(vendor, day, total, tax=None, kind="till_receipt", box=None, **more):
 
 def cleanup():
     conn = db()
+    # The bills its invoices made go with them: one to pay, left behind, is an
+    # invoice overdue on the owner's home in every suite run after this one.
+    conn.execute("DELETE FROM expenses WHERE receipt_snap_id IN (SELECT id FROM receipt_snaps "
+                 "WHERE link_id IN (SELECT id FROM receipt_links WHERE label LIKE ?) "
+                 "OR uploaded_by_user_id IS NOT NULL)", (TAG + "%",))
     conn.execute("DELETE FROM receipt_snaps WHERE link_id IN (SELECT id FROM receipt_links "
                  "WHERE label LIKE ?) OR uploaded_by_user_id IS NOT NULL", (TAG + "%",))
     conn.execute("DELETE FROM receipt_links WHERE label LIKE ?", (TAG + "%",))

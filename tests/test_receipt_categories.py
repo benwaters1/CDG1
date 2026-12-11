@@ -10,12 +10,18 @@ change it if need be". WHAT IS WORTH TESTING, and why:
   anything the house could choose, and it is asked of Pennylane fresh rather
   than read off the hourly copy.
 
-  THE SAME PAYEE, NEVER A WORD IN COMMON. A payee's category is copied from
-  their own other payments -- by the bank's name for them, or the supplier --
-  never from another payee who shares "France" or a town with them.
+  THE SAME PAYEE, NEVER A WORD IN COMMON. A payee's own payments -- by the
+  bank's name for them, or the supplier -- are what Claude is shown and what
+  is copied when it cannot be asked; never another payee who shares "France"
+  or a town with them.
 
-  PICKED ONLY WHEN THERE IS NOTHING TO COPY, and only from the owner's own
-  list of categories for money going out.
+  WHAT WAS BOUGHT DECIDES. "It'll be both, as it's not always the same
+  shops": a shop that sells all sorts is given what this receipt bought, not
+  its last category; and only from the owner's list for money going out.
+
+  NONE FITTING WELL, THE NEAREST, AND THE BETTER ONE NOTED -- never made.
+  New categories are few and made by people ("say 10-15 max"), so the house
+  only names one, once, however often it comes up.
 
   NEVER IN THE WAY. A refusal waits on its own clock: the receipt is filed on
   OneDrive regardless, and the category is tried again later.
@@ -29,6 +35,7 @@ change it if need be". WHAT IS WORTH TESTING, and why:
 
 NOTHING HERE REACHES PENNYLANE, ANTHROPIC OR MICROSOFT, AND NOTHING IS MAILED.
 """
+import html
 import json
 import re
 
@@ -97,14 +104,21 @@ class BooksPennylane(FakePennylane):
 
 
 class Picker:
-    """Claude's pick, stood in: what it was asked, and what it answers."""
+    """Claude's pick, stood in: what it was asked, and what it answers. It
+    goes by the payee's own last category when the ask shows one, as Claude
+    is told to, unless `always`; otherwise `answer`, with `better` named."""
 
     def __init__(self, answer=("Repas / Réception - Meals / hospitality", "a day pass")):
-        self.answer, self.asked = answer, []
+        self.answer, self.asked, self.always, self.better = answer, [], False, ""
 
     def __call__(self, ask, labels):
         self.asked.append((ask, list(labels)))
-        return self.answer if self.answer else (None, "the model declined")
+        if not self.answer:
+            return {"error": "the model declined"}
+        own = re.search(r"This payee's own earlier payments:\n- [^:\n]+: ([^\n(]+)", ask)
+        if own and not self.always and own.group(1).strip() in labels:
+            return {"category": own.group(1).strip(), "why": "as before", "better": self.better}
+        return {"category": self.answer[0], "why": self.answer[1], "better": self.better}
 
 
 def given(tid, when, amount, label, cats=None, supplier=None):
@@ -244,12 +258,28 @@ def run():
                 and "categories and transactions allowed" in panel["Categories"]["said"],
                 detail=str(panel.get("Categories")))
         ev.pl.refuse_list = None
+        later = (m.datetime.now(m.timezone.utc) + m.timedelta(hours=8)).isoformat()
         conn = db()
+        for vendor, why in (("Zzwaitedlist", "No category to give it: the list of categories "
+                                              "has not been read from Pennylane yet"),
+                            ("Zzrefusedline", "Pennylane would not take “Transports - Transport”: "
+                                              "(422) category archived")):
+            conn.execute(
+                "INSERT INTO receipt_snaps (filename, sha256, received_at, vendor, set_aside_at, "
+                "pl_category_error, pl_category_tries, pl_category_next_at) "
+                "VALUES (?,?,?,?,?,?,1,?)",
+                (f"{vendor}.jpg", f"{TAG}-{vendor}", m.datetime.now(m.timezone.utc).isoformat(),
+                 vendor, m.datetime.now(m.timezone.utc).isoformat(), why, later))
+        conn.commit()
         m.run_receipt_bank_sync_job(conn)
         panel = {p["name"]: p for p in m.receipt_setup(conn)}
         conn.close()
+        s.check("one that waited for the list is let go as soon as it is read, not hours later",
+                receipt_of("Zzwaitedlist")["pl_category_next_at"] is None
+                and receipt_of("Zzrefusedline")["pl_category_next_at"] == later,
+                detail=f"{dict(receipt_of('Zzwaitedlist'))}")
         s.check("read again, the refusal is forgotten and the panel says what happens",
-                panel["Categories"]["ok"] and "copied from their other payments"
+                panel["Categories"]["ok"] and "the payee's other payments as the strongest hint"
                 in panel["Categories"]["said"], detail=str(panel.get("Categories")))
 
     # ------------------------------------------------------------------
@@ -282,7 +312,10 @@ def run():
                     detail=r["pl_category_why"])
             s.check("kept here too, so the next payment to them copies it at once",
                     line_cats("99200002") == [TRANSPORT])
-            s.check("nobody picked anything: Claude was not asked", not picker.asked)
+            ask = picker.asked[-1][0] if picker.asked else ""
+            s.check("Claude was shown the payee's own payment, and gave the same",
+                    f"This payee's own earlier payments:\n- {m.format_date_human(day(40))}: "
+                    "Transports - Transport" in ask, detail=ask)
             s.check("and it is still filed on OneDrive", r["onedrive_at"])
             s.check("waiting for the morning list", r["pl_category_reported_at"] is None)
 
@@ -338,6 +371,80 @@ def run():
             s.check("the same supplier in Pennylane is the same payee, whatever the bank calls it",
                     r and r["pl_category_how"] == "copied" and r["pl_category_id"] == BANK,
                     detail=str(r and dict(r)))
+
+            # A shop that sells all sorts: this receipt, not its last payment.
+            given("99200081", day(30), -8.10, "Card transaction of 8.10 EUR issued by "
+                  "Zzaction Discount FOIX", cats=[TRANSPORT])
+            given("99200082", day(3), -18.20, "Card transaction of 18.20 EUR issued by "
+                  "Zzaction Discount PAMIERS")
+            synced_now()
+            picker.always = True
+            r = photographed(anon, token, ev, "Zzaction", day(3), 18.20)
+            ask = picker.asked[-1][0] if picker.asked else ""
+            s.check("a shop that sells all sorts: Claude is shown its last category",
+                    "Zzaction Discount FOIX" not in ask.split("other payees:")[-1]
+                    and f"{m.format_date_human(day(30))}: Transports - Transport" in ask,
+                    detail=ask)
+            s.check("and what this receipt bought is given, not that",
+                    r and r["pl_category_how"] == "picked" and r["pl_category_id"] == MEALS
+                    and ev.pl.put_on("99200082") == [[{"id": int(MEALS), "weight": "1"}]]
+                    and r["pl_category_why"] == "a day pass", detail=str(r and dict(r)))
+
+            # Claude cannot be asked: the payee's own last one.
+            picker.answer = None
+            given("99200085", day(2), -9.90, "Card transaction of 9.90 EUR issued by "
+                  "Zzaction Discount VARILHES")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzaction", day(2), 9.90)
+            s.check("with Claude not answering, the payee's own last category is copied",
+                    r and r["bank_txn_id"] == "99200085" and r["pl_category_how"] == "copied"
+                    and r["pl_category_id"] == MEALS and not r["pl_category_tries"]
+                    and "PAMIERS" in (r["pl_category_why"] or ""), detail=str(r and dict(r)))
+            picker.answer = ("Repas / Réception - Meals / hospitality", "a day pass")
+
+            # None fits well: the nearest is given, and the better one noted.
+            picker.better = "Jardin - Garden"
+            given("99200083", day(3), -23.30, "Card transaction of 23.30 EUR issued by "
+                  "Zzpepiniere Jardins SAVERDUN")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzpepiniere", day(3), 23.30)
+            s.check("none fitting well, it is still given the nearest of the list",
+                    r and r["pl_categorised_at"] and r["pl_category_id"] == MEALS
+                    and ev.pl.put_on("99200083") == [[{"id": int(MEALS), "weight": "1"}]],
+                    detail=str(r and dict(r)))
+            s.check("and the category that would fit is noted on it",
+                    r["pl_category_suggest"] == "Jardin - Garden", detail=r["pl_category_suggest"])
+            s.check("nothing is made in Pennylane: the house never makes a category",
+                    not ev.pl.asked("POST", r"/categories"))
+            page = m.re.sub(r"\s+", " ", html.unescape(
+                oc.get(f"/admin/receipts/{r['id']}").get_data(as_text=True)))
+            s.check("its page says so beside the category given",
+                    "None of your categories fits it well: “Jardin - Garden” would" in page,
+                    detail=page[page.find("Category"):][:500])
+            picker.better = "jardin -  GARDEN"
+            given("99200084", day(2), -24.40, "Card transaction of 24.40 EUR issued by "
+                  "Zzpepiniere Jardins MAZERES")
+            synced_now()
+            r2 = photographed(anon, token, ev, "Zzpepiniere", day(2), 24.40)
+            ask = picker.asked[-1][0] if picker.asked else ""
+            s.check("the next is shown the names already noted, so as not to make a near copy",
+                    "Better categories already named" in ask and "Jardin - Garden" in ask,
+                    detail=ask)
+            s.check("and a name noted again is kept as first spelt, so it counts once",
+                    r2 and r2["pl_category_suggest"] == "Jardin - Garden",
+                    detail=str(r2 and r2["pl_category_suggest"]))
+            conn = db()
+            panel = {p["name"]: p for p in m.receipt_setup(conn)}
+            conn.close()
+            s.check("the receipts page counts what has been named, to make the few new ones from",
+                    "“Jardin - Garden” (2)" in panel["Categories"]["said"],
+                    detail=panel["Categories"]["said"])
+            oc.post(f"/admin/receipts/{r['id']}/category", data={"category_id": TRANSPORT})
+            s.check("a category the owner chooses is no longer a poor fit",
+                    receipt_of_id(r["id"])["pl_category_suggest"] is None
+                    and receipt_of_id(r["id"])["pl_category_how"] == "chosen")
+            picker.better = ""
+            picker.always = False
 
             # Nothing to give it: waits on its own clock, and OneDrive goes on.
             picker.answer = None
@@ -556,6 +663,14 @@ def run():
         conn.close()
         ours = [x for x in ev.mail if "Categories given in Pennylane" in x["subject"]]
         body = ours[0]["body"] if ours else ""
+        s.check("its subject says how many are a poor fit",
+                bool(ours) and ", 1 a poor fit" in ours[0]["subject"],
+                detail=ours[0]["subject"] if ours else said)
+        poor_at = body.find("None of yours fits well")
+        s.check("those first, each with the category that would fit",
+                0 <= poor_at < body.find("Picked by what was bought")
+                and "Would fit better: “Jardin - Garden”, not on your list" in body,
+                detail=body[:900])
         s.check("one email, to the accounts address",
                 len(ours) == 1 and ours[0]["to"] == m.receipts_email_to(db()), detail=said)
         picked_at = body.find("Shop: Zzbasicfit")

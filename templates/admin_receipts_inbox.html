@@ -48,7 +48,7 @@
           {% if e.why %}<br><span class="upload-hint">{{ e.why }}</span>{% endif %}
           {% if e.error %}<br><span class="upload-hint">Microsoft said: {{ e.error }}</span>{% endif %}
           {% if e.outcome in again and on %}
-          <form method="post" action="{{ url_for('admin_receipts_mail_again') }}" class="inline-form">
+          <form method="post" action="{{ url_for('admin_receipts_mail_again') }}" class="bk-inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="mailbox" value="{{ e.mailbox }}">
             <input type="hidden" name="message_id" value="{{ e.message_id }}">

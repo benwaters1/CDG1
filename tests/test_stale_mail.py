@@ -215,9 +215,13 @@ def run():
             conn.execute(
                 "SELECT COUNT(*) AS c FROM audit_log "
                 "WHERE action = 'email_outbox_discarded_stale'").fetchone()["c"] >= 1)
+    # Its own entries only: other suites log their own test addresses (the
+    # receipts' OneDrive owner, an inbox), and counting those made this fail
+    # whenever it ran after them.
     s.check("without writing the recipients into it",
             conn.execute(
-                "SELECT COUNT(*) AS c FROM audit_log WHERE details LIKE ?",
+                "SELECT COUNT(*) AS c FROM audit_log "
+                "WHERE action = 'email_outbox_discarded_stale' AND details LIKE ?",
                 ("%@example.invalid%",)).fetchone()["c"] == 0,
             detail="recording that mail was thrown away by listing who it was "
                    "for keeps the thing being disposed of")

@@ -140,6 +140,8 @@
       <div class="mail-health__row">
         <span class="mini-status status-{{ 'confirmed' if category.words else ('overdue' if snap.pl_category_error else 'pending') }}">Category</span>
         <span>{% if category.words %}{{ category.words }}{% if category.how %}: {{ category.how }}{% endif %}.
+          {% if category.better %}None of your categories fits it well: &ldquo;{{ category.better }}&rdquo; would, and is
+            noted for when the few new ones are made.{% endif %}
           {% elif snap.pl_category_error %}None yet. {{ snap.pl_category_error }}
           {% elif not category.on %}None: giving each payment a category is switched off on the Receipts page.
           {% else %}None yet: it is given within a few minutes.{% endif %}

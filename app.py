@@ -9641,6 +9641,11 @@ def init_db():
          "ALTER TABLE receipt_snaps ADD COLUMN pl_category_next_at TEXT"),
         ("receipt_snaps_pl_category_reported_at",
          "ALTER TABLE receipt_snaps ADD COLUMN pl_category_reported_at TEXT"),
+        # When none of the owner's categories fits a payment well: the one
+        # that would, as Claude would name it. The nearest is given meanwhile;
+        # these are what the few new categories are made from.
+        ("receipt_snaps_pl_category_suggest",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_suggest TEXT"),
         # Sent to Pennylane before its bank line (a bill), and still to match.
         ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
         ("receipt_snaps_pl_paid_checked",
@@ -111978,21 +111983,37 @@ def _receipt_email_step(snap_id):
 #
 #   ONE ALREADY THERE IS KEPT. Asked of Pennylane fresh, not of the hourly
 #   copy, so one the accountant gave since is never written over.
-#   THE PAYEE'S OWN, COPIED. The newest of the payee's other payments that has
-#   one -- the owner's own choice on these pages first, however old. On 11 Dec
-#   no payee in 121 categorised lines had ever been given two different ones,
-#   so this is right far more often than any reading of the receipt could be.
-#   ONLY THEN PICKED. A payee never given one gets one Claude picks from the
-#   list by what was bought, shown how the house files its other payees.
+#   PICKED BY WHAT WAS BOUGHT, THE PAYEE'S OWN PAYMENTS THE STRONGEST HINT.
+#   First built to copy a payee's category without asking -- no payee in 121
+#   categorised lines had ever been given two -- and the owner, the same
+#   evening: "it'll be both, as it's not always the same shops". The motorway
+#   and Anthropic are one thing every time, and Claude, shown their own
+#   payments, gives them the same; Action and Leclerc are cleaning spray one
+#   week and leggings the next, and only the receipt says which. One that is
+#   the payee's own last category is said as copied from it.
+#   COPIED WITHOUT ASKING only when Claude cannot be asked.
+#   NONE FITS WELL: THE NEAREST, AND THE BETTER ONE NAMED. The list is
+#   Pennylane's standard one, kept for the financial statements, and the
+#   owner wants it kept short: "I don't want heaps of new categories ... say
+#   10-15 max", made "rarely, just initially as we work through these 600 or
+#   so ... Claude chat can even create them based on the initial work we do".
+#   So the house never makes one. A payment none fits well is still given the
+#   nearest -- justified with a category, as the owner asked -- and the one
+#   that would fit is noted on it (pl_category_suggest), the poor fits listed
+#   first in the morning and counted on the receipts page, which is what the
+#   few new ones are made from.
 #
 # Every one given is listed for accounts the next morning, to be changed where
 # wrong (owner: "a report each day into the accounts email of what it's
 # categorised things to, so I can change it if need be"). A change made on the
-# receipt's page goes to Pennylane and is the payee's from then on. Only the
-# bank line is categorised: the group is a treasury one, which is about the
-# bank lines, and the line is where the owner looks.
+# receipt's page goes to Pennylane, and the house goes by it for that payee
+# from then on. Only the bank line is categorised: the group is a treasury
+# one, which is about the bank lines, and the line is where the owner looks.
 
-RECEIPT_CATEGORY_MODEL = "claude-haiku-5-5"
+# Weighing a payee's history against what was bought, and saying when none
+# of the list fits well, is judgement; a few payments a day, so the cost is
+# small.
+RECEIPT_CATEGORY_MODEL = "claude-sonnet-5-5"
 # Tries before a line is left for the owner, spaced out: two hours, four,
 # eight, then twelve.
 RECEIPT_CATEGORY_TRIES = 6
@@ -112111,18 +112132,18 @@ def sync_pennylane_categories(conn):
     return True, len(seen)
 
 
-def receipt_category_copied(conn, line):
-    """The categories to copy onto this bank line from another payment to the
-    same payee: (categories, the line they are on) or None.
+def receipt_category_history(conn, line, limit=8):
+    """The payee's other payments that have a category: rows of
+    pennylane_transactions, with chosen_at when the owner chose it on a
+    receipt's page. Those come first, however old; then the newest.
 
     The same payee is the same name on the bank (bank_payee_key) or the same
     supplier in Pennylane -- never only a word in common, since "France" or a
-    town is in a hundred payees' names. The owner's own choice on a receipt's
-    page comes first, however old; then the newest payment that has one."""
+    town is in a hundred payees' names."""
     key = bank_payee_key(line["label"])
     supplier = line.get("supplier_id")
     if not key and not supplier:
-        return None
+        return []
     rows = conn.execute(
         """SELECT t.*, (SELECT MAX(s.pl_categorised_at) FROM receipt_snaps s
                          WHERE s.bank_txn_id = t.id AND s.pl_category_how = 'chosen')
@@ -112132,32 +112153,66 @@ def receipt_category_copied(conn, line):
               AND t.categories IS NOT NULL AND t.categories NOT IN ('', '[]')
             ORDER BY chosen_at IS NULL, chosen_at DESC, t.txn_date DESC, t.id DESC""",
         (str(line["id"]),)).fetchall()
+    out = []
     for r in rows:
-        if (key and bank_payee_key(r["label"]) == key) or (
-                supplier and r["supplier_id"] == supplier):
-            cats = _line_categories(r)
-            if cats:
-                return cats, r
-    return None
+        if ((key and bank_payee_key(r["label"]) == key)
+                or (supplier and r["supplier_id"] == supplier)) and _line_categories(r):
+            out.append(r)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _category_copied_why(source):
+    return (f"the same as the payment to {bank_line_payee(source['label'])[:60]}"
+            + (f" of {format_date_human(source['txn_date'])}" if source["txn_date"] else ""))
+
+
+def receipt_category_poor_fits(conn):
+    """The categories that would fit better, as named on payments given the
+    nearest of the list, each with how many: [(name, n)], the most first. What
+    the few new categories are made from."""
+    counts = {}
+    for r in conn.execute(
+            """SELECT pl_category_suggest FROM receipt_snaps
+                WHERE pl_category_suggest IS NOT NULL AND pl_categorised_at IS NOT NULL
+                  AND pl_category_how IN ('copied', 'picked') AND set_aside_at IS NULL""").fetchall():
+        name = " ".join(r["pl_category_suggest"].split())
+        seen = counts.setdefault(name.casefold(), [name, 0])
+        seen[1] += 1
+    return sorted(((name, n) for name, n in counts.values()), key=lambda x: (-x[1], x[0]))
 
 
 RECEIPT_CATEGORY_SYSTEM = (
     "You give a payment made by a French chateau -- a guest house with a restaurant, "
-    "workshops, weddings and gardens, being restored -- ONE category from its own list "
-    "in its accounts. Pick the one that fits what was bought, the way the house already "
-    "files its other payees (listed). Food and drink for guests or the kitchen go where "
-    "the house files its supermarket shopping. Never a category for money coming in. "
-    "'why' is a few plain English words: what was bought, and so why that category, "
-    "e.g. 'bread and pastries for breakfasts'.")
+    "workshops, weddings and gardens, being restored -- ONE category from its list in its "
+    "accounts, for its financial statements. The list is Pennylane's standard one. Judge by "
+    "what THIS receipt bought. The payee's own earlier payments are listed when there are "
+    "any: when what was bought fits the category they were given, give that one, since a "
+    "payee like a software firm or the motorway is the same thing every time. A shop that "
+    "sells all sorts -- a supermarket, Action, a hardware store -- is categorised by what "
+    "this receipt bought, not by its last payment. A category marked as the owner's own "
+    "choice outweighs the others. Food and drink for guests or the kitchen go where the "
+    "house files its supermarket shopping. Never a category for money coming in. Always give "
+    "the nearest on the list, even when it is a poor fit. 'fits' is false only when none on "
+    "the list is a fair home for it; then 'better' names the category that would be, in the "
+    "style of the list (French, then ' - ' and the English) and broad enough for every later "
+    "purchase of the kind, since the owner will make only a few new ones. Otherwise 'better' "
+    "is empty. 'why' is a few plain English words: what was bought, and so why that "
+    "category, e.g. 'bread and pastries for breakfasts'.")
 
 
 def ask_receipt_category(ask, labels):
-    """Claude's pick of one of `labels` for the purchase described in `ask`:
-    (label, why) or (None, why not). Stood in by the tests."""
+    """Claude's answer for the purchase described in `ask`: {"category": one
+    of `labels`, "why", "better": the category that would fit, when none on
+    the list does well, else ""} or {"error": why not}. Stood in by the
+    tests."""
     schema = {"type": "object", "additionalProperties": False,
-              "required": ["category", "why"],
+              "required": ["category", "why", "fits", "better"],
               "properties": {"category": {"type": "string", "enum": list(labels)},
-                             "why": {"type": "string"}}}
+                             "why": {"type": "string"},
+                             "fits": {"type": "boolean"},
+                             "better": {"type": "string"}}}
     try:
         client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
         parsed, why = claude_structured(
@@ -112166,25 +112221,32 @@ def ask_receipt_category(ask, labels):
             messages=[{"role": "user", "content": ask}])
     except Exception as e:
         log_line(f"[claude] picking a category failed: {e}")
-        return None, f"Claude could not be asked ({type(e).__name__})"
+        return {"error": f"Claude could not be asked ({type(e).__name__})"}
     if why:
-        return None, why
-    return parsed.get("category"), " ".join(str(parsed.get("why") or "").split())[:160]
+        return {"error": why}
+
+    def tidy(value):
+        return " ".join(str(value or "").split())
+
+    better = tidy(parsed.get("better"))[:80] if parsed.get("fits") is False else ""
+    return {"category": tidy(parsed.get("category")), "why": tidy(parsed.get("why"))[:160],
+            "better": better}
 
 
-def receipt_category_picked(conn, snap, line):
-    """One of the owner's categories for a payee never given one, picked by
-    what the receipt says was bought: (the category's row, why) or (None, why
-    not). Shown how the house files other payees, so it picks the way the
-    house does: groceries go where Leclerc goes."""
+def receipt_category_picked(conn, snap, line, history=()):
+    """Claude's pick of one of the owner's categories for this payment, shown
+    what was bought, the payee's own earlier payments and how the house files
+    its other payees: {"row": the category's row, "why", "better": the one
+    that would fit, when none does well} or {"error": why not}."""
     cats = conn.execute(
         "SELECT * FROM pennylane_categories WHERE gone_at IS NULL "
         "AND COALESCE(direction, 'cash_out') != 'cash_in' ORDER BY label").fetchall()
     if not cats:
-        return None, "the list of categories has not been read from Pennylane yet"
+        return {"error": "the list of categories has not been read from Pennylane yet"}
     if not claude_configured():
-        return None, "there is nothing to pick one with: ANTHROPIC_API_KEY is not set"
+        return {"error": "there is nothing to pick one with: ANTHROPIC_API_KEY is not set"}
     by_label = {" ".join(c["label"].split()): c for c in cats}
+    mine = bank_payee_key(line["label"])
     examples, seen = [], set()
     for r in conn.execute(
             """SELECT label, categories FROM pennylane_transactions
@@ -112193,7 +112255,7 @@ def receipt_category_picked(conn, snap, line):
                 ORDER BY txn_date DESC LIMIT 600""").fetchall():
         k = bank_payee_key(r["label"])
         words = _category_words(_line_categories(r))
-        if not k or k in seen or not words:
+        if not k or k == mine or k in seen or not words:
             continue
         seen.add(k)
         examples.append(f"- {bank_line_payee(r['label'])[:60]}: {words}")
@@ -112205,13 +112267,28 @@ def receipt_category_picked(conn, snap, line):
         facts.insert(1, f"What was bought: {snap['description']}")
     if snap["pl_account"]:
         facts.append(f"The accountant files this supplier's invoices under: {snap['pl_account']}")
+    if history:
+        facts.append("This payee's own earlier payments:\n" + "\n".join(
+            f"- {format_date_human(h['txn_date']) if h['txn_date'] else 'undated'}: "
+            f"{_category_words(_line_categories(h))}"
+            + (" (the owner's own choice)" if h["chosen_at"] else "") for h in history))
+    else:
+        facts.append("This payee has not been given a category before.")
+    better = [name for name, _n in receipt_category_poor_fits(conn)]
+    if better:
+        facts.append("Better categories already named for other payments, to name again "
+                     "rather than a near copy: " + "; ".join(better[:20]))
     ask = ("\n".join(facts) + "\n\nHow the house has categorised its other payees:\n"
            + ("\n".join(examples) or "(none yet)"))
-    label, why = ask_receipt_category(ask, sorted(by_label))
-    row = by_label.get(" ".join((label or "").split()))
+    answer = ask_receipt_category(ask, sorted(by_label))
+    if answer.get("error"):
+        return answer
+    row = by_label.get(answer.get("category") or "")
     if not row:
-        return None, why or "Claude named no category on the list"
-    return row, why
+        return {"error": answer.get("why") or "Claude named no category on the list"}
+    named = " ".join((answer.get("better") or "").split())[:80]
+    same = next((name for name in better if name.casefold() == named.casefold()), None)
+    return {"row": row, "why": answer.get("why"), "better": same or named}
 
 
 def receipt_category_due(snap, ctx):
@@ -112280,7 +112357,8 @@ def _receipt_give_category(snap):
             """UPDATE receipt_snaps SET pl_category_id = ?, pl_category_label = ?,
                       pl_category_how = 'already', pl_category_why = NULL,
                       pl_categorised_at = ?, pl_category_error = NULL,
-                      pl_category_next_at = NULL, pl_category_reported_at = ?
+                      pl_category_next_at = NULL, pl_category_reported_at = ?,
+                      pl_category_suggest = NULL
                 WHERE id = ?""",
             (str(has[0]["id"]), _category_words(has)[:200], now, now, snap_id))
         conn.commit()
@@ -112293,18 +112371,23 @@ def _receipt_give_category(snap):
     supplier = str((fresh.get("supplier") or {}).get("id") or "") or None
     if supplier:
         line["supplier_id"] = supplier
-    copied = receipt_category_copied(conn, line)
-    picked, why = (None, None) if copied else receipt_category_picked(conn, snap, line)
+    history = receipt_category_history(conn, line)
+    answer = receipt_category_picked(conn, snap, line, history)
     conn.close()
-    if copied:
-        cats, source = copied
-        how = "copied"
-        why = (f"the same as the payment to {bank_line_payee(source['label'])[:60]}"
-               + (f" of {format_date_human(source['txn_date'])}" if source["txn_date"] else ""))
-    elif picked:
-        cats, how = [{"id": picked["id"], "label": picked["label"], "weight": "1"}], "picked"
+    better = None
+    if answer.get("row"):
+        picked, better = answer["row"], answer.get("better") or None
+        last = _line_categories(history[0]) if history else []
+        if len(last) == 1 and str(last[0]["id"]) == str(picked["id"]):
+            cats, how, why = last, "copied", _category_copied_why(history[0])
+        else:
+            cats, how, why = ([{"id": picked["id"], "label": picked["label"], "weight": "1"}],
+                              "picked", answer.get("why"))
+    elif history:
+        # Claude could not be asked: the payee's own last one.
+        cats, how, why = _line_categories(history[0]), "copied", _category_copied_why(history[0])
     else:
-        return _receipt_category_fail(snap_id, snap, f"No category to give it: {why}")
+        return _receipt_category_fail(snap_id, snap, f"No category to give it: {answer.get('error')}")
     words = _category_words(cats)
     ok, said = pennylane_paced(
         "PUT", f"/transactions/{tid}/categories",
@@ -112318,9 +112401,10 @@ def _receipt_give_category(snap):
         """UPDATE receipt_snaps SET pl_category_id = ?, pl_category_label = ?,
                   pl_category_how = ?, pl_category_why = ?, pl_categorised_at = ?,
                   pl_category_by_user_id = NULL, pl_category_error = NULL,
-                  pl_category_next_at = NULL, pl_category_reported_at = NULL
+                  pl_category_next_at = NULL, pl_category_reported_at = NULL,
+                  pl_category_suggest = ?
             WHERE id = ?""",
-        (str(cats[0]["id"]), words[:200], how, (why or "")[:200] or None, now, snap_id))
+        (str(cats[0]["id"]), words[:200], how, (why or "")[:200] or None, now, better, snap_id))
     log_audit(conn, "receipt_categorised", f"receipt #{snap_id}",
               f"{words} on bank line {tid} ({how})", actor=None)
     conn.commit()
@@ -112383,7 +112467,8 @@ def receipt_set_category(snap, cat, user_id):
                   pl_category_how = 'chosen', pl_category_why = NULL, pl_categorised_at = ?,
                   pl_category_by_user_id = ?, pl_category_error = NULL, pl_category_tries = 0,
                   pl_category_next_at = NULL,
-                  pl_category_reported_at = COALESCE(pl_category_reported_at, ?)
+                  pl_category_reported_at = COALESCE(pl_category_reported_at, ?),
+                  pl_category_suggest = NULL
             WHERE id = ?""", (str(cat["id"]), label[:200], now, user_id, now, snap["id"]))
     log_audit(conn, "receipt_category_chosen", f"receipt #{snap['id']}",
               f"{label} on bank line {tid}")
@@ -112408,6 +112493,9 @@ def receipt_category_view(conn, row, bank):
             "how": (receipt_category_how_words(row, row["category_chosen_by_name"])
                     if mine and (not on_line or on_line == mine)
                     else "as Pennylane has it now" if on_line else ""),
+            # None fitting it well: the one that would, said beside the nearest.
+            "better": (row["pl_category_suggest"] if mine and row["pl_category_suggest"]
+                       and (not on_line or on_line == mine) else None),
             "options": [{"id": c["id"], "label": " ".join(c["label"].split())} for c in listed],
             "siblings": receipt_category_siblings(conn, row),
             "payee": bank_line_payee(bank["label"]) if bank else (row["vendor"] or "this payee")}
@@ -112415,21 +112503,29 @@ def receipt_category_view(conn, row, bank):
 
 def receipt_category_report(conn, rows):
     """(subject, body) for the morning's list of categories given, drawn as one
-    of the house's letters: those the house picked first, since those are the
-    ones worth a look, then those copied from each payee's other payments."""
+    of the house's letters: first those none of the owner's categories fits
+    well, given the nearest, with the one that would; then those picked by
+    what was bought; then those the same as the payee's own last one."""
     n = len(rows)
-    subject = f"Categories given in Pennylane: {n} payment{'s' if n != 1 else ''}"
-    picked = [r for r in rows if r["pl_category_how"] == "picked"]
-    copied = [r for r in rows if r["pl_category_how"] != "picked"]
+    poor = [r for r in rows if r["pl_category_suggest"]]
+    picked = [r for r in rows if r["pl_category_how"] == "picked" and not r["pl_category_suggest"]]
+    copied = [r for r in rows if r["pl_category_how"] != "picked" and not r["pl_category_suggest"]]
+    subject = (f"Categories given in Pennylane: {n} payment{'s' if n != 1 else ''}"
+               + (f", {len(poor)} a poor fit" if poor else ""))
     lines = ["Each payment below has its receipt on it in Pennylane now, and the house gave it a "
              "category. If one is wrong, open it and choose another: Pennylane is changed, and "
-             "that payee's next payments get yours.", ""]
+             "the house goes by yours for that payee from then on.", ""]
+    if poor:
+        lines += ["None of your categories fits the first ones well, so each has the nearest, "
+                  "and the one that would fit is named. Those names are kept, to make the few "
+                  "new categories from.", ""]
 
     def fact(label, value):
         value = " ".join(str(value).split()).replace(". ", "; ").rstrip(".")
         lines.append(f"{label}: {value[:1].upper()}{value[1:]}")
 
-    for heading, group in (("Picked by the house, for payees never given one before", picked),
+    for heading, group in (("None of yours fits well: the nearest given", poor),
+                           ("Picked by what was bought", picked),
                            ("The same as each payee's other payments", copied)):
         if not group:
             continue
@@ -112440,10 +112536,12 @@ def receipt_category_report(conn, rows):
                                                    if r["spent_on"] else ""))
             fact("Category", r["pl_category_label"])
             fact("Why", receipt_category_how_words(r))
+            if r["pl_category_suggest"]:
+                fact("Would fit better", f"“{r['pl_category_suggest']}”, not on your list")
             lines += ["Change it:", house_url_for("admin_receipt", snap_id=r["id"], _external=True),
                       ""]
-    lines.append("A category changed in Pennylane itself is read back within the hour, and is "
-                 "that payee's from then on too.")
+    lines.append("A category changed in Pennylane itself is read back within the hour, and the "
+                 "house goes by it for that payee from then on too.")
     return subject, "\n".join(lines)
 
 
@@ -112496,11 +112594,17 @@ def receipt_category_setup(conn):
         return {"name": "Categories", "ok": False,
                 "said": "The list of categories has not been read from Pennylane yet: it is "
                         "read with the bank lines, every hour."}
-    said = (f"Each payment a receipt goes on is given a category too: the payee's own, copied "
-            f"from their other payments, else one of your {listed} picked by what was bought. "
+    said = (f"Each payment a receipt goes on is given one of your {listed} categories too, picked "
+            f"by what was bought, with the payee's other payments as the strongest hint. When "
+            f"none fits well the nearest is given, and the one that would fit is noted, to make "
+            f"the few new ones from. "
             + (f"Each morning the ones given are emailed to {receipts_email_to(conn)}."
                if receipt_setting(conn, "receipts_category_report") == "1"
                else "The morning email of them is switched off."))
+    poor = receipt_category_poor_fits(conn)
+    if poor:
+        said += (" Named as fitting better so far: "
+                 + "; ".join(f"“{name}” ({n})" for name, n in poor[:15]) + ".")
     stuck = conn.execute(
         """SELECT pl_category_error FROM receipt_snaps WHERE pl_category_error IS NOT NULL
              AND pl_categorised_at IS NULL AND set_aside_at IS NULL
@@ -112714,6 +112818,15 @@ def run_receipt_bank_sync_job(conn):
         conn.commit()
         cats_said = (f"; {cats} categories" if cats_ok
                      else f"; the categories were not read: {cats}")
+        if cats_ok:
+            # Payments that waited for the list are given theirs now, not at
+            # their next try hours away (11 Dec 2026: the key could not read
+            # it until the owner allowed it, and each had spent a try).
+            conn.execute(
+                """UPDATE receipt_snaps SET pl_category_next_at = NULL
+                    WHERE pl_categorised_at IS NULL AND pl_category_next_at IS NOT NULL
+                      AND pl_category_error LIKE '%list of categories has not been read%'""")
+            conn.commit()
     wake_receipt_worker()
     return (f"{counts['lines']} bank lines read, {counts['missing']} still want a receipt"
             + (f"; {counts['still_to_check']} still to ask Pennylane about"
@@ -114802,9 +114915,10 @@ def admin_receipt_retry(snap_id):
 @owner_required
 def admin_receipt_category(snap_id):
     """The owner's category for this receipt's bank line, sent to Pennylane.
-    It is the payee's from then on: their next payment copies it ahead of any
-    older one. Ticked, the same payee's other payments the house gave the
-    same category are changed with it, each the same way."""
+    The house goes by it for that payee from then on: their next payment is
+    picked with it shown as the owner's own choice. Ticked, the same payee's
+    other payments the house gave the same category are changed with it, each
+    the same way."""
     conn = get_db()
     row = _receipt_row(conn, snap_id)
     if not (row["pl_matched_at"] and row["bank_txn_id"]):
