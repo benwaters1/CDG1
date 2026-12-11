@@ -157,6 +157,7 @@ SUITES = [
     "test_invoices_from_inboxes",
     "test_receipts_microsoft_check",
     "test_receipt_photo_check",
+    "test_receipt_live_camera",
     "test_receipt_bank_names",
     "test_receipt_photo_batch",
     "test_invoices_to_pay",

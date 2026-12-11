@@ -113269,7 +113269,10 @@ RECEIPT_PHONE_VERDICTS = ("blurred", "shaken", "dark")
 def receipt_phone_check(raw):
     """What the phone said it measured, kept only as numbers and one of its
     own words -- it comes from outside, so nothing else of it is kept. None
-    when there is nothing usable."""
+    when there is nothing usable. A photograph from the camera in the page
+    also keeps that it was, and the size of the camera's frame: the page can
+    only take frames of a moving picture, and how big they come on her phone
+    is what to look at first if those read worse (11 Dec 2026)."""
     try:
         got = json.loads(raw or "null")
     except ValueError:
@@ -113284,6 +113287,12 @@ def receipt_phone_check(raw):
     if got.get("verdict") in RECEIPT_PHONE_VERDICTS:
         kept["verdict"] = got["verdict"]
         kept["sent_anyway"] = got.get("sent_anyway") is True
+    if got.get("live") is True:
+        kept["live"] = True
+        for key in ("width", "height"):
+            v = got.get(key)
+            if isinstance(v, int) and not isinstance(v, bool) and 0 < v <= 20000:
+                kept[key] = v
     return kept or None
 
 
@@ -113294,12 +113303,17 @@ def receipt_phone_check_words(row):
         check = json.loads(row["phone_check"] or "null") or {}
     except (ValueError, IndexError, KeyError):
         return None
+    said = []
     verdict = check.get("verdict")
-    if not verdict:
-        return None
-    looked = {"blurred": "blurred", "shaken": "shaken", "dark": "too dark"}[verdict]
-    return (f"The phone thought it looked {looked}, and it was sent anyway."
-            if check.get("sent_anyway") else f"The phone thought it looked {looked}.")
+    if verdict in RECEIPT_PHONE_VERDICTS:
+        looked = {"blurred": "blurred", "shaken": "shaken", "dark": "too dark"}[verdict]
+        said.append(f"The phone thought it looked {looked}, and it was sent anyway."
+                    if check.get("sent_anyway") else f"The phone thought it looked {looked}.")
+    if check.get("live"):
+        size = (f", {check['width']} \u00d7 {check['height']} pixels"
+                if check.get("width") and check.get("height") else "")
+        said.append(f"Taken with the camera in the page{size}.")
+    return " ".join(said) or None
 
 
 @app.route("/r/<token>/photo", methods=["POST"])

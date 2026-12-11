@@ -210,6 +210,13 @@ window.fetch = function (url, opts) {
 };
 </script>"""
 
+# A phone whose browser will not let a page use the camera: the big button
+# and "Take it again" open the phone's own, as they always did. The camera
+# in the page has its own suite (test_receipt_live_camera).
+NO_CAMERA_IN_PAGE = """<script>
+try { Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true }); } catch (e) {}
+</script>"""
+
 # What a person does, step by step, and what the page shows after each.
 PROBE = """<script>
 (function () {
@@ -467,7 +474,7 @@ def _run(s, workdir):
     s.section("On the phone, step by step")
     for n in ("t501", "t502", "t9001"):
         Image.new("RGB", (240, 320), (250, 250, 250)).save(os.path.join(workdir, n + ".jpg"))
-    flow = page.replace("<head>", "<head>" + STAND_IN, 1).replace(
+    flow = page.replace("<head>", "<head>" + STAND_IN + NO_CAMERA_IN_PAGE, 1).replace(
         "</body>", PROBE.replace("NAMES", json.dumps(sorted(images))) + "</body>", 1)
     flow_page = os.path.join(workdir, "page.html")
     with open(flow_page, "w", encoding="utf-8") as fh:

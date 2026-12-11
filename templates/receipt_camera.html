@@ -32,6 +32,20 @@
   towards sending: a photograph the house could still read is never held up
   for long, and one it misses is caught by the house a minute later.
 
+  Photo after photo (11 Dec 2026). The owner: "I want to be able to take
+  photo after photo after photo." The phone's own camera closes after every
+  photograph and the page needs a tap to open it again, so on a phone whose
+  browser lets a page use the camera, the big button opens the camera IN THE
+  PAGE instead: the view stays open with one shutter, and every tap is a
+  receipt, sent behind her while she frames the next. Each tap takes the
+  sharpest of three frames over the next moment, because the tap itself
+  shakes the phone. A doubtful one stops the shutter with the photograph on
+  a card, while that receipt is still under the phone; one the house later
+  cannot read is shown at the top with "Take it again now", and the next
+  photograph replaces it. If the camera will not open in the page, or was
+  not allowed, the page says so and the phone's own camera is one tap away,
+  as before -- and stays the way for the rest of the visit.
+
   Standalone, not public_base.html or base.html: no header, no menu, nothing
   to tap by mistake.
 #}
@@ -123,6 +137,69 @@
   body.dragging .drop { display: flex; }
   .quiet { color: var(--soft); font-size: 16px; margin: 10px 0 0; }
   @media (pointer: fine) { .shoot { min-height: 40vh; } }
+  .quiet-link { display: block; margin: 12px auto 0; text-align: center; font-size: 16px;
+    color: var(--soft); text-decoration: underline; cursor: pointer; padding: 8px 0; }
+
+  /* The camera in the page: the view, one shutter, and nothing else to find. */
+  body.live-on { overflow: hidden; }
+  .live { position: fixed; inset: 0; z-index: 7; display: flex; flex-direction: column;
+    background: #000; color: #fff; -webkit-user-select: none; user-select: none; }
+  .live video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+    background: #000; }
+  .live-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none;
+    transition: opacity 0.3s; }
+  .live-flash.on { opacity: 0.8; transition: none; }
+  .live-top { position: relative; display: flex; align-items: center; gap: 10px;
+    padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+    background: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0)); }
+  .live-top button { font: inherit; font-size: 18px; font-weight: 650; color: #fff;
+    background: rgba(0, 0, 0, 0.45); border: 2px solid rgba(255, 255, 255, 0.75);
+    border-radius: 22px; padding: 9px 18px; min-height: 44px; cursor: pointer; }
+  .live-top .live-light[aria-pressed="true"] { background: #f3d36b; color: var(--ink);
+    border-color: #f3d36b; }
+  .live-count { flex: 1; text-align: center; font-size: 18px; font-weight: 600;
+    text-shadow: 0 1px 3px #000; }
+  .live-note { position: relative; display: flex; align-items: center; gap: 10px;
+    margin: 0 12px; padding: 10px; border-radius: 14px; background: rgba(156, 61, 41, 0.94);
+    font-size: 16px; line-height: 1.3; }
+  .live-note img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px;
+    background: #fff; flex: none; }
+  .live-note span { flex: 1; }
+  .live-note button { font: inherit; font-size: 15px; font-weight: 650; color: var(--red);
+    background: #fff; border: 0; border-radius: 10px; padding: 8px 10px; min-height: 44px;
+    flex: none; cursor: pointer; }
+  .live-note button.later { color: #fff; background: transparent; text-decoration: underline;
+    font-weight: 400; padding: 8px 4px; }
+  .live-bottom { position: relative; margin-top: auto; display: flex; flex-direction: column;
+    align-items: center; gap: 10px; padding: 20px 16px max(22px, env(safe-area-inset-bottom));
+    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6)); }
+  .live-shutter { width: 86px; height: 86px; border-radius: 50%; background: #fff;
+    border: 6px solid #000; box-shadow: 0 0 0 4px #fff; cursor: pointer; padding: 0;
+    -webkit-tap-highlight-color: transparent; }
+  .live-shutter:active { transform: scale(0.92); }
+  .live-shutter:disabled { opacity: 0.35; }
+  .live.holding .live-shutter { background: #c9a646; opacity: 1; }
+  .live-last { position: absolute; left: 18px; bottom: max(34px, env(safe-area-inset-bottom));
+    width: 60px; height: 60px; object-fit: cover; border-radius: 10px; border: 2px solid #fff;
+    background: #fff; }
+  .live-hint { font-size: 16px; text-align: center; text-shadow: 0 1px 3px #000; max-width: 20em; }
+  /* A card over the bottom of the view: the doubtful photograph, or the
+     camera that would not open. */
+  .live-card { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+    padding: 18px 16px max(18px, env(safe-area-inset-bottom)); background: #fbe9e4;
+    color: var(--ink); border-radius: 22px 22px 0 0; font-size: 18px; }
+  .live-card.failed { background: var(--cream); }
+  .live-card img { display: block; width: 100%; max-height: 32vh; object-fit: contain;
+    margin: 0 0 10px; border-radius: 12px; background: #fff; border: 1px solid #e7b8aa; }
+  .live-card b { display: block; font-size: 22px; color: var(--red); margin-bottom: 4px; }
+  .live-card.failed b { color: var(--ink); }
+  .live-card button, .live-card label { display: block; width: 100%; margin-top: 10px;
+    padding: 15px; font: inherit; font-size: 19px; font-weight: 650; text-align: center;
+    border-radius: 14px; cursor: pointer; }
+  .live-card .again { background: var(--red); color: #fff; border: 0; }
+  .live-card .native { background: var(--green); color: #fff; border: 0; }
+  .live-card .plain { background: #fff; color: var(--ink); border: 2px solid var(--line);
+    font-weight: 400; }
 </style>
 </head>
 <body>
@@ -156,6 +233,8 @@
   <label class="pick" for="pick" id="pick-words"><strong>Choose from your photos</strong>
     <span>Tick as many as you like</span></label>
   <input type="file" id="pick" accept="image/*,application/pdf" multiple>
+  <label class="quiet-link" for="cam" id="native-words" hidden>Or the phone's own camera, one
+    photo at a time</label>
   <p class="note" id="batch" role="status" aria-live="polite" hidden></p>
 
   <div class="note" id="home-hint" hidden>
@@ -179,6 +258,41 @@
   Got it ✓<span id="got-sub">Reading it now.</span>
 </div>
 <div class="drop" aria-hidden="true">Drop them here</div>
+
+<div class="live" id="live" role="dialog" aria-modal="true" aria-label="Camera" hidden>
+  <video id="live-video" playsinline muted autoplay></video>
+  <div class="live-flash" id="live-flash"></div>
+  <div class="live-top">
+    <button type="button" id="live-done">Done</button>
+    <span class="live-count" id="live-count" role="status" aria-live="polite"></span>
+    <button type="button" class="live-light" id="live-light" aria-pressed="false" hidden>Light</button>
+  </div>
+  <div class="live-note" id="live-retake" role="alert" hidden>
+    <img id="live-retake-img" alt="The photograph that could not be read">
+    <span id="live-retake-words">Could not read this one.</span>
+    <button type="button" id="live-retake-go">Take it again now</button>
+    <button type="button" class="later" id="live-retake-later">Later</button>
+  </div>
+  <div class="live-bottom">
+    <img class="live-last" id="live-last" alt="The last photograph taken" hidden>
+    <button type="button" class="live-shutter" id="live-shutter" aria-label="Take the photograph" disabled></button>
+    <span class="live-hint" id="live-hint">Tap once for each receipt. They go by themselves.</span>
+  </div>
+  <div class="live-card" id="live-doubt" role="alert" hidden>
+    <img id="live-doubt-img" alt="The photograph just taken">
+    <b id="live-doubt-head">That one looks blurred</b>
+    <span id="live-doubt-words">Hold the phone still, let it focus, and take it again.</span>
+    <button type="button" class="again" id="live-doubt-again">Take it again</button>
+    <button type="button" class="plain" id="live-doubt-send">It is fine, send it</button>
+  </div>
+  <div class="live-card failed" id="live-failed" role="alert" hidden>
+    <b>The camera would not open in this page.</b>
+    <span id="live-failed-words">Use the phone's own camera instead, one photograph at a time.</span>
+    <label class="native" for="cam" id="live-native">Use the phone's own camera</label>
+    <button type="button" class="plain" id="live-retry" hidden>Try again</button>
+    <button type="button" class="plain" id="live-failed-close">Close</button>
+  </div>
+</div>
 
 <script id="photo-check">
 (function () {
@@ -325,6 +439,8 @@
   var local = {};      // queue id -> {thumb, state, words}
   var server = [];     // what the house says about this phone's photographs
   var replacing = null, retakeShownFor = null, retakeDone = {};
+  // Taken again and on its way: not asked for again while it goes.
+  var retakeQueued = {};
   try { retakeDone = JSON.parse(sessionStorage.getItem("receipts-retaken") || "{}"); } catch (e) {}
 
   // --- on a computer: drop them anywhere, and say so ---
@@ -340,6 +456,287 @@
     document.getElementById("checked-again").textContent = "Choose another";
     document.getElementById("pick-words").hidden = true;
   }
+  // --- the camera in the page: photograph after photograph ---
+  var live = { open: false, stream: null, starting: false, ready: false, busy: false, sent: 0,
+               canvases: [], lastUrl: null, lock: null, torch: false, restarts: 0,
+               retakeItem: null, retakeCount: 0 };
+  var liveLater = {};   // ones the house could not read that she said "Later" to
+  var liveRefused = false;
+  try { liveRefused = sessionStorage.getItem("receipts-live-off") === "1"; } catch (e) {}
+  // The best of what the phone's camera gives a page, taller than wide when
+  // the phone is upright. A page cannot ask for the camera app's still
+  // photograph, only for frames of its moving picture.
+  var LIVE_ASK = { audio: false, video: { facingMode: { ideal: "environment" },
+                   width: { ideal: 4032 }, height: { ideal: 3024 } } };
+  // When the frames are looked at, after the tap: the tap shakes the phone,
+  // so the sharpest of three over the next moment is the photograph.
+  var LIVE_FRAMES = [90, 240, 390];
+  function el(id) { return document.getElementById(id); }
+  function liveOK() {
+    return !computer && !liveRefused && window.isSecureContext !== false &&
+      !!navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function";
+  }
+  function goLive(e) {
+    if (!liveOK()) return false;
+    if (e) e.preventDefault();
+    openLive();
+    return true;
+  }
+  function openLive() {
+    if (!live.open) {
+      live.open = true; live.sent = 0; live.restarts = 0; liveLater = {};
+      el("live").hidden = false;
+      el("live-failed").hidden = true;
+      el("live-hint").hidden = false;
+      document.body.classList.add("live-on");
+    }
+    liveStatus(); liveDoubt();
+    liveRetake(live.retakeItem, live.retakeCount);
+    startStream();
+  }
+  function closeLive() {
+    if (!live.open) return;
+    live.open = false;
+    stopStream();
+    live.canvases.forEach(function (c) { c.width = 0; c.height = 0; });
+    live.canvases = [];
+    if (live.lastUrl) { try { URL.revokeObjectURL(live.lastUrl); } catch (e) {} live.lastUrl = null; }
+    el("live-last").hidden = true;
+    el("live").hidden = true;
+    document.body.classList.remove("live-on");
+    // Closed without taking it: the next one is a new receipt.
+    replacing = null; againFor = null;
+    showChecked(); draw();
+    if (live.sent) flash(live.sent);
+  }
+  function startStream() {
+    if (live.stream || live.starting) return;
+    live.starting = true; live.ready = false; live.torch = false;
+    shutterState();
+    navigator.mediaDevices.getUserMedia(LIVE_ASK).then(function (stream) {
+      live.starting = false;
+      if (!live.open || document.hidden) { stopTracks(stream); return; }
+      live.stream = stream;
+      stream.getVideoTracks().forEach(function (t) {
+        // Taken away (a call, another app): back by itself, a few times.
+        t.addEventListener("ended", function () {
+          if (live.stream !== stream) return;
+          stopStream();
+          if (live.open && !document.hidden && live.restarts < 3) { live.restarts += 1; startStream(); }
+        });
+      });
+      var v = el("live-video");
+      v.srcObject = stream;
+      var played = v.play();
+      return Promise.resolve(played).catch(function () {}).then(function () {
+        if (live.stream !== stream) return;
+        live.ready = true;
+        shutterState(); lightButton(); wake(true);
+      });
+    }).catch(function (e) {
+      live.starting = false;
+      liveFailed(e);
+    });
+  }
+  function stopTracks(stream) {
+    if (stream) stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+  }
+  function stopStream() {
+    stopTracks(live.stream);
+    live.stream = null; live.ready = false;
+    try { el("live-video").srcObject = null; } catch (e) {}
+    wake(false);
+    shutterState();
+  }
+  function liveFailed(e) {
+    stopStream();
+    var name = (e && e.name) || "", lasting = /NotAllowed|Security|NotFound|TypeError/.test(name);
+    if (lasting) {
+      // Not allowed, or no camera at all: the phone's own camera for the rest
+      // of the visit, without asking again at every tap.
+      liveRefused = true;
+      try { sessionStorage.setItem("receipts-live-off", "1"); } catch (x) {}
+      nativeWords();
+    }
+    el("live-failed-words").textContent = /NotAllowed|Security/.test(name)
+      ? "The camera was not allowed for this page. Use the phone's own camera instead, one " +
+        "photograph at a time. (To use this one, allow the camera for this page in the " +
+        "phone's settings, then open the link again.)"
+      : lasting ? "Use the phone's own camera instead, one photograph at a time."
+      : "Something else may be using the camera. Try again, or use the phone's own camera.";
+    el("live-retry").hidden = lasting;
+    el("live-failed").hidden = false;
+  }
+  function wake(on) {
+    if (on && !live.lock && navigator.wakeLock && navigator.wakeLock.request) {
+      // The screen stays on while she works through a pile.
+      navigator.wakeLock.request("screen").then(function (lock) {
+        if (!live.open) { lock.release().catch(function () {}); return; }
+        live.lock = lock;
+        lock.addEventListener("release", function () { if (live.lock === lock) live.lock = null; });
+      }).catch(function () {});
+    }
+    if (!on && live.lock) { var l = live.lock; live.lock = null; l.release().catch(function () {}); }
+  }
+  function lightButton() {
+    var t = live.stream && live.stream.getVideoTracks()[0], caps = {};
+    try { caps = (t && t.getCapabilities && t.getCapabilities()) || {}; } catch (e) {}
+    el("live-light").hidden = !caps.torch;
+    el("live-light").setAttribute("aria-pressed", live.torch ? "true" : "false");
+  }
+  function shutterState() {
+    el("live-shutter").disabled = !live.ready || live.busy || !!(live.open && doubted());
+  }
+  function liveStatus() {
+    if (!live.open) return;
+    var going = Object.keys(local).filter(function (id) { return local[id].state === "sending"; }).length;
+    var words = live.sent ? live.sent + (live.sent === 1 ? " photo" : " photos") : "";
+    if (going) words += (words ? " \u00b7 " : "") + going + " sending";
+    el("live-count").textContent = words;
+  }
+  // The doubtful photograph waiting for her word, unless it is the one being
+  // taken again right now.
+  function doubted() {
+    for (var i = 0; i < held.length; i += 1) { if (held[i] !== againFor) return held[i]; }
+    return null;
+  }
+  function liveDoubt() {
+    var h = live.open ? doubted() : null;
+    el("live-doubt").hidden = !h;
+    if (h) {
+      var words = CHECKED[h.check.verdict] || CHECKED.blurred;
+      el("live-doubt-img").src = h.thumb;
+      el("live-doubt-head").textContent = words[0];
+      el("live-doubt-words").textContent = words[1];
+    }
+    shutterState();
+  }
+  // One the house could not read, at the top of the view: find it in the
+  // pile, and the next photograph replaces it.
+  function liveRetake(item, count) {
+    live.retakeItem = item || null; live.retakeCount = count || 0;
+    var strip = el("live-retake");
+    if (!item || liveLater[item.id]) { strip.hidden = true; return; }
+    var src = thumbFor(item), img = el("live-retake-img");
+    if (src) { img.src = src; img.hidden = false; } else { img.hidden = true; }
+    var next = replacing === item.id;
+    el("live-retake-words").textContent = next
+      ? "Take that one again now: the next photograph replaces it."
+      : (count > 1 ? "Could not read " + count + " of them. This one" : "Could not read this one") +
+        (item.taken ? ", taken at " + item.taken + "." : ".");
+    el("live-retake-go").hidden = next;
+    el("live-retake-later").hidden = next;
+    strip.hidden = false;
+  }
+  function pause(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  // A frame of the view, made no bigger than a photograph sent from here.
+  function frame(canvas) {
+    var v = el("live-video"), w = v.videoWidth, h = v.videoHeight;
+    if (!w || !h) return null;
+    var k = Math.min(1, MAX_SIDE / Math.max(w, h)), cw = Math.round(w * k), ch = Math.round(h * k);
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
+    canvas.getContext("2d").drawImage(v, 0, 0, cw, ch);
+    return { w: w, h: h };
+  }
+  function shoot() {
+    if (!live.ready || live.busy || doubted()) return;
+    live.busy = true;
+    el("live").classList.add("holding");
+    shutterState();
+    // Two canvases, kept while the camera is open: the best frame so far and
+    // the one being looked at. Made once, not three times a tap.
+    if (live.canvases.length < 2) live.canvases = [document.createElement("canvas"),
+                                                   document.createElement("canvas")];
+    var best = null, size = null, step = 0;
+    function look() {
+      if (step >= LIVE_FRAMES.length || !live.open) return Promise.resolve();
+      var gap = LIVE_FRAMES[step] - (step ? LIVE_FRAMES[step - 1] : 0);
+      step += 1;
+      return pause(gap).then(function () {
+        if (!live.open || !live.ready) return null;
+        var c = live.canvases[best && best.canvas === live.canvases[0] ? 1 : 0];
+        var got = frame(c);
+        if (!got) return look();
+        size = got;
+        var q = null;
+        try { q = window.receiptPhotoCheck.measure(c); } catch (e) { q = null; }
+        var score = q && q.sharp !== null ? q.sharp : -1;
+        if (!best || score > best.score) best = { canvas: c, q: q, score: score };
+        return look();
+      });
+    }
+    look().then(function () {
+      el("live").classList.remove("holding");
+      if (!live.open || !best) { live.busy = false; shutterState(); return; }
+      var q = best.q, check = { live: true, width: size.w, height: size.h };
+      if (q) {
+        check.sharp = q.sharp; check.even = q.even; check.light = q.light;
+        check.verdict = window.receiptPhotoCheck.verdict(q);
+      }
+      // Done with this one: the flash says move on to the next.
+      var fl = el("live-flash");
+      fl.classList.add("on");
+      setTimeout(function () { fl.classList.remove("on"); }, 90);
+      el("live-hint").hidden = true;
+      best.canvas.toBlob(function (blob) {
+        if (!blob) { live.busy = false; shutterState(); return; }
+        var replaces = claim();
+        if (replaces) hideRetake();
+        accept({ blob: blob, check: check }, "receipt.jpg", replaces, null, false).then(function (went) {
+          live.busy = false;
+          if (went) {
+            live.sent += 1;
+            if (live.lastUrl) { try { URL.revokeObjectURL(live.lastUrl); } catch (e) {} }
+            live.lastUrl = URL.createObjectURL(blob);
+            el("live-last").src = live.lastUrl; el("live-last").hidden = false;
+          }
+          liveStatus(); showChecked();
+        });
+      }, "image/jpeg", 0.86);
+    });
+  }
+  function nativeWords() {
+    var ok = liveOK();
+    el("native-words").hidden = !ok;
+    if (computer) return;
+    el("shoot-words").textContent = ok ? "Take photos of receipts" : "Take a photo of a receipt";
+    el("shoot-hint").textContent = ok
+      ? "One after another: tap once for each. Several side by side in one photo is fine too."
+      : "Several at once is fine: lay them side by side, flat, none on top of another.";
+  }
+  el("shoot").addEventListener("click", goLive);
+  el("live-shutter").addEventListener("click", shoot);
+  el("live-done").addEventListener("click", closeLive);
+  el("live-failed-close").addEventListener("click", closeLive);
+  el("live-retry").addEventListener("click", function () { el("live-failed").hidden = true; startStream(); });
+  el("live-doubt-again").addEventListener("click", function () { againFor = doubted(); liveDoubt(); });
+  el("live-doubt-send").addEventListener("click", function () { sendHeld(doubted()); });
+  el("live-retake-go").addEventListener("click", function () {
+    if (!live.retakeItem) return;
+    replacing = live.retakeItem.id;
+    liveRetake(live.retakeItem, live.retakeCount);
+  });
+  el("live-retake-later").addEventListener("click", function () {
+    if (live.retakeItem) liveLater[live.retakeItem.id] = 1;
+    el("live-retake").hidden = true;
+  });
+  el("live-light").addEventListener("click", function () {
+    var t = live.stream && live.stream.getVideoTracks()[0];
+    if (!t) return;
+    live.torch = !live.torch;
+    t.applyConstraints({ advanced: [{ torch: live.torch }] }).then(lightButton, function () {
+      live.torch = false; el("live-light").hidden = true;
+    });
+  });
+  // Put away and taken out again: the camera is let go, and comes back.
+  document.addEventListener("visibilitychange", function () {
+    if (!live.open) return;
+    if (document.hidden) stopStream();
+    else if (!live.stream) startStream();
+  });
+  nativeWords();
+
   var depth = 0;
   window.addEventListener("dragenter", function (e) { e.preventDefault(); depth += 1; document.body.classList.add("dragging"); });
   window.addEventListener("dragleave", function () { depth = Math.max(0, depth - 1); if (!depth) document.body.classList.remove("dragging"); });
@@ -527,8 +924,11 @@
 
   var held = [];        // taken, looked at, and doubted: waiting for her word
   var againFor = null;  // the held one "Take it again" is replacing
-  function take(files) {
-    var chain = Promise.resolve(), sent = 0, replaces = replacing, again = againFor;
+  // What the next photograph stands in for: one the house could not read
+  // that she is taking again, and the doubted one "Take it again" was
+  // pressed on -- which is thrown away, its place passed on.
+  function claim() {
+    var replaces = replacing, again = againFor;
     replacing = null; againFor = null;
     if (again) {
       // Taken again: the doubted one is gone, and the new one carries what
@@ -537,6 +937,27 @@
       if (again.thumb) { try { URL.revokeObjectURL(again.thumb); } catch (e) {} }
       replaces = replaces || again.replaces;
     }
+    return replaces;
+  }
+  // A photograph made ready, from a file or from the camera in the page:
+  // held on a card if the phone doubts it, otherwise queued to go. True
+  // when it went.
+  function accept(got, name, replaces, original, pdf) {
+    if (got.check && got.check.verdict) {
+      held.push({ blob: got.blob, name: name, replaces: replaces, check: got.check,
+                  original: original, thumb: URL.createObjectURL(got.blob) });
+      return Promise.resolve(false);
+    }
+    return enqueue(got.blob, name, replaces, got.check, original).then(function (id) {
+      if (replaces) retakeQueued[replaces] = 1;
+      mark(id, "sending", "Waiting to send…", pdf ? null : got.blob);
+      // The first goes now, while the rest are still being made ready.
+      pump();
+      return true;
+    });
+  }
+  function take(files) {
+    var chain = Promise.resolve(), sent = 0, replaces = claim();
     var wanted = Array.prototype.filter.call(files || [], function (file) {
       return isPdf(file) || /^image\//.test(file.type || "image/");
     });
@@ -552,16 +973,8 @@
           var name = pdf ? (file.name || "receipt.pdf") : "receipt.jpg";
           ready += 1;
           progress(ready, total);
-          if (got.check && got.check.verdict) {
-            held.push({ blob: got.blob, name: name, replaces: thisReplaces, check: got.check,
-                        original: original, thumb: URL.createObjectURL(got.blob) });
-            return null;
-          }
-          sent += 1;
-          return enqueue(got.blob, name, thisReplaces, got.check, original).then(function (id) {
-            mark(id, "sending", "Waiting to send…", pdf ? null : got.blob);
-            // The first goes now, while the rest are still being made ready.
-            pump();
+          return accept(got, name, thisReplaces, original, pdf).then(function (went) {
+            if (went) sent += 1;
           });
         });
     });
@@ -576,7 +989,10 @@
   function isPdf(file) {
     return file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
   }
-  document.getElementById("cam").addEventListener("change", function (e) { take(e.target.files); e.target.value = ""; });
+  document.getElementById("cam").addEventListener("change", function (e) {
+    take(e.target.files); e.target.value = "";
+    closeLive();
+  });
   // The camera opened to take one again, and closed without a photograph:
   // the next one taken is a new receipt, not that one again.
   ["cam", "pick"].forEach(function (id) {
@@ -587,11 +1003,13 @@
   document.getElementById("pick").addEventListener("change", function (e) { take(e.target.files); e.target.value = ""; });
 
   function flash(n) {
+    // With the camera open the count at the top says it; nothing covers the view.
+    if (live.open) { liveStatus(); return; }
     var got = document.getElementById("got");
     document.getElementById("got-sub").textContent = n > 1 ? n + " sent. Reading them now." : "Reading it now.";
     got.classList.add("on");
     setTimeout(function () { got.classList.remove("on"); }, 1400);
-    if (!computer) document.getElementById("shoot-words").textContent = "Take another";
+    if (!computer && !liveOK()) document.getElementById("shoot-words").textContent = "Take another";
   }
 
   // --- one the phone doubts: shown, with the way to take it again or send it ---
@@ -605,6 +1023,7 @@
   function showChecked() {
     var card = document.getElementById("checked"), h = held[0];
     document.body.classList.toggle("checking", !!h);
+    liveDoubt();
     if (!h) { card.hidden = true; return; }
     var words = CHECKED[h.check.verdict] || CHECKED.blurred;
     document.getElementById("checked-img").src = h.thumb;
@@ -615,22 +1034,27 @@
     if (navigator.vibrate) { try { navigator.vibrate([120, 80, 120]); } catch (e) {} }
     window.scrollTo(0, 0);
   }
-  document.getElementById("checked-again").addEventListener("click", function () {
+  document.getElementById("checked-again").addEventListener("click", function (e) {
     againFor = held[0] || null;
+    goLive(e);
   });
-  document.getElementById("checked-send").addEventListener("click", function () {
-    var h = held.shift();
+  // "It is fine, send it": it goes, and the house keeps that she was warned.
+  function sendHeld(h) {
     if (!h) { showChecked(); return; }
+    held = held.filter(function (x) { return x !== h; });
+    if (againFor === h) againFor = null;
     var check = h.check;
     check.sent_anyway = true;
     enqueue(h.blob, h.name, h.replaces, check, h.original).then(function (id) {
       mark(id, "sending", "Waiting to send…", h.blob);
       try { URL.revokeObjectURL(h.thumb); } catch (e) {}
+      if (live.open) live.sent += 1;
       flash(1);
       showChecked();
       pump();
     });
-  });
+  }
+  document.getElementById("checked-send").addEventListener("click", function () { sendHeld(held[0]); });
 
   // --- the one it could not read: said at the top, at once, with the way out ---
   function saveRetaken() { try { sessionStorage.setItem("receipts-retaken", JSON.stringify(retakeDone)); } catch (e) {} }
@@ -647,10 +1071,15 @@
     which.hidden = false;
     document.getElementById("retake").hidden = false;
     if (first && navigator.vibrate) { try { navigator.vibrate([120, 80, 120]); } catch (e) {} }
+    liveRetake(item, count);
   }
-  function hideRetake() { document.getElementById("retake").hidden = true; retakeShownFor = null; }
-  document.getElementById("retake-go").addEventListener("click", function () {
+  function hideRetake() {
+    document.getElementById("retake").hidden = true; retakeShownFor = null;
+    liveRetake(null);
+  }
+  document.getElementById("retake-go").addEventListener("click", function (e) {
     replacing = retakeShownFor;
+    goLive(e);
   });
 
   // --- the list: this phone's photographs still going, then the house's word on each ---
@@ -701,9 +1130,12 @@
     var any = list.children.length > 0;
     document.getElementById("list-head").hidden = !any;
     document.getElementById("list-foot").hidden = !server.length;
-    var bad = server.filter(function (s) { return s.state === "retake" && !retakeDone[s.id]; });
+    var bad = server.filter(function (s) {
+      return s.state === "retake" && !retakeDone[s.id] && !retakeQueued[s.id];
+    });
     if (bad.length) showRetake(bad[bad.length - 1], bad.length);
     else if (retakeShownFor) hideRetake();
+    liveStatus();
   }
   var pollTimer = null;
   function poll(soon) {
