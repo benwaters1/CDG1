@@ -430,6 +430,9 @@ AUTOMATION_SETTING_DEFAULTS = {
     # ON: it does nothing until reading the inboxes is ticked on the Receipts
     # page, which ships unticked; this is the switch to stop it once it is.
     "automation_receipt_mail_enabled": "1",
+    # ON: the owner asked for it (11 Dec 2026). One email a morning to the
+    # house's own accounts inbox, and only on a morning with something in it.
+    "automation_receipt_category_report_enabled": "1",
     # ON: it asks nobody until GITHUB_READ_TOKEN is set, and the readiness page
     # says it is missing.
     "automation_deploy_check_enabled": "1",
@@ -9613,6 +9616,31 @@ def init_db():
          "ALTER TABLE receipt_snaps ADD COLUMN onedrive_drive TEXT"),
         ("receipt_snaps_onedrive_web_url",
          "ALTER TABLE receipt_snaps ADD COLUMN onedrive_web_url TEXT"),
+        # The category its bank line was given in Pennylane (11 Dec 2026):
+        # which, in words, how it was come by (already / copied / picked /
+        # chosen), why, when, by whom, and whether the morning list has told
+        # accounts yet. Tries and the next one on its own clock, so a refusal
+        # never holds the filing up behind it.
+        ("receipt_snaps_pl_category_id",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_id TEXT"),
+        ("receipt_snaps_pl_category_label",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_label TEXT"),
+        ("receipt_snaps_pl_category_how",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_how TEXT"),
+        ("receipt_snaps_pl_category_why",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_why TEXT"),
+        ("receipt_snaps_pl_categorised_at",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_categorised_at TEXT"),
+        ("receipt_snaps_pl_category_by_user_id",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_by_user_id INTEGER"),
+        ("receipt_snaps_pl_category_error",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_error TEXT"),
+        ("receipt_snaps_pl_category_tries",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_tries INTEGER"),
+        ("receipt_snaps_pl_category_next_at",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_next_at TEXT"),
+        ("receipt_snaps_pl_category_reported_at",
+         "ALTER TABLE receipt_snaps ADD COLUMN pl_category_reported_at TEXT"),
         # Sent to Pennylane before its bank line (a bill), and still to match.
         ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
         ("receipt_snaps_pl_paid_checked",
@@ -9702,6 +9730,15 @@ def init_db():
         ("pennylane_transactions_by_date",
          "CREATE INDEX IF NOT EXISTS idx_pennylane_transactions_date "
          "ON pennylane_transactions(txn_date)"),
+        # Each bank line's categories as Pennylane lists them, JSON
+        # [{id, label, weight}]; NULL when never read. And the owner's list of
+        # categories itself (11 Dec 2026), for the ones the house picks.
+        ("pennylane_transactions_categories",
+         "ALTER TABLE pennylane_transactions ADD COLUMN categories TEXT"),
+        ("pennylane_categories_table",
+         """CREATE TABLE IF NOT EXISTS pennylane_categories (
+                id TEXT PRIMARY KEY, label TEXT NOT NULL, direction TEXT,
+                group_id TEXT, group_label TEXT, synced_at TEXT, gone_at TEXT)"""),
         # The nightly copy to OneDrive (11 Dec 2026): each night's database,
         # and every file kept beside it, so each is sent once and deleted from
         # OneDrive on time. run_backup_onedrive_job.
@@ -109546,6 +109583,12 @@ RECEIPT_SETTING_DEFAULTS = {
     "receipts_onedrive_folder": "Receipts",
     # Matched receipts go to Pennylane by themselves.
     "receipts_auto_pennylane": "1",
+    # Each bank line a receipt goes on is given a category in Pennylane too
+    # (owner, 11 Dec 2026: "it shouldn't justify it without a category"), and
+    # each morning accounts is sent the ones given, to change any that is
+    # wrong ("a report each day into the accounts email").
+    "receipts_categorise": "1",
+    "receipts_category_report": "1",
     # Invoices read from the inboxes (9 Dec 2026). Off until the owner ticks
     # it, because it reads, tags and can move mail in a live mailbox.
     "receipts_mail_on": "0",
@@ -110397,12 +110440,16 @@ def sync_pennylane_bank_lines(conn, *, since=None, max_pages=300, max_checks=250
             continue
         tid = str(t["id"])
         ids.append(tid)
+        # Its categories as listed; a list that does not say leaves what was
+        # known, since nothing in it says they went.
+        cats = (_categories_json(t["categories"])
+                if isinstance(t.get("categories"), list) else None)
         conn.execute(
             """INSERT INTO pennylane_transactions
                    (id, txn_date, label, amount, currency, currency_amount,
                     attachment_required, supplier_id, customer_id, updated_at,
-                    synced_at, gone_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)
+                    synced_at, gone_at, categories)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,?)
                ON CONFLICT(id) DO UPDATE SET
                    txn_date = excluded.txn_date, label = excluded.label,
                    amount = excluded.amount, currency = excluded.currency,
@@ -110410,14 +110457,15 @@ def sync_pennylane_bank_lines(conn, *, since=None, max_pages=300, max_checks=250
                    attachment_required = excluded.attachment_required,
                    supplier_id = excluded.supplier_id, customer_id = excluded.customer_id,
                    updated_at = excluded.updated_at, synced_at = excluded.synced_at,
-                   gone_at = NULL""",
+                   gone_at = NULL,
+                   categories = COALESCE(excluded.categories, pennylane_transactions.categories)""",
             (tid, (t.get("date") or "")[:10] or None, (t.get("label") or "")[:300],
              _pennylane_money(t.get("amount")), (t.get("currency") or "EUR")[:3],
              _pennylane_money(t.get("currency_amount")),
              1 if t.get("attachment_required") else 0,
              str((t.get("supplier") or {}).get("id") or "") or None,
              str((t.get("customer") or {}).get("id") or "") or None,
-             t.get("updated_at"), now))
+             t.get("updated_at"), now, cats))
     # A line Pennylane no longer lists (archived, or the bank feed redone) is
     # not deleted: a receipt may point at it. It is marked, and no receipt is
     # matched to it again.
@@ -111785,7 +111833,8 @@ def receipt_context(conn):
     return {"synced_at": receipt_setting(conn, "receipts_bank_synced_at"),
             "wait_days": _receipt_int_setting(conn, "receipts_wait_days", 1, 60),
             "today": house_today(), "reader_on": claude_configured(),
-            "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured()}
+            "pennylane_on": pennylane_configured(), "onedrive_on": onedrive_configured(),
+            "categorise_on": pennylane_configured() and receipts_categorise_on(conn)}
 
 
 def receipt_retake_pending(snap):
@@ -111914,6 +111963,533 @@ def _receipt_email_step(snap_id):
                  email_error=None if went else (report.get("why") or "held in the outbox")[:300])
 
 
+# --- categories (11 Dec 2026) ----------------------------------------------
+#
+# The owner, looking at a payment the house had justified: "it shouldn't
+# justify it without a category". In Pennylane a bank line is Justified the
+# moment a document is matched to it; its category -- one of the owner's own
+# list, "Suivi de tresorerie", seventy of them -- is a field of its own, and
+# nothing here set it. So each line a receipt goes on is given one as well:
+#
+#   ONE ALREADY THERE IS KEPT. Asked of Pennylane fresh, not of the hourly
+#   copy, so one the accountant gave since is never written over.
+#   THE PAYEE'S OWN, COPIED. The newest of the payee's other payments that has
+#   one -- the owner's own choice on these pages first, however old. On 11 Dec
+#   no payee in 121 categorised lines had ever been given two different ones,
+#   so this is right far more often than any reading of the receipt could be.
+#   ONLY THEN PICKED. A payee never given one gets one Claude picks from the
+#   list by what was bought, shown how the house files its other payees.
+#
+# Every one given is listed for accounts the next morning, to be changed where
+# wrong (owner: "a report each day into the accounts email of what it's
+# categorised things to, so I can change it if need be"). A change made on the
+# receipt's page goes to Pennylane and is the payee's from then on. Only the
+# bank line is categorised: the group is a treasury one, which is about the
+# bank lines, and the line is where the owner looks.
+
+RECEIPT_CATEGORY_MODEL = "claude-haiku-5-5"
+# Tries before a line is left for the owner, spaced out: two hours, four,
+# eight, then twelve.
+RECEIPT_CATEGORY_TRIES = 6
+
+# Words of a payee's name that say what kind of firm or person, not which.
+RECEIPT_PAYEE_SKIP = {"SCI", "SCP", "SNC", "SASU", "MME", "MADAME", "MONSIEUR", "MLLE",
+                      "LTD", "PTY", "INC", "GMBH", "AUX", "CEDEX"}
+
+
+def receipts_categorise_on(conn):
+    return receipt_setting(conn, "receipts_categorise") == "1"
+
+
+def bank_line_payee(label):
+    """Who a bank line paid, in the bank's own words: the shop of a card
+    payment ("Card transaction of 75.80 EUR issued by Le Fournil LES CABANNES"),
+    the person or firm of a transfer ("Sent money to ...", "Paid to ..."),
+    else the whole label. A fee Wise adds on the end is not part of it."""
+    label = " ".join((label or "").split())
+    for pattern in (r"\bissued by (.+?)(?: \(fee:.*)?$", r"^Sent money to (.+?)(?: \(fee:.*)?$",
+                    r"^Paid to (.+)$"):
+        hit = re.search(pattern, label, re.I)
+        if hit:
+            return hit.group(1).strip()
+    return label
+
+
+def bank_payee_key(label):
+    """The payee of a bank line as a key two lines can share: the first two
+    words of its name that name somebody, in either order. "Autoroutes Asf
+    VEDENE CEDEX" and "Autoroutes Asf NARBONNE" are one payee, "Madame Utting
+    Diane" and "Diane Utting" one person. Empty when nothing in it names
+    anybody -- and then nothing is copied by it."""
+    words = [w for w in receipt_bank_name_words(bank_line_payee(label))
+             if w not in RECEIPT_PAYEE_SKIP]
+    key = frozenset(words[:2])
+    return key if any(len(w) >= 4 for w in key) else frozenset()
+
+
+def _line_categories(row):
+    """A bank line's categories as kept here: [{id, label, weight}]."""
+    try:
+        cats = json.loads(row["categories"]) if row and row["categories"] else []
+    except (ValueError, TypeError):
+        cats = []
+    return [c for c in cats if isinstance(c, dict) and c.get("id")]
+
+
+def _categories_json(cats):
+    return json.dumps([{"id": str(c["id"]), "label": " ".join(str(c.get("label") or "").split()),
+                        "weight": str(c.get("weight") or "1")}
+                       for c in cats or [] if isinstance(c, dict) and c.get("id")],
+                      ensure_ascii=False)
+
+
+def _category_words(cats):
+    """Categories in words: "Transports - Transport", or each with its share
+    when a payment is split between several."""
+    cats = [c for c in cats or [] if c.get("label")]
+    if len(cats) == 1:
+        return " ".join(str(cats[0]["label"]).split())
+    parts = []
+    for c in cats:
+        try:
+            share = f" ({round(float(c.get('weight') or 1) * 100)}%)"
+        except (TypeError, ValueError):
+            share = ""
+        parts.append(" ".join(str(c["label"]).split()) + share)
+    return ", ".join(parts)
+
+
+def sync_pennylane_categories(conn):
+    """The owner's categories in Pennylane, into pennylane_categories: read
+    whole first, then written (no write is held open across the network).
+    One no longer listed is marked gone, never deleted: a receipt may name it.
+    (True, how many) or (False, why)."""
+    found, cursor = [], None
+    for _page in range(20):
+        params = {"limit": 100}
+        if cursor:
+            params["cursor"] = cursor
+        ok, payload = pennylane_paced("GET", "/categories", params=params)
+        if not ok:
+            return False, payload
+        found.extend((payload or {}).get("items") or [])
+        cursor = (payload or {}).get("next_cursor")
+        if not ((payload or {}).get("has_more") and cursor):
+            break
+    ok, payload = pennylane_paced("GET", "/category_groups", params={"limit": 100})
+    groups = {str(g.get("id")): " ".join(str(g.get("label") or "").split())
+              for g in ((payload or {}).get("items") or [])} if ok else {}
+    now = datetime.now(timezone.utc).isoformat()
+    seen = []
+    for c in found:
+        if not c.get("id"):
+            continue
+        cid = str(c["id"])
+        seen.append(cid)
+        gid = str((c.get("category_group") or {}).get("id") or "") or None
+        conn.execute(
+            """INSERT INTO pennylane_categories (id, label, direction, group_id, group_label,
+                                                 synced_at, gone_at)
+               VALUES (?,?,?,?,?,?,NULL)
+               ON CONFLICT(id) DO UPDATE SET
+                   label = excluded.label, direction = excluded.direction,
+                   group_id = excluded.group_id,
+                   group_label = COALESCE(excluded.group_label, pennylane_categories.group_label),
+                   synced_at = excluded.synced_at, gone_at = NULL""",
+            (cid, " ".join(str(c.get("label") or "").split())[:200] or cid,
+             c.get("direction"), gid, groups.get(gid or "") or None, now))
+    if seen:
+        conn.execute(
+            f"UPDATE pennylane_categories SET gone_at = ? WHERE gone_at IS NULL "
+            f"AND id NOT IN ({','.join('?' * len(seen))})", (now, *seen))
+    conn.commit()
+    return True, len(seen)
+
+
+def receipt_category_copied(conn, line):
+    """The categories to copy onto this bank line from another payment to the
+    same payee: (categories, the line they are on) or None.
+
+    The same payee is the same name on the bank (bank_payee_key) or the same
+    supplier in Pennylane -- never only a word in common, since "France" or a
+    town is in a hundred payees' names. The owner's own choice on a receipt's
+    page comes first, however old; then the newest payment that has one."""
+    key = bank_payee_key(line["label"])
+    supplier = line.get("supplier_id")
+    if not key and not supplier:
+        return None
+    rows = conn.execute(
+        """SELECT t.*, (SELECT MAX(s.pl_categorised_at) FROM receipt_snaps s
+                         WHERE s.bank_txn_id = t.id AND s.pl_category_how = 'chosen')
+                       AS chosen_at
+             FROM pennylane_transactions t
+            WHERE t.id != ? AND t.gone_at IS NULL AND t.amount < 0
+              AND t.categories IS NOT NULL AND t.categories NOT IN ('', '[]')
+            ORDER BY chosen_at IS NULL, chosen_at DESC, t.txn_date DESC, t.id DESC""",
+        (str(line["id"]),)).fetchall()
+    for r in rows:
+        if (key and bank_payee_key(r["label"]) == key) or (
+                supplier and r["supplier_id"] == supplier):
+            cats = _line_categories(r)
+            if cats:
+                return cats, r
+    return None
+
+
+RECEIPT_CATEGORY_SYSTEM = (
+    "You give a payment made by a French chateau -- a guest house with a restaurant, "
+    "workshops, weddings and gardens, being restored -- ONE category from its own list "
+    "in its accounts. Pick the one that fits what was bought, the way the house already "
+    "files its other payees (listed). Food and drink for guests or the kitchen go where "
+    "the house files its supermarket shopping. Never a category for money coming in. "
+    "'why' is a few plain English words: what was bought, and so why that category, "
+    "e.g. 'bread and pastries for breakfasts'.")
+
+
+def ask_receipt_category(ask, labels):
+    """Claude's pick of one of `labels` for the purchase described in `ask`:
+    (label, why) or (None, why not). Stood in by the tests."""
+    schema = {"type": "object", "additionalProperties": False,
+              "required": ["category", "why"],
+              "properties": {"category": {"type": "string", "enum": list(labels)},
+                             "why": {"type": "string"}}}
+    try:
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        parsed, why = claude_structured(
+            client, schema=schema, effort="low", model=RECEIPT_CATEGORY_MODEL,
+            max_tokens=1000, system=RECEIPT_CATEGORY_SYSTEM,
+            messages=[{"role": "user", "content": ask}])
+    except Exception as e:
+        log_line(f"[claude] picking a category failed: {e}")
+        return None, f"Claude could not be asked ({type(e).__name__})"
+    if why:
+        return None, why
+    return parsed.get("category"), " ".join(str(parsed.get("why") or "").split())[:160]
+
+
+def receipt_category_picked(conn, snap, line):
+    """One of the owner's categories for a payee never given one, picked by
+    what the receipt says was bought: (the category's row, why) or (None, why
+    not). Shown how the house files other payees, so it picks the way the
+    house does: groceries go where Leclerc goes."""
+    cats = conn.execute(
+        "SELECT * FROM pennylane_categories WHERE gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in' ORDER BY label").fetchall()
+    if not cats:
+        return None, "the list of categories has not been read from Pennylane yet"
+    if not claude_configured():
+        return None, "there is nothing to pick one with: ANTHROPIC_API_KEY is not set"
+    by_label = {" ".join(c["label"].split()): c for c in cats}
+    examples, seen = [], set()
+    for r in conn.execute(
+            """SELECT label, categories FROM pennylane_transactions
+                WHERE gone_at IS NULL AND amount < 0 AND categories IS NOT NULL
+                  AND categories NOT IN ('', '[]')
+                ORDER BY txn_date DESC LIMIT 600""").fetchall():
+        k = bank_payee_key(r["label"])
+        words = _category_words(_line_categories(r))
+        if not k or k in seen or not words:
+            continue
+        seen.add(k)
+        examples.append(f"- {bank_line_payee(r['label'])[:60]}: {words}")
+        if len(examples) >= 40:
+            break
+    facts = [f"Shop: {snap['vendor'] or 'not read'}", f"Total: {receipt_total_words(snap)}",
+             f"On the bank: {line['label']}"]
+    if snap["description"]:
+        facts.insert(1, f"What was bought: {snap['description']}")
+    if snap["pl_account"]:
+        facts.append(f"The accountant files this supplier's invoices under: {snap['pl_account']}")
+    ask = ("\n".join(facts) + "\n\nHow the house has categorised its other payees:\n"
+           + ("\n".join(examples) or "(none yet)"))
+    label, why = ask_receipt_category(ask, sorted(by_label))
+    row = by_label.get(" ".join((label or "").split()))
+    if not row:
+        return None, why or "Claude named no category on the list"
+    return row, why
+
+
+def receipt_category_due(snap, ctx):
+    """Whether this receipt's bank line is to be given a category now. On its
+    own clock (pl_category_next_at), so a refusal from Pennylane never holds
+    up the filing on OneDrive behind it."""
+    if not (ctx.get("categorise_on") and snap["pl_matched_at"] and snap["bank_txn_id"]):
+        return False
+    if snap["pl_categorised_at"] or (snap["pl_category_tries"] or 0) >= RECEIPT_CATEGORY_TRIES:
+        return False
+    due = snap["pl_category_next_at"]
+    return not due or due <= datetime.now(timezone.utc).isoformat()
+
+
+def _receipt_category_fail(snap_id, snap, why):
+    tries = (snap["pl_category_tries"] or 0) + 1
+    _receipt_set(snap_id, pl_category_error=redact_secrets(str(why))[:300],
+                 pl_category_tries=tries,
+                 pl_category_next_at=(datetime.now(timezone.utc)
+                                      + timedelta(hours=min(12, 2 ** tries))).isoformat())
+
+
+def _receipt_category_step(snap_id):
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    conn.close()
+    try:
+        _receipt_give_category(snap)
+    except Exception as e:
+        log_line(f"[receipts] #{snap_id} category failed: {e}")
+        note_site_error("job", "giving a bank line its category", e)
+        _receipt_category_fail(snap_id, snap, f"{type(e).__name__}: {e}")
+
+
+def _receipt_give_category(snap):
+    """Give this receipt's bank line its category in Pennylane, unless it has
+    one: kept, then copied, then picked (see the section's head)."""
+    snap_id, tid = snap["id"], str(snap["bank_txn_id"])
+    ok, fresh = pennylane_paced("GET", f"/transactions/{tid}")
+    if not ok:
+        return _receipt_category_fail(snap_id, snap, f"Its bank line could not be read: {fresh}")
+    fresh = fresh if isinstance(fresh, dict) else {}
+    now = datetime.now(timezone.utc).isoformat()
+    has = [c for c in (fresh.get("categories") or []) if isinstance(c, dict) and c.get("id")]
+    if has:
+        # Given in Pennylane already, by the accountant or the owner there:
+        # kept, and not listed in the morning, since the house chose nothing.
+        conn = get_db()
+        conn.execute("UPDATE pennylane_transactions SET categories = ? WHERE id = ?",
+                     (_categories_json(has), tid))
+        conn.execute(
+            """UPDATE receipt_snaps SET pl_category_id = ?, pl_category_label = ?,
+                      pl_category_how = 'already', pl_category_why = NULL,
+                      pl_categorised_at = ?, pl_category_error = NULL,
+                      pl_category_next_at = NULL, pl_category_reported_at = ?
+                WHERE id = ?""",
+            (str(has[0]["id"]), _category_words(has)[:200], now, now, snap_id))
+        conn.commit()
+        conn.close()
+        return
+    conn = get_db()
+    known = conn.execute("SELECT * FROM pennylane_transactions WHERE id = ?", (tid,)).fetchone()
+    line = dict(known) if known else {"id": tid, "label": fresh.get("label") or "",
+                                       "supplier_id": None}
+    supplier = str((fresh.get("supplier") or {}).get("id") or "") or None
+    if supplier:
+        line["supplier_id"] = supplier
+    copied = receipt_category_copied(conn, line)
+    picked, why = (None, None) if copied else receipt_category_picked(conn, snap, line)
+    conn.close()
+    if copied:
+        cats, source = copied
+        how = "copied"
+        why = (f"the same as the payment to {bank_line_payee(source['label'])[:60]}"
+               + (f" of {format_date_human(source['txn_date'])}" if source["txn_date"] else ""))
+    elif picked:
+        cats, how = [{"id": picked["id"], "label": picked["label"], "weight": "1"}], "picked"
+    else:
+        return _receipt_category_fail(snap_id, snap, f"No category to give it: {why}")
+    words = _category_words(cats)
+    ok, said = pennylane_paced(
+        "PUT", f"/transactions/{tid}/categories",
+        json_body=[{"id": int(c["id"]), "weight": str(c.get("weight") or "1")} for c in cats])
+    if not ok:
+        return _receipt_category_fail(snap_id, snap, f"Pennylane would not take “{words}”: {said}")
+    conn = get_db()
+    conn.execute("UPDATE pennylane_transactions SET categories = ? WHERE id = ?",
+                 (_categories_json(cats), tid))
+    conn.execute(
+        """UPDATE receipt_snaps SET pl_category_id = ?, pl_category_label = ?,
+                  pl_category_how = ?, pl_category_why = ?, pl_categorised_at = ?,
+                  pl_category_by_user_id = NULL, pl_category_error = NULL,
+                  pl_category_next_at = NULL, pl_category_reported_at = NULL
+            WHERE id = ?""",
+        (str(cats[0]["id"]), words[:200], how, (why or "")[:200] or None, now, snap_id))
+    log_audit(conn, "receipt_categorised", f"receipt #{snap_id}",
+              f"{words} on bank line {tid} ({how})", actor=None)
+    conn.commit()
+    conn.close()
+
+
+def receipt_category_how_words(snap, chooser=None):
+    """Where a receipt's category came from, in the owner's words."""
+    how = snap["pl_category_how"]
+    if how == "copied":
+        return snap["pl_category_why"] or "the same as the payee's other payments"
+    if how == "picked":
+        return "picked by the house" + (f": {snap['pl_category_why']}"
+                                        if snap["pl_category_why"] else "")
+    if how == "chosen":
+        return f"chosen by {chooser or 'you'}"
+    if how == "already":
+        return "given in Pennylane, not by the house"
+    return ""
+
+
+def receipt_category_siblings(conn, row):
+    """The other receipts whose bank lines the house gave this one's category
+    -- the same payee, the same category -- to be changed with it."""
+    if not row["pl_category_label"] or not row["bank_txn_id"]:
+        return []
+    mine = conn.execute("SELECT label FROM pennylane_transactions WHERE id = ?",
+                        (row["bank_txn_id"],)).fetchone()
+    key = bank_payee_key(mine["label"]) if mine else frozenset()
+    out = []
+    for o in conn.execute(
+            """SELECT s.*, t.label AS line_label FROM receipt_snaps s
+                 LEFT JOIN pennylane_transactions t ON t.id = s.bank_txn_id
+                WHERE s.id != ? AND s.set_aside_at IS NULL AND s.pl_matched_at IS NOT NULL
+                  AND s.bank_txn_id IS NOT NULL AND s.bank_txn_id != ?
+                  AND s.pl_category_how IN ('copied', 'picked') AND s.pl_category_label = ?
+                ORDER BY s.spent_on, s.id""",
+            (row["id"], row["bank_txn_id"], row["pl_category_label"])).fetchall():
+        if (key and bank_payee_key(o["line_label"] or "") == key) or receipt_same_supplier(o, row):
+            out.append(o)
+    return out
+
+
+def receipt_set_category(snap, cat, user_id):
+    """The owner's category on one receipt's bank line, in Pennylane and here:
+    (True, None) or (False, why). What the receipt's page does, once, or once
+    for each of the same payee's payments when it is asked to."""
+    tid = str(snap["bank_txn_id"])
+    ok, said = pennylane_paced("PUT", f"/transactions/{tid}/categories",
+                               json_body=[{"id": int(cat["id"]), "weight": "1"}])
+    if not ok:
+        return False, said
+    now = datetime.now(timezone.utc).isoformat()
+    label = " ".join(cat["label"].split())
+    conn = get_db()
+    conn.execute("UPDATE pennylane_transactions SET categories = ? WHERE id = ?",
+                 (_categories_json([{"id": cat["id"], "label": label, "weight": "1"}]), tid))
+    conn.execute(
+        """UPDATE receipt_snaps SET pl_category_id = ?, pl_category_label = ?,
+                  pl_category_how = 'chosen', pl_category_why = NULL, pl_categorised_at = ?,
+                  pl_category_by_user_id = ?, pl_category_error = NULL, pl_category_tries = 0,
+                  pl_category_next_at = NULL,
+                  pl_category_reported_at = COALESCE(pl_category_reported_at, ?)
+            WHERE id = ?""", (str(cat["id"]), label[:200], now, user_id, now, snap["id"]))
+    log_audit(conn, "receipt_category_chosen", f"receipt #{snap['id']}",
+              f"{label} on bank line {tid}")
+    conn.commit()
+    conn.close()
+    return True, None
+
+
+def receipt_category_view(conn, row, bank):
+    """The Category line of a receipt's page, or None for one that is not on
+    a bank line in Pennylane."""
+    if not (row["pl_matched_at"] and row["bank_txn_id"]):
+        return None
+    on_line = _category_words(_line_categories(bank)) if bank else ""
+    mine = row["pl_category_label"] or ""
+    listed = conn.execute(
+        "SELECT id, label FROM pennylane_categories WHERE gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in' ORDER BY label").fetchall()
+    return {"on": receipts_categorise_on(conn) and pennylane_configured(),
+            "words": on_line or mine,
+            # Changed in Pennylane since: what it has now, said as such.
+            "how": (receipt_category_how_words(row, row["category_chosen_by_name"])
+                    if mine and (not on_line or on_line == mine)
+                    else "as Pennylane has it now" if on_line else ""),
+            "options": [{"id": c["id"], "label": " ".join(c["label"].split())} for c in listed],
+            "siblings": receipt_category_siblings(conn, row),
+            "payee": bank_line_payee(bank["label"]) if bank else (row["vendor"] or "this payee")}
+
+
+def receipt_category_report(conn, rows):
+    """(subject, body) for the morning's list of categories given, drawn as one
+    of the house's letters: those the house picked first, since those are the
+    ones worth a look, then those copied from each payee's other payments."""
+    n = len(rows)
+    subject = f"Categories given in Pennylane: {n} payment{'s' if n != 1 else ''}"
+    picked = [r for r in rows if r["pl_category_how"] == "picked"]
+    copied = [r for r in rows if r["pl_category_how"] != "picked"]
+    lines = ["Each payment below has its receipt on it in Pennylane now, and the house gave it a "
+             "category. If one is wrong, open it and choose another: Pennylane is changed, and "
+             "that payee's next payments get yours.", ""]
+
+    def fact(label, value):
+        value = " ".join(str(value).split()).replace(". ", "; ").rstrip(".")
+        lines.append(f"{label}: {value[:1].upper()}{value[1:]}")
+
+    for heading, group in (("Picked by the house, for payees never given one before", picked),
+                           ("The same as each payee's other payments", copied)):
+        if not group:
+            continue
+        lines += [heading, ""]
+        for r in group:
+            fact("Shop", r["vendor"] or "Not read")
+            fact("Paid", receipt_total_words(r) + (f" on {format_date_human(r['spent_on'])}"
+                                                   if r["spent_on"] else ""))
+            fact("Category", r["pl_category_label"])
+            fact("Why", receipt_category_how_words(r))
+            lines += ["Change it:", house_url_for("admin_receipt", snap_id=r["id"], _external=True),
+                      ""]
+    lines.append("A category changed in Pennylane itself is read back within the hour, and is "
+                 "that payee's from then on too.")
+    return subject, "\n".join(lines)
+
+
+def run_receipt_category_report_job(conn):
+    """Each morning: the categories the house gave bank lines since the last
+    list, to accounts (receipts_email_to), to be changed where wrong. Nothing
+    is sent on a morning with nothing to list, and one the accountant gave in
+    Pennylane, or the owner chose here, is never listed."""
+    if not (receipts_categorise_on(conn)
+            and receipt_setting(conn, "receipts_category_report") == "1"):
+        raise JobNotSetUp("the morning list of categories is switched off on the Receipts page")
+    rows = conn.execute(
+        """SELECT * FROM receipt_snaps
+            WHERE pl_categorised_at IS NOT NULL AND pl_category_reported_at IS NULL
+              AND pl_category_how IN ('copied', 'picked') AND set_aside_at IS NULL
+            ORDER BY spent_on, id""").fetchall()
+    if not rows:
+        return "nothing was given a category since the last list"
+    to = receipts_email_to(conn)
+    subject, body = receipt_category_report(conn, rows)
+    report = {}
+    went = send_email(to, subject, body, html=letter_html(subject, body) or None,
+                      area="accounts", keep=True, report=report)
+    # Sent, or held in the outbox, which sends it by itself: either way not
+    # listed again, or accounts reads each one twice.
+    stamp = datetime.now(timezone.utc).isoformat()
+    conn.executemany("UPDATE receipt_snaps SET pl_category_reported_at = ? WHERE id = ?",
+                     [(stamp, r["id"]) for r in rows])
+    conn.commit()
+    return (f"{len(rows)} listed for {to}"
+            + ("" if went else f", held in the outbox ({report.get('why') or 'not sent yet'})"))
+
+
+def receipt_category_setup(conn):
+    """The Categories line of the receipts page's first panel."""
+    if not receipts_categorise_on(conn):
+        return {"name": "Categories", "ok": True,
+                "said": "Switched off below: a payment is justified with no category."}
+    refused = receipt_setting(conn, "receipts_categories_error")
+    if refused:
+        return {"name": "Categories", "ok": False,
+                "said": (f"Pennylane would not give the list of categories: {refused} Its key "
+                         f"needs categories and transactions allowed, with writing, when it "
+                         f"is made in Pennylane.")}
+    listed = conn.execute(
+        "SELECT COUNT(*) FROM pennylane_categories WHERE gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in'").fetchone()[0]
+    if not listed:
+        return {"name": "Categories", "ok": False,
+                "said": "The list of categories has not been read from Pennylane yet: it is "
+                        "read with the bank lines, every hour."}
+    said = (f"Each payment a receipt goes on is given a category too: the payee's own, copied "
+            f"from their other payments, else one of your {listed} picked by what was bought. "
+            + (f"Each morning the ones given are emailed to {receipts_email_to(conn)}."
+               if receipt_setting(conn, "receipts_category_report") == "1"
+               else "The morning email of them is switched off."))
+    stuck = conn.execute(
+        """SELECT pl_category_error FROM receipt_snaps WHERE pl_category_error IS NOT NULL
+             AND pl_categorised_at IS NULL AND set_aside_at IS NULL
+           ORDER BY id DESC LIMIT 1""").fetchone()
+    if stuck:
+        said += f" The last one not given: {stuck['pl_category_error']}"
+    return {"name": "Categories", "ok": not stuck, "said": said}
+
+
 # --- the worker -------------------------------------------------------------
 
 def receipt_next_step(conn, snap, *, ctx=None):
@@ -111956,6 +112532,10 @@ def receipt_next_step(conn, snap, *, ctx=None):
         if (not snap["bank_txn_id"] and not snap["paid_cash"] and not snap["pl_no_bank"]
                 and synced and (not snap["bank_looked_at"] or snap["bank_looked_at"] < synced)):
             return "match"
+    # Its bank line's category, once it is on one (11 Dec 2026). On its own
+    # clock: a refusal waits there, and OneDrive goes on without it.
+    if receipt_category_due(snap, ctx):
+        return "category"
     if ctx["onedrive_on"] and not snap["onedrive_at"]:
         return "onedrive"
     # The owner, 11 Dec 2026: "the emails should be from if a receipt photo is
@@ -111969,7 +112549,8 @@ def receipt_next_step(conn, snap, *, ctx=None):
 RECEIPT_STEPS = {"read": _receipt_read_step, "settle": _receipt_settle_step,
                  "pdf": _receipt_pdf_step,
                  "match": _receipt_match_step, "pennylane": _receipt_pennylane_step,
-                 "onedrive": _receipt_onedrive_step, "email": _receipt_email_step}
+                 "onedrive": _receipt_onedrive_step, "email": _receipt_email_step,
+                 "category": _receipt_category_step}
 
 
 def process_receipt_snap(snap_id, *, max_steps=12):
@@ -112004,7 +112585,8 @@ def process_receipt_snap(snap_id, *, max_steps=12):
                 log_line(f"[receipts] #{snap_id} {step} failed: {e}")
                 note_site_error("job", f"the receipt worker ({step})", e)
                 column = {"read": "read_error", "onedrive": "onedrive_error",
-                          "email": "email_error"}.get(step, "pl_error")
+                          "email": "email_error",
+                          "category": "pl_category_error"}.get(step, "pl_error")
                 _receipt_set(snap_id, **{column: redact_secrets(f"{type(e).__name__}: {e}")[:300],
                                          "next_try_at": (datetime.now(timezone.utc)
                                                          + timedelta(minutes=30)).isoformat()})
@@ -112041,10 +112623,11 @@ def receipts_due(conn, limit=40):
     rows += conn.execute(
         """SELECT * FROM receipt_snaps
             WHERE set_aside_at IS NULL AND pl_matched_at IS NOT NULL
-              AND onedrive_at IS NULL
+              AND (onedrive_at IS NULL
+                   OR (pl_categorised_at IS NULL AND COALESCE(pl_category_tries, 0) < ?))
               AND (claimed_at IS NULL OR claimed_at < ?)
               AND (next_try_at IS NULL OR next_try_at <= ?)
-            ORDER BY received_at, id""", (stale, now)).fetchall()
+            ORDER BY received_at, id""", (RECEIPT_CATEGORY_TRIES, stale, now)).fetchall()
     return [r["id"] for r in rows if receipt_next_step(conn, r, ctx=ctx)][:limit]
 
 
@@ -112099,10 +112682,22 @@ def run_receipt_bank_sync_job(conn):
     ok, counts = sync_pennylane_bank_lines(conn)
     if not ok:
         raise JobFailed(f"Pennylane would not give the bank lines: {counts}")
+    # The owner's list of categories, for the ones the house picks. A refusal
+    # is said and kept for the receipts page, never the job's: the receipts
+    # still match and file without it.
+    cats_said = ""
+    if receipts_categorise_on(conn):
+        cats_ok, cats = sync_pennylane_categories(conn)
+        conn.execute("INSERT INTO app_settings (key, value) VALUES ('receipts_categories_error', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                     ("" if cats_ok else redact_secrets(str(cats))[:300],))
+        conn.commit()
+        cats_said = (f"; {cats} categories" if cats_ok
+                     else f"; the categories were not read: {cats}")
     wake_receipt_worker()
     return (f"{counts['lines']} bank lines read, {counts['missing']} still want a receipt"
             + (f"; {counts['still_to_check']} still to ask Pennylane about"
-               if counts["still_to_check"] else ""))
+               if counts["still_to_check"] else "") + cats_said)
 
 
 def _bank_sync_in_background():
@@ -113396,6 +113991,7 @@ def receipt_setup(conn):
                   f"Bank lines last read {local_datetime_str(synced)}."
                   + ("" if receipts_auto_pennylane(conn) else
                      " Sending by itself is switched off below."))},
+        receipt_category_setup(conn),
     ]
 
 
@@ -113816,12 +114412,14 @@ def _receipt_row(conn, snap_id):
     row = conn.execute(
         """SELECT receipt_snaps.*, receipt_links.label AS link_label,
                   uploader.name AS uploaded_by_name, checker.name AS checked_by_name,
-                  chooser.name AS bank_chosen_by_name
+                  chooser.name AS bank_chosen_by_name,
+                  categoriser.name AS category_chosen_by_name
              FROM receipt_snaps
              LEFT JOIN receipt_links ON receipt_links.id = receipt_snaps.link_id
              LEFT JOIN users uploader ON uploader.id = receipt_snaps.uploaded_by_user_id
              LEFT JOIN users checker ON checker.id = receipt_snaps.checked_by_user_id
              LEFT JOIN users chooser ON chooser.id = receipt_snaps.bank_chosen_by_user_id
+             LEFT JOIN users categoriser ON categoriser.id = receipt_snaps.pl_category_by_user_id
             WHERE receipt_snaps.id = ?""", (snap_id,)).fetchone()
     if not row:
         conn.close()
@@ -113933,9 +114531,10 @@ def admin_receipt(snap_id):
         "SELECT flagged_at, tagged_at FROM receipt_mail_seen WHERE mailbox = ? "
         "AND message_id = ?", (row["mail_box"], row["mail_id"])).fetchone() \
         if row["mail_id"] else None
+    category = receipt_category_view(conn, row, bank)
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
-                           mail_seen=mail_seen,
+                           mail_seen=mail_seen, category=category,
                            next_id=next_id, reading=reading, parts=parts,
                            phone_note=receipt_phone_check_words(row),
                            is_pdf=row["filename"].lower().endswith(".pdf"),
@@ -114164,11 +114763,61 @@ def admin_receipt_retry(snap_id):
     _receipt_row(conn, snap_id)
     conn.execute(
         """UPDATE receipt_snaps SET pl_attempts = 0, pl_error = NULL, onedrive_error = NULL,
+                  pl_category_tries = 0, pl_category_error = NULL, pl_category_next_at = NULL,
                   next_try_at = NULL, claimed_at = NULL WHERE id = ?""", (snap_id,))
     conn.commit()
     conn.close()
     wake_receipt_worker()
     flash("Trying again now.", "success")
+    return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/<int:snap_id>/category", methods=["POST"])
+@owner_required
+def admin_receipt_category(snap_id):
+    """The owner's category for this receipt's bank line, sent to Pennylane.
+    It is the payee's from then on: their next payment copies it ahead of any
+    older one. Ticked, the same payee's other payments the house gave the
+    same category are changed with it, each the same way."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    if not (row["pl_matched_at"] and row["bank_txn_id"]):
+        conn.close()
+        flash("This receipt is not on a bank line in Pennylane, so there is no category to "
+              "give.", "error")
+        return _receipt_back(snap_id)
+    cat = conn.execute(
+        "SELECT * FROM pennylane_categories WHERE id = ? AND gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in'",
+        ((request.form.get("category_id") or "").strip(),)).fetchone()
+    if not cat:
+        conn.close()
+        flash("Choose one of the categories in the list. Nothing was changed.", "error")
+        return _receipt_back(snap_id)
+    others = receipt_category_siblings(conn, row) if request.form.get("others") else []
+    conn.close()
+    user = current_user()
+    who = user["id"] if user else None
+    label = " ".join(cat["label"].split())
+    ok, why = receipt_set_category(row, cat, who)
+    if not ok:
+        flash(f"Pennylane would not take “{label}”: {why}. Nothing was changed.", "error")
+        return _receipt_back(snap_id)
+    said = f"“{label}” is in Pennylane now, and is this payee's from here on."
+    if others:
+        done, skipped = 0, []
+        for o in others:
+            o_ok, o_why = receipt_set_category(o, cat, who)
+            if o_ok:
+                done += 1
+            else:
+                skipped.append((f"{o['vendor'] or 'a receipt'} of "
+                                f"{format_date_human(o['spent_on']) if o['spent_on'] else 'no date'}",
+                                str(o_why)[:200]))
+        message, kind = bulk_message("Changed", "other payment", done, skipped)
+        flash(f"{said} {message}", kind)
+    else:
+        flash(said, "success")
     return _receipt_back(snap_id)
 
 
@@ -114309,6 +114958,8 @@ def admin_receipts_settings():
             values[key] = RECEIPT_SETTING_DEFAULTS[key]
     values["receipts_auto_pennylane"] = "1" if f.get("receipts_auto_pennylane") else "0"
     values["receipts_mail_on"] = "1" if f.get("receipts_mail_on") else "0"
+    values["receipts_categorise"] = "1" if f.get("receipts_categorise") else "0"
+    values["receipts_category_report"] = "1" if f.get("receipts_category_report") else "0"
     boxes = [a.strip().lower() for a in re.split(r"[,;\s]+", f.get("receipts_mail_boxes") or "")
              if a.strip()]
     bad = [a for a in boxes if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a)]
@@ -141468,6 +142119,10 @@ AUTOMATION_JOBS = [
     # invoices are in Pennylane tagged and filed (9 Dec 2026).
     ("receipt_mail", "automation_receipt_mail_enabled", None, 3600,
      run_receipt_mail_job),
+    # Daily, in the morning (JOB_HOURS): the categories given since the last
+    # list, to accounts (11 Dec 2026).
+    ("receipt_category_report", "automation_receipt_category_report_enabled", None, 24 * 3600,
+     run_receipt_category_report_job),
     ("photo_mirror", "automation_photo_mirror_enabled", None, 3600,
      run_photo_mirror_job),
 ]
@@ -141508,6 +142163,8 @@ JOB_HOURS = {
     "house_calendar_reconcile": (2, 6),
     # Reading other people's websites, at an hour they are quietest.
     "whats_on_reader": (3, 6),
+    # The list of categories given, read with the morning's post.
+    "receipt_category_report": (7, 10),
 }
 
 
@@ -142067,6 +142724,12 @@ AUTOMATION_SWITCHES = [
              "photographed ones on their way to Pennylane. Leaves the app's own mail alone, "
              "and tags each email green once its invoice is in Pennylane. Nothing is sent. "
              "Off until it is ticked on the Receipts page."},
+    {"key": "automation_receipt_category_report_enabled", "job": "receipt_category_report",
+     "runs": ("run_receipt_category_report_job",), "group": "house", "reaches": ("you",),
+     "label": "Email accounts the categories given in Pennylane",
+     "what": "Each morning, the bank lines the house gave a category since the day before, "
+             "each with a button to change it. Nothing on a morning with nothing to list. "
+             "Switched off on the Receipts page too."},
     {"key": "automation_photo_mirror_enabled", "job": "photo_mirror",
      "runs": ("run_photo_mirror_job",), "group": "records", "reaches": (),
      "label": "Keep the house's own copy of the site's photographs",
