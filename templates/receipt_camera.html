@@ -55,8 +55,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
+{# Never apple-mobile-web-app-capable here (11 Dec 2026). Opened from the Home
+   Screen as an app, an iPhone asks for the camera every time and cannot be
+   told to remember (WebKit bug 215884); in Safari it is allowed once for the
+   site and stays allowed. The manifest says "browser" for the same reason. #}
 <meta name="apple-mobile-web-app-title" content="Receipts">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#2f3b2f">
@@ -238,10 +240,18 @@
   <p class="note" id="batch" role="status" aria-live="polite" hidden></p>
 
   <div class="note" id="home-hint" hidden>
-    <b>Keep this on your home screen</b>
-    Tap the Share button <span aria-hidden="true">(the square with an arrow)</span>, then
-    <em>Add to Home Screen</em>. Then it is one tap from the home screen, every time.
-    <br><button type="button" class="quiet-btn" id="home-hint-off">Not now</button>
+    <b>So it asks for the camera only once</b>
+    Tap <em>aA</em> beside the address <span aria-hidden="true">(on iOS 26, the &hellip; button)</span>,
+    then <em>Website Settings</em>, then <em>Camera</em>, and choose <em>Allow</em>.
+    To keep it on the Home Screen: Share, then <em>Add to Home Screen</em>, with
+    <em>Open as Web App</em> switched off.
+    <br><button type="button" class="quiet-btn" id="home-hint-off">Done</button>
+  </div>
+  <div class="note" id="app-hint" hidden>
+    <b>Opened from the Home Screen, an iPhone asks for the camera every time</b>
+    and cannot be told to remember. Open the link in Safari instead (it is in the email) and
+    allow the camera there once. To keep an icon, delete this one and add it again from
+    Safari with <em>Open as Web App</em> switched off.
   </div>
   <div class="note stopped" id="stopped" hidden>
     <b>This link has been switched off.</b>
@@ -1172,17 +1182,19 @@
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { poll(); pump(); } });
 
-  // --- on the home screen? If not, say how, once, on an iPhone ---
+  // --- an iPhone: how to allow the camera once, or, opened as an app from
+  // the Home Screen, why it keeps asking (see the head) ---
   var standalone = window.navigator.standalone === true ||
     (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
   var apple = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   var hintOff = false;
-  try { hintOff = localStorage.getItem("receipts-home-hint") === "off"; } catch (e) {}
-  if (apple && !standalone && !hintOff) document.getElementById("home-hint").hidden = false;
+  try { hintOff = localStorage.getItem("receipts-camera-hint") === "off"; } catch (e) {}
+  if (apple && standalone) document.getElementById("app-hint").hidden = false;
+  else if (apple && !hintOff) document.getElementById("home-hint").hidden = false;
   document.getElementById("home-hint-off").addEventListener("click", function () {
     document.getElementById("home-hint").hidden = true;
-    try { localStorage.setItem("receipts-home-hint", "off"); } catch (e) {}
+    try { localStorage.setItem("receipts-camera-hint", "off"); } catch (e) {}
   });
 
   // Anything left from last time goes now.

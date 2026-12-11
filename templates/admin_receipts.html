@@ -214,6 +214,18 @@
     <p class="upload-hint">Its photograph goes on that bank line, as the line's purchase invoice: the only way Pennylane
       keeps a paper on a line. Nothing goes to Pennylane without its bank line. Off, a match is offered on the receipt's
       page and waits for you to say so.</p>
+    <label class="checkbox-row" for="rs-categorise">
+      <input id="rs-categorise" type="checkbox" name="receipts_categorise" value="1" {{ 'checked' if settings.receipts_categorise == '1' }}>
+      Give each bank line a receipt goes on a category too
+    </label>
+    <p class="upload-hint">The payee's own, copied from their other payments in Pennylane; for a payee never given one,
+      one of your categories picked by what was bought. One already given in Pennylane is never changed.</p>
+    <label class="checkbox-row" for="rs-category-report">
+      <input id="rs-category-report" type="checkbox" name="receipts_category_report" value="1" {{ 'checked' if settings.receipts_category_report == '1' }}>
+      Each morning, email the categories given to the address above
+    </label>
+    <p class="upload-hint">Each with a button to change it. A change goes to Pennylane, and that payee's next payments get it.
+      Nothing is sent on a morning with nothing to list.</p>
 
     <h3 class="section-heading">Invoices that arrive by email</h3>
     <label class="checkbox-row" for="rs-mail-on">

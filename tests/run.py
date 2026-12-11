@@ -162,6 +162,7 @@ SUITES = [
     "test_receipt_photo_batch",
     "test_invoices_to_pay",
     "test_supplier_accounts_learned",
+    "test_receipt_categories",
     "test_reference_prefixes",
     "test_workshop_calendar",
     "test_photo_intake",

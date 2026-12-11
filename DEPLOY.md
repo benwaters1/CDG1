@@ -1120,8 +1120,9 @@ or several to a page). Each file can be up to fifteen megabytes.
   photograph is one paid request; a photograph of four receipts is five.
 - **Pennylane** (`PENNYLANE_API_TOKEN`), already set. The token has to be able
   to read bank transactions and write suppliers, supplier invoices and file
-  attachments. If the receipts page says Pennylane refused it with a 403, the
-  token is missing one of those: make a new one in Pennylane with them.
+  attachments -- and, to give each payment its category, read categories and
+  write transactions. If the receipts page says Pennylane refused it with a
+  403, the token is missing one of those: make a new one in Pennylane with them.
 - **OneDrive**: Microsoft Graph with the **Files.ReadWrite.All** application
   permission. Two ways:
   1. **Its own app registration (cleaner).** Register a second app exactly as

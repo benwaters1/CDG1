@@ -316,6 +316,11 @@ def one(vendor, day, total, tax=None, kind="till_receipt", box=None, **more):
 
 def cleanup():
     conn = db()
+    # The bills its invoices made go with them: one to pay, left behind, is an
+    # invoice overdue on the owner's home in every suite run after this one.
+    conn.execute("DELETE FROM expenses WHERE receipt_snap_id IN (SELECT id FROM receipt_snaps "
+                 "WHERE link_id IN (SELECT id FROM receipt_links WHERE label LIKE ?) "
+                 "OR uploaded_by_user_id IS NOT NULL)", (TAG + "%",))
     conn.execute("DELETE FROM receipt_snaps WHERE link_id IN (SELECT id FROM receipt_links "
                  "WHERE label LIKE ?) OR uploaded_by_user_id IS NOT NULL", (TAG + "%",))
     conn.execute("DELETE FROM receipt_links WHERE label LIKE ?", (TAG + "%",))
@@ -382,8 +387,16 @@ def run():
     man = json.loads(r.get_data(as_text=True)) if r.status_code == 200 else {}
     s.check("its home-screen icon opens this link and only this link, under its own name",
             man.get("start_url") == f"/r/{token}" and man.get("scope") == f"/r/{token}"
-            and man.get("short_name") == "Receipts" and man.get("display") == "standalone",
-            detail=str(man)[:200])
+            and man.get("short_name") == "Receipts", detail=str(man)[:200])
+    # Opened as an app from the Home Screen, an iPhone asks for the camera
+    # every time and cannot be told to remember (WebKit bug 215884): the page
+    # told people to do exactly that until 11 Dec 2026.
+    s.check("it never asks an iPhone to open it as an app, where the camera is asked for every time",
+            man.get("display") == "browser" and "apple-mobile-web-app-capable" not in page
+            and 'name="mobile-web-app-capable"' not in page, detail=str(man.get("display")))
+    s.check("and says how to allow the camera once, and why it asks when opened as an app",
+            "Website Settings" in page and "Open as Web App" in page
+            and 'id="app-hint"' in page and "asks for the camera every time" in page)
     r = anon.get("/r/not-a-real-link-at-all")
     s.check("a wrong link says so and nothing else", r.status_code == 404
             and "does not work" in r.get_data(as_text=True))

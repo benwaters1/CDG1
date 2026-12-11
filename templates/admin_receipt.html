@@ -136,6 +136,34 @@
           {% if snap.pl_account and snap.pl_sent_at %}<br>Filed under {{ snap.pl_account }}, where the accountant files this supplier's invoices.{% endif %}
           {% if snap.pl_error %}<br><strong>{{ snap.pl_error }}</strong>{% endif %}</span>
       </div>
+      {% if category %}
+      <div class="mail-health__row">
+        <span class="mini-status status-{{ 'confirmed' if category.words else ('overdue' if snap.pl_category_error else 'pending') }}">Category</span>
+        <span>{% if category.words %}{{ category.words }}{% if category.how %}: {{ category.how }}{% endif %}.
+          {% if category.better %}None of your categories fits it well: &ldquo;{{ category.better }}&rdquo; would, and is
+            noted for when the few new ones are made.{% endif %}
+          {% elif snap.pl_category_error %}None yet. {{ snap.pl_category_error }}
+          {% elif not category.on %}None: giving each payment a category is switched off on the Receipts page.
+          {% else %}None yet: it is given within a few minutes.{% endif %}
+          {% if category.options %}
+          <form method="post" action="{{ url_for('admin_receipt_category', snap_id=snap.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="field-label" for="rc-category">{{ 'Change it to' if category.words else 'Give it' }}</label>
+            <select id="rc-category" name="category_id">
+              {% for c in category.options %}<option value="{{ c.id }}"{{ ' selected' if c.id == snap.pl_category_id }}>{{ c.label }}</option>
+              {% endfor %}
+            </select>
+            {% if category.siblings %}
+            <label class="checkbox-row" for="rc-others">
+              <input id="rc-others" type="checkbox" name="others" value="1" checked>
+              And the {{ category.siblings|length }} other payment{{ 's' if category.siblings|length != 1 }} to {{ category.payee }} the house gave &ldquo;{{ snap.pl_category_label }}&rdquo;
+            </label>
+            {% endif %}
+            <button type="submit" class="btn-mini">Save in Pennylane</button>
+          </form>
+          {% endif %}</span>
+      </div>
+      {% endif %}
       <div class="mail-health__row">
         <span class="mini-status status-{{ 'confirmed' if snap.onedrive_at else ('overdue' if snap.onedrive_error else 'pending') }}">OneDrive</span>
         <span>{% if snap.onedrive_at and snap.onedrive_web_url %}<a href="{{ snap.onedrive_web_url }}" target="_blank" rel="noopener">{{ snap.onedrive_path }}</a>{% elif snap.onedrive_at %}{{ snap.onedrive_path }}{% elif snap.onedrive_error %}{{ snap.onedrive_error }}{% else %}Not filed yet.{% endif %}</span>
@@ -155,7 +183,7 @@
           {% if snap.pdf_filename %}<a href="{{ url_for('admin_receipt_photo', snap_id=snap.id, pdf=1) }}">The PDF</a>{% endif %}</span>
         {% endif %}
       </div>
-      {% if snap.pl_error or snap.onedrive_error %}
+      {% if snap.pl_error or snap.onedrive_error or snap.pl_category_error %}
       <form method="post" action="{{ url_for('admin_receipt_retry', snap_id=snap.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn-mini">Try again now</button>
