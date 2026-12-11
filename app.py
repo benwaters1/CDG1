@@ -112252,7 +112252,7 @@ def ask_receipt_category(ask, labels):
     def tidy(value):
         return " ".join(str(value or "").split())
 
-    better = tidy(parsed.get("better"))[:80] if parsed.get("fits") is False else ""
+    better = tidy(parsed.get("better"))[:160] if parsed.get("fits") is False else ""
     return {"category": tidy(parsed.get("category")), "why": tidy(parsed.get("why"))[:160],
             "better": better}
 
@@ -112310,7 +112310,9 @@ def receipt_category_picked(conn, snap, line, history=()):
     row = by_label.get(answer.get("category") or "")
     if not row:
         return {"error": answer.get("why") or "Claude named no category on the list"}
-    named = " ".join((answer.get("better") or "").split())[:80]
+    # Whole: a name in the list's style, French then English, runs past 80
+    # (the first two noted, 11 Dec 2026, were cut at "owner's c").
+    named = " ".join((answer.get("better") or "").split())[:160]
     same = next((name for name in better if name.casefold() == named.casefold()), None)
     return {"row": row, "why": answer.get("why"), "better": same or named}
 

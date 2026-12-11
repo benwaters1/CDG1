@@ -443,6 +443,17 @@ def run():
             s.check("a category the owner chooses is no longer a poor fit",
                     receipt_of_id(r["id"])["pl_category_suggest"] is None
                     and receipt_of_id(r["id"])["pl_category_how"] == "chosen")
+            # A long name, in the list's own style, is kept whole.
+            long_name = ("Dépenses personnelles / Compte courant d'associé - Personal expenses / "
+                         "owner's current account")
+            picker.better = long_name
+            given("99200086", day(2), -26.60, "Card transaction of 26.60 EUR issued by "
+                  "Zzsport Decathlon PAMIERS")
+            synced_now()
+            r = photographed(anon, token, ev, "Zzsport", day(2), 26.60)
+            s.check("a better name in the list's own style, French then English, is kept whole",
+                    r and r["pl_category_suggest"] == long_name,
+                    detail=str(r and r["pl_category_suggest"]))
             picker.better = ""
             picker.always = False
 
@@ -664,7 +675,7 @@ def run():
         ours = [x for x in ev.mail if "Categories given in Pennylane" in x["subject"]]
         body = ours[0]["body"] if ours else ""
         s.check("its subject says how many are a poor fit",
-                bool(ours) and ", 1 a poor fit" in ours[0]["subject"],
+                bool(ours) and ", 2 a poor fit" in ours[0]["subject"],
                 detail=ours[0]["subject"] if ours else said)
         poor_at = body.find("None of yours fits well")
         s.check("those first, each with the category that would fit",
