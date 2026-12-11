@@ -26,8 +26,18 @@ change it if need be". WHAT IS WORTH TESTING, and why:
   NEVER IN THE WAY. A refusal waits on its own clock: the receipt is filed on
   OneDrive regardless, and the category is tried again later.
 
-  THE MORNING LIST NAMES EACH ONE, ONCE, the picked ones first; the
-  accountant's and the owner's own are not on it, and a morning with nothing
+  MOVED ONCE IT IS MADE. A payment the house gave the nearest, or one the
+  owner noted a better category for, is looked at again when categories are
+  added to the list: moved to the one noted, by name, without asking; else
+  to one of the new ones only where it fits better. Never one changed in
+  Pennylane since, never the owner's own choice unless they noted one, and
+  each once for the categories made.
+
+  THE MORNING EMAIL TELLS WHAT WAS DONE, ONCE. The owner: "I need an email
+  summary of what's occurred each day to check and make sure things are in
+  the right spot". Each receipt put on a bank line, with the line and its
+  category; moves and poor fits first; what was set aside. A category the
+  owner chose themselves is not news to them, and a morning with nothing
   sends nothing.
 
   A CHANGE IS THE PAYEE'S FROM THEN ON, and can take the same payee's other
@@ -60,7 +70,17 @@ LIST = [
     {"id": int(WORKSHOPS), "label": "Ateliers - Workshops", "direction": "cash_in",
      "category_group": {"id": 77}},
 ]
-WORDS = {str(c["id"]): " ".join(c["label"].split()) for c in LIST}
+# Made later, by people: the house never makes one.
+GARDEN, VEHICLES, SPORT = "99300006", "99300007", "99300008"
+NEW = [
+    {"id": int(GARDEN), "label": "Jardin - Garden", "direction": "cash_out",
+     "category_group": {"id": 77}},
+    {"id": int(VEHICLES), "label": "Véhicules / Entretien - Vehicles & maintenance",
+     "direction": "cash_out", "category_group": {"id": 77}},
+    {"id": int(SPORT), "label": "Sport - Sport", "direction": "cash_out",
+     "category_group": {"id": 77}},
+]
+WORDS = {str(c["id"]): " ".join(c["label"].split()) for c in LIST + NEW}
 
 
 class BooksPennylane(FakePennylane):
@@ -110,9 +130,13 @@ class Picker:
 
     def __init__(self, answer=("Repas / Réception - Meals / hospitality", "a day pass")):
         self.answer, self.asked, self.always, self.better = answer, [], False, ""
+        self.by_shop = {}
 
     def __call__(self, ask, labels):
         self.asked.append((ask, list(labels)))
+        for shop, (category, why) in self.by_shop.items():
+            if f"Shop: {shop}\n" in ask:
+                return {"category": category, "why": why, "better": ""}
         if not self.answer:
             return {"error": "the model declined"}
         own = re.search(r"This payee's own earlier payments:\n- [^:\n]+: ([^\n(]+)", ask)
@@ -138,6 +162,19 @@ def receipt_of(vendor):
                        (vendor,)).fetchone()
     conn.close()
     return row
+
+
+def receipt_on(tid):
+    """The receipt on this bank line, set aside or not."""
+    conn = db()
+    row = conn.execute("SELECT * FROM receipt_snaps WHERE bank_txn_id = ? "
+                       "ORDER BY set_aside_at IS NOT NULL, id DESC LIMIT 1", (tid,)).fetchone()
+    conn.close()
+    return row
+
+
+def hours_ago(n):
+    return (m.datetime.now(m.timezone.utc) - m.timedelta(hours=n)).isoformat()
 
 
 def line_cats(tid):
@@ -664,61 +701,288 @@ def run():
         m.ask_receipt_category = saved_picker
 
     # ------------------------------------------------------------------
-    s.section("The morning list, to accounts")
+    s.section("Noted by the owner, and moved once it is made")
     ev = Everything()
     ev.pl = BooksPennylane()
-    with ev:
-        conn = db()
-        with m.app.test_request_context("/"):
-            said = m.run_receipt_category_report_job(conn)
-        conn.close()
-        ours = [x for x in ev.mail if "Categories given in Pennylane" in x["subject"]]
-        body = ours[0]["body"] if ours else ""
-        s.check("its subject says how many are a poor fit",
-                bool(ours) and ", 2 a poor fit" in ours[0]["subject"],
-                detail=ours[0]["subject"] if ours else said)
-        poor_at = body.find("None of yours fits well")
-        s.check("those first, each with the category that would fit",
-                0 <= poor_at < body.find("Picked by what was bought")
-                and "Would fit better: “Jardin - Garden”, not on your list" in body,
-                detail=body[:900])
-        s.check("one email, to the accounts address",
-                len(ours) == 1 and ours[0]["to"] == m.receipts_email_to(db()), detail=said)
-        picked_at = body.find("Shop: Zzbasicfit")
-        copied_at = body.find("Shop: Zzsupply")
-        s.check("each payment named, with its category and where it came from",
-                "Category: Repas / Réception - Meals / hospitality" in body
-                and "Why: Picked by the house: a day pass" in body
-                and "Category: Frais bancaires - Bank charges" in body, detail=body[:900])
-        s.check("the picked ones first: those are the ones worth a look",
-                0 <= picked_at < copied_at, detail=f"{picked_at} {copied_at}")
-        zz = receipt_of("Zzbasicfit")
-        with m.app.test_request_context("/"):
-            its = m.house_url_for("admin_receipt", snap_id=zz["id"], _external=True) if zz else "?"
-        s.check("each with a button to its page to change it",
-                "Change it:\n" + its in body.replace("\r\n", "\n"), detail=its)
-        s.check("drawn as one of the house's letters",
-                "Change it" in (ours[0].get("html") or "") if ours else False)
-        s.check("the accountant's own and the owner's own are not on it",
-                "Shop: Zzfournil" not in body and body.count("Shop: Zzautoroute") >= 1
-                and "chosen by" not in body, detail=body[:900])
-        conn = db()
-        with m.app.test_request_context("/"):
-            said = m.run_receipt_category_report_job(conn)
-        conn.close()
-        s.check("each is listed once: the next morning has nothing, and sends nothing",
-                len([x for x in ev.mail if "Categories given" in x["subject"]]) == 1
-                and "nothing was given a category" in said, detail=said)
-        setting("receipts_category_report", "0")
-        conn = db()
-        try:
+    picker = Picker()
+    m.ask_receipt_category = picker
+    try:
+        with ev:
+            never = receipt_of("Zzneverseen")
+            r = oc.post(f"/admin/receipts/{never['id']}/category-note",
+                        data={"better": "  Vehicles   and maintenance "}, follow_redirects=True)
+            s.check("the owner can name the category that would fit, in their own words",
+                    receipt_of_id(never["id"])["pl_category_suggest"] == "Vehicles and maintenance"
+                    and any("Noted: “Vehicles and maintenance”" in f for f in flashes(r)),
+                    detail=str(flashes(r)))
+            page = m.re.sub(r"\s+", " ", html.unescape(
+                oc.get(f"/admin/receipts/{never['id']}").get_data(as_text=True)))
+            s.check("its page says so, with the note there to change",
+                    "“Vehicles and maintenance” would" in page and 'name="better"' in page
+                    and "moves to it by itself" in page, detail=page[page.find("Category"):][:700])
+            pep = receipt_on("99200083")
+            oc.post(f"/admin/receipts/{pep['id']}/category-note", data={"better": "jardin - garden"})
+            pep = receipt_on("99200083")
+            s.check("a name noted before, spelt another way, is kept as first spelt -- on a "
+                    "payment the owner chose, too",
+                    pep["pl_category_suggest"] == "Jardin - Garden"
+                    and pep["pl_category_how"] == "chosen", detail=str(dict(pep)))
+            toll = receipt_on("99200002")
+            r = oc.post(f"/admin/receipts/{toll['id']}/category-note",
+                        data={"better": "logiciels - SOFTWARE"}, follow_redirects=True)
+            s.check("a name already on the list is not noted: it is there to be chosen",
+                    receipt_on("99200002")["pl_category_suggest"] is None
+                    and any("is on your list already" in f for f in flashes(r)),
+                    detail=str(flashes(r)))
+            oc.post(f"/admin/receipts/{toll['id']}/category-note", data={"better": "Péages - Tolls"})
+            noted = receipt_on("99200002")["pl_category_suggest"]
+            r = oc.post(f"/admin/receipts/{toll['id']}/category-note", data={"better": "  "},
+                        follow_redirects=True)
+            s.check("and sent empty, a note comes off",
+                    noted == "Péages - Tolls" and receipt_on("99200002")["pl_category_suggest"] is None
+                    and any("taken off" in f for f in flashes(r)), detail=f"{noted} {flashes(r)}")
+            conn = db()
+            bare = conn.execute("SELECT id FROM receipt_snaps WHERE bank_txn_id = '99200061'"
+                                ).fetchone()
+            conn.close()
+            r = oc.post(f"/admin/receipts/{bare['id']}/category-note",
+                        data={"better": "Anything"}, follow_redirects=True)
+            s.check("one with no category has nothing to note beside",
+                    any("no category yet" in f for f in flashes(r))
+                    and receipt_of_id(bare["id"])["pl_category_suggest"] is None,
+                    detail=str(flashes(r)))
+            conn = db()
+            panel = {p["name"]: p for p in m.receipt_setup(conn)}
+            conn.close()
+            said = panel["Categories"]["said"]
+            s.check("the owner's notes are counted with the house's",
+                    "“Jardin - Garden” (2)" in said and "“Vehicles and maintenance” (1)" in said,
+                    detail=said)
+
+            # Pennylane's lines as the house left them; the accountant has
+            # since given the Zzsupply line another.
+            conn = db()
+            for row in conn.execute(
+                    """SELECT bank_txn_id, pl_category_id, pl_category_label FROM receipt_snaps
+                        WHERE vendor LIKE 'Zz%' AND bank_txn_id IS NOT NULL
+                          AND pl_category_id IS NOT NULL AND set_aside_at IS NULL""").fetchall():
+                ev.pl.lines[row["bank_txn_id"]] = {"categories": [
+                    {"id": int(row["pl_category_id"]), "label": row["pl_category_label"],
+                     "weight": "1.0"}]}
+            conn.close()
+            ev.pl.lines["99200032"] = {"categories": [
+                {"id": int(TRANSPORT), "label": WORDS[TRANSPORT], "weight": "1.0"}]}
+            picker.by_shop = {"Zzbasicfit": ("Sport - Sport", "a gym day pass"),
+                              "Zzsupply": ("Sport - Sport", "never to be asked")}
+            ev.pl.categories = LIST + NEW
+            conn = db()
+            m.sync_pennylane_categories(conn)
+            seen = {r["id"]: r["first_seen_at"] for r in conn.execute(
+                "SELECT id, first_seen_at FROM pennylane_categories WHERE id LIKE '9930%'")}
+            conn.close()
+            s.check("a category added to the list is marked as new; one on it already is not",
+                    all(seen[c] and seen[c] > (seen[TRANSPORT] or "")
+                        for c in (GARDEN, VEHICLES, SPORT)), detail=str(seen))
+            calls = len(ev.pl.calls)
+            work()
+            s.check("not looked at again at once: new ones are made a few at a time",
+                    not [c for c in ev.pl.calls[calls:] if c[0] == "PUT"]
+                    and receipt_of("Zzbasicfit")["pl_category_rechecked_at"] is None)
+            conn = db()
+            conn.execute("UPDATE pennylane_categories SET first_seen_at = ? WHERE id IN (?,?,?)",
+                         (hours_ago(3), GARDEN, VEHICLES, SPORT))
+            conn.execute("UPDATE receipt_snaps SET pl_categorised_at = ? WHERE vendor LIKE 'Zz%' "
+                         "AND pl_categorised_at IS NOT NULL", (hours_ago(4),))
+            conn.commit()
+            conn.close()
+            asked = len(picker.asked)
+            for _n in range(2):
+                work()
+            new_asks = [q for q, _labels in picker.asked[asked:]]
+            pep84 = receipt_on("99200084")
+            s.check("one noted is moved to the category of that name once it is made",
+                    pep84["pl_category_id"] == GARDEN
+                    and pep84["pl_category_moved_from"] == WORDS[MEALS]
+                    and pep84["pl_category_suggest"] is None
+                    and ev.pl.put_on("99200084") == [[{"id": int(GARDEN), "weight": "1"}]],
+                    detail=f"{ev.pl.put_on('99200084')} {dict(pep84)}")
+            s.check("without asking Claude: the name says where it goes",
+                    not any("Shop: Zzpepiniere" in q for q in new_asks))
+            pep83 = receipt_on("99200083")
+            s.check("one the owner chose moves too, when they noted where it belongs",
+                    pep83["pl_category_id"] == GARDEN
+                    and pep83["pl_category_moved_from"] == WORDS[TRANSPORT], detail=str(dict(pep83)))
+            nev = receipt_of("Zzneverseen")
+            s.check("a name in the owner's own words finds the English side of the one made",
+                    nev["pl_category_id"] == VEHICLES and nev["pl_category_suggest"] is None
+                    and "Vehicles and maintenance" in (nev["pl_category_why"] or ""),
+                    detail=str(dict(nev)))
+            ask = next((q for q in new_asks if "Shop: Zzbasicfit" in q), "")
+            s.check("one with nothing noted is asked about again, shown what it has and what is new",
+                    "It was given “Repas / Réception - Meals / hospitality” before these "
+                    "categories were added to the list" in ask and "Sport - Sport" in ask,
+                    detail=ask)
+            bf = receipt_of("Zzbasicfit")
+            s.check("and moved where one of the new ones fits it better",
+                    bf["pl_category_id"] == SPORT and bf["pl_category_why"] == "a gym day pass"
+                    and bf["pl_category_moved_from"] == WORDS[MEALS] and bf["pl_category_moved_at"]
+                    and ev.pl.put_on("99200021") == [[{"id": int(SPORT), "weight": "1"}]],
+                    detail=str(dict(bf)))
+            act = receipt_on("99200082")
+            s.check("one that fits where it is stays there, looked at once",
+                    act["pl_category_id"] == MEALS and act["pl_category_rechecked_at"]
+                    and not ev.pl.put_on("99200082") and not act["pl_category_moved_at"],
+                    detail=str(dict(act)))
+            sup = receipt_on("99200032")
+            s.check("one changed in Pennylane since is left as it is there, and not asked about",
+                    sup["pl_category_id"] == BANK and not ev.pl.put_on("99200032")
+                    and sup["pl_category_rechecked_at"]
+                    and not any("Shop: Zzsupply" in q for q in new_asks), detail=str(dict(sup)))
+            s.check("the owner's own choice, with nothing noted, is never looked at",
+                    receipt_on("99200002")["pl_category_rechecked_at"] is None
+                    and not ev.pl.asked("GET", r"/transactions/99200002"))
+            s.check("nor the accountant's",
+                    receipt_on("99200011")["pl_category_rechecked_at"] is None
+                    and not ev.pl.asked("GET", r"/transactions/99200011"))
+            page = m.re.sub(r"\s+", " ", html.unescape(
+                oc.get(f"/admin/receipts/{bf['id']}").get_data(as_text=True)))
+            s.check("its page says what it was moved from",
+                    "Sport - Sport: picked by the house: a gym day pass; moved from “Repas / "
+                    "Réception - Meals / hospitality” once it was on your list" in page,
+                    detail=page[page.find("Category"):][:500])
+            calls = len(ev.pl.calls)
+            work()
+            s.check("each is looked at once for the categories made: nothing more is asked",
+                    not [c for c in ev.pl.calls[calls:] if "/transactions/" in c[1]],
+                    detail=str(ev.pl.calls[calls:]))
+    finally:
+        m.ask_receipt_category = saved_picker
+
+    # ------------------------------------------------------------------
+    s.section("Each morning, what was done, to accounts")
+    ev = Everything()
+    ev.pl = BooksPennylane()
+    picker = Picker()
+    m.ask_receipt_category = picker
+    try:
+        with ev:
+            conn = db()
+            conn.execute(
+                "INSERT INTO receipt_snaps (filename, sha256, received_at, vendor, set_aside_at, "
+                "set_aside_why) VALUES (?,?,?,?,?,?)",
+                ("zzold.jpg", TAG + "-zzold", hours_ago(80), "Zzoldaside", hours_ago(72),
+                 "came by email, and is not an invoice"))
+            conn.commit()
+            conn.close()
+            conn = db()
             with m.app.test_request_context("/"):
-                m.run_receipt_category_report_job(conn)
-            refused = False
-        except m.JobNotSetUp:
-            refused = True
-        conn.close()
-        s.check("switched off, it says so rather than sending", refused)
+                said = m.run_receipt_category_report_job(conn)
+            conn.close()
+            ours = [x for x in ev.mail if x["subject"].startswith("Receipts: ")]
+            body = ours[0]["body"].replace("\r\n", "\n") if ours else ""
+            subject = ours[0]["subject"] if ours else said
+            s.check("one email, to the accounts address",
+                    len(ours) == 1 and ours[0]["to"] == m.receipts_email_to(db()), detail=said)
+            s.check("its subject says what was done",
+                    all(w in subject for w in ("put on bank lines", "moved to a new category",
+                                               "a poor fit", "set aside")), detail=subject)
+            s.check("the first says it lists every receipt on a bank line so far",
+                    "This first one lists every receipt on a bank line so far" in body)
+            at = [body.find(h) for h in ("Moved to one of your new categories",
+                                         "None of your categories fits these well",
+                                         "Put on bank lines in Pennylane",
+                                         "Set aside: not sent to Pennylane")]
+            s.check("the moves first, then the poor fits, then each put on a bank line, then what "
+                    "was set aside", 0 <= at[0] < at[1] < at[2] < at[3], detail=str(at))
+            s.check("a move says what it was before",
+                    "Category: Sport - Sport" in body
+                    and "Was: “Repas / Réception - Meals / hospitality”" in body, detail=body[:1500])
+            s.check("a poor fit names the category that would fit",
+                    "Would fit better: “Dépenses personnelles / Compte courant d'associé" in body,
+                    detail=body[at[1]:][:900])
+            s.check("each with the bank line it went on, so a wrong match is seen as readily as a "
+                    "wrong category",
+                    f"Bank line: {m.format_date_human(day(3))}, Zzautoroute Asf VEDENE CEDEX, €12.34"
+                    in body and "Matched: Found by the house: the same amount, near the date" in body,
+                    detail=body[at[2]:][:900])
+            s.check("and the category, with whose it is: the owner's, the accountant's, the house's",
+                    "Why: Chosen by you" in body
+                    and "Why: Given in Pennylane, not by the house" in body
+                    and "Why: Picked by the house" in body, detail=body[at[2]:][:1500])
+            zz = receipt_of("Zzbasicfit")
+            with m.app.test_request_context("/"):
+                its = m.house_url_for("admin_receipt", snap_id=zz["id"], _external=True)
+            s.check("each with a button to its page", "Open it:\n" + its in body, detail=its)
+            s.check("drawn as one of the house's letters", "Open it" in (ours[0].get("html") or ""))
+            s.check("what was set aside is listed, and why",
+                    "Receipt: Zzwaitedlist" in body and "Receipt: Zzrefusedline" in body,
+                    detail=body[at[3]:][:600])
+            s.check("but the first does not list every email set aside since the reader began",
+                    "Zzoldaside" not in body)
+            s.check("and it ends with how many bank lines still want a receipt",
+                    "still want a receipt" in body or "still wants a receipt" in body,
+                    detail=body[-500:])
+            conn = db()
+            with m.app.test_request_context("/"):
+                said = m.run_receipt_category_report_job(conn)
+            conn.close()
+            s.check("each is told of once: the next morning has nothing, and sends nothing",
+                    len([x for x in ev.mail if x["subject"].startswith("Receipts: ")]) == 1
+                    and "nothing was done" in said, detail=said)
+            act = receipt_on("99200082")
+            oc.post(f"/admin/receipts/{act['id']}/category", data={"category_id": TRANSPORT})
+            conn = db()
+            with m.app.test_request_context("/"):
+                said = m.run_receipt_category_report_job(conn)
+            conn.close()
+            s.check("a category the owner chooses on one already told of is not news to them",
+                    receipt_on("99200082")["pl_category_how"] == "chosen"
+                    and "nothing was done" in said, detail=said)
+            given("99200095", day(1), -7.70, "Card transaction of 7.70 EUR issued by "
+                  "Zzfournil LES CABANNES")
+            synced_now()
+            photographed(anon, token, ev, "Zzfournil", day(1), 7.70)
+            conn = db()
+            with m.app.test_request_context("/"):
+                said = m.run_receipt_category_report_job(conn)
+            conn.close()
+            ours = [x for x in ev.mail if x["subject"].startswith("Receipts: ")]
+            body2 = ours[-1]["body"] if len(ours) == 2 else ""
+            s.check("the next tells only what was done since: the one receipt put on its line",
+                    len(ours) == 2 and ours[-1]["subject"] == "Receipts: 1 put on a bank line"
+                    and body2.count("Shop: ") == 1 and "Shop: Zzfournil" in body2
+                    and "first one" not in body2, detail=f"{said} {body2[:600]}")
+            with m.app.test_request_context("/"):
+                conn = db()
+                row = conn.execute(
+                    "SELECT s.*, t.txn_date AS line_date, t.label AS line_label, "
+                    "t.amount AS line_amount, t.currency AS line_currency, "
+                    "t.currency_amount AS line_currency_amount FROM receipt_snaps s "
+                    "JOIN pennylane_transactions t ON t.id = s.bank_txn_id "
+                    "WHERE s.bank_txn_id = '99200095'").fetchone()
+                _s, words = m.receipt_daily_report(conn, [row], missing=10, missing_was=12)
+                conn.close()
+            s.check("and says how the bank lines wanting a receipt have gone down",
+                    "10 bank lines in Pennylane still want a receipt, 2 fewer than at the last "
+                    "of these" in words, detail=words[-400:])
+            row = {"line_amount": -18.50, "total": 18.20, "currency": "EUR",
+                   "line_currency": "EUR", "line_currency_amount": None}
+            s.check("a receipt and its bank line that disagree on the amount are said to",
+                    m.receipt_line_differs(row) == "the receipt says €18.20, the bank €18.50"
+                    and m.receipt_line_differs(dict(row, total=18.50)) == "",
+                    detail=m.receipt_line_differs(row))
+            setting("receipts_category_report", "0")
+            conn = db()
+            try:
+                with m.app.test_request_context("/"):
+                    m.run_receipt_category_report_job(conn)
+                refused = False
+            except m.JobNotSetUp:
+                refused = True
+            conn.close()
+            s.check("switched off, it says so rather than sending", refused)
+    finally:
+        m.ask_receipt_category = saved_picker
 
     # ------------------------------------------------------------------
     s.section("The switches")

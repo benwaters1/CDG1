@@ -163,6 +163,7 @@ SUITES = [
     "test_invoices_to_pay",
     "test_supplier_accounts_learned",
     "test_receipt_categories",
+    "test_receipts_missing_by_shop",
     "test_reference_prefixes",
     "test_workshop_calendar",
     "test_photo_intake",

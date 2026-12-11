@@ -218,14 +218,16 @@
       <input id="rs-categorise" type="checkbox" name="receipts_categorise" value="1" {{ 'checked' if settings.receipts_categorise == '1' }}>
       Give each bank line a receipt goes on a category too
     </label>
-    <p class="upload-hint">The payee's own, copied from their other payments in Pennylane; for a payee never given one,
-      one of your categories picked by what was bought. One already given in Pennylane is never changed.</p>
+    <p class="upload-hint">Picked by what was bought, with the payee's other payments in Pennylane as the strongest hint.
+      One already given in Pennylane is never changed. When a category is added to your list, the payments given the
+      nearest before it are looked at again, and moved to it where it fits better.</p>
     <label class="checkbox-row" for="rs-category-report">
       <input id="rs-category-report" type="checkbox" name="receipts_category_report" value="1" {{ 'checked' if settings.receipts_category_report == '1' }}>
-      Each morning, email the categories given to the address above
+      Each morning, email what was done with receipts to the address above
     </label>
-    <p class="upload-hint">Each with a button to change it. A change goes to Pennylane, and that payee's next payments get it.
-      Nothing is sent on a morning with nothing to list.</p>
+    <p class="upload-hint">Each receipt put on a bank line, with the line and the category it was given, so a wrong one is
+      seen; categories moved to new ones; and what was set aside, and why. Each with a button to its page to change it.
+      Nothing is sent on a morning with nothing to tell.</p>
 
     <h3 class="section-heading">Invoices that arrive by email</h3>
     <label class="checkbox-row" for="rs-mail-on">

@@ -10,12 +10,37 @@
   waiting to be. The backlog as the bank sees it: each line's date and amount is what to look for in the pile.
   {% if synced %}Read from Pennylane {{ local_datetime_str(synced) }}.{% else %}The bank lines have not been read yet.{% endif %}</p>
 
+<div class="page-tabs" role="tablist" aria-label="How the bank lines are listed">
+  <a class="page-tab" role="tab" href="{{ each_url }}" aria-selected="{{ 'false' if by_shop else 'true' }}">Each line</a>
+  <a class="page-tab" role="tab" href="{{ shops_url }}" aria-selected="{{ 'true' if by_shop else 'false' }}">By shop</a>
+</div>
+{% if by_shop %}<p class="upload-hint">Each shop or person the bank paid, with how many of their payments still want a
+  receipt: one statement, or one sitting with their invoices, can clear a whole row.</p>{% endif %}
+
 {% include "_list_toolbar.html" %}
 {% if not rows %}
 <div class="empty-state">
   {% if lv.filtered %}No bank line matches that. <a href="{{ url_for('admin_receipts_missing') }}">Show all {{ lv.total }}</a>
   {% elif synced %}Every bank line that wants a receipt has one.
   {% else %}Read the bank lines on the Receipts page first.{% endif %}
+</div>
+{% elif by_shop %}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead><tr><th scope="col">Paid to</th><th scope="col" class="num">Lines</th><th scope="col" class="num">Total</th>
+      <th scope="col">Dates</th><th scope="col"><span class="visually-hidden">Its lines</span></th></tr></thead>
+    <tbody>
+      {% for g in shops %}
+      <tr>
+        <th scope="row">{{ g.name }}</th>
+        <td class="num">{{ g.n }}</td>
+        <td class="num">{{ g.total|money }}</td>
+        <td>{% if g.first == g.last %}{{ g.first|date_short }}{% else %}{{ g.first|date_short }} – {{ g.last|date_short }}{% endif %}</td>
+        <td>{% if g.url %}<a href="{{ g.url }}">Its lines</a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </div>
 {% else %}
 <div class="table-wrap">
