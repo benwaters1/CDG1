@@ -315,6 +315,36 @@ def run():
     s.check("a plain-text email is drawn too",
             "Montant : 89,90" in pdf_text(m.email_to_pdf({"subject": "Facture"},
                                                           text="Bonjour,\n\nMontant : 89,90 €")))
+    # A table can break between its rows but never inside one, and one email
+    # on 11 Dec had a layout cell taller than a page: the PDF would not draw,
+    # and the inbox reader stopped on that email every hour.
+    terms = " ".join(f"Clause {i} of the terms, which go on and on." for i in range(400))
+    tall = "".join(f"<tr><td>Item {i}</td><td>{terms if i == 3 else 'Total 12,00 EUR'}</td></tr>"
+                   for i in range(6))
+    try:
+        pdf = m.email_to_pdf({"from": "x@example.invalid", "subject": "Conditions"},
+                             html=f"<table>{tall}</table>")
+        lines = pdf_text(pdf).splitlines()
+        flat = " ".join(" ".join(lines).split())
+    except Exception as e:
+        lines, flat = [], f"{type(e).__name__}: {str(e)[:200]}"
+    s.check("an email with a table cell taller than a page is still drawn, every word kept",
+            "Clause 0 of the terms" in flat and "Clause 399 of the terms" in flat,
+            detail=flat[:200])
+    # On one line, as a row puts them: laid out one after the other they
+    # would read the same once the lines are run together.
+    s.check("and the rows either side of it stay rows, each figure beside its label",
+            all(any(f"Item {i}" in ln and "Total 12,00 EUR" in ln for ln in lines) for i in (2, 5)),
+            detail=" | ".join(ln for ln in lines if "Item" in ln)[:200])
+    try:
+        flat = " ".join(pdf_text(m.email_to_pdf(
+            {"from": "x@example.invalid", "subject": "To everyone",
+             "to": ", ".join(f"guest{i}@example.invalid" for i in range(900))},
+            text="Facture 12,00 €")).split())
+    except Exception as e:
+        flat = f"{type(e).__name__}: {str(e)[:200]}"
+    s.check("and so is one sent to more people than fit on a page",
+            "guest899@example.invalid" in flat and "Facture 12,00" in flat, detail=flat[:200])
 
     # ------------------------------------------------------------------
     s.section("Reading an inbox")
@@ -544,6 +574,45 @@ def run():
             and seen("m-after") is not None and seen("m-after")["outcome"] == "read",
             detail=str(dict(seen("m-flaky"))))
     g.fail_message.clear()
+
+    s.section("An email the reader trips on")
+    g.add(BOX, "m-trips", "Facture FA-122", "compta@bricomarche.example.invalid",
+          text="Facture 14,00 €", when="2026-12-03T09:00:00Z")
+    g.add(BOX, "m-past-it", "Facture FA-123", "compta@bricomarche.example.invalid",
+          text="Facture 15,00 €", when="2026-12-03T10:00:00Z")
+    real_draw, real_note, noted = m.email_to_pdf, m.note_site_error, []
+
+    def trips(meta, html=None, text=None):
+        if "FA-122" in (meta.get("subject") or ""):
+            raise RuntimeError("drawn too tall for a page")
+        return real_draw(meta, html=html, text=text)
+    m.email_to_pdf = trips
+    m.note_site_error = lambda kind, place, exc: noted.append((place, str(exc)))
+    first = None
+    try:
+        for i in range(3):
+            with Inboxes(g, sorter):
+                try:
+                    run_job()
+                except Exception:
+                    pass
+            if i == 0:
+                first = seen("m-trips")
+    finally:
+        m.email_to_pdf, m.note_site_error = real_draw, real_note
+    s.check("an email the reader trips on is tried again next time, like one Microsoft would not give",
+            first is not None and first["outcome"] == "failed" and first["tries"] == 1
+            and "drawn too tall" in (first["error"] or ""),
+            detail=str(dict(first)) if first else "never written down")
+    later = seen("m-trips")
+    s.check("and after three tries it is written down as not read, and the inbox read on past it",
+            later is not None and later["error"] is None
+            and "not read after 3 tries" in (later["why"] or "")
+            and "drawn too tall" in (later["why"] or "")
+            and seen("m-past-it") is not None and seen("m-past-it")["outcome"] == "read",
+            detail=str(dict(later)) if later else "never written down")
+    s.check("and each time it is written on Site errors, so the fault is seen",
+            len(noted) == 3 and all("drawn too tall" in e for _p, e in noted), detail=str(noted))
 
     # ------------------------------------------------------------------
     s.section("Tagged green only when it is in Pennylane, then filed")

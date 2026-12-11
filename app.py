@@ -111954,6 +111954,35 @@ def email_to_pdf(meta, html=None, text=None):
 
     buf = io.BytesIO()
     width = A4[0] - 36 * mm
+    # The page inside its margins and the frame's own padding.
+    frame_h = A4[1] - 32 * mm - 12
+
+    def table_of(rows, widths, style):
+        """Rows as a table, except a row taller than a page. A table breaks
+        between rows, never inside one, so a row too tall for any page stops
+        the whole PDF (reportlab's LayoutError). On 11 Dec one email's layout
+        table did, and the inbox reader stopped on it every hour. Such a row
+        is laid out as its cells' paragraphs, one after another, which break
+        across pages like any other words."""
+        out, run = [], []
+
+        def close():
+            if run:
+                t = Table(list(run), colWidths=widths)
+                t.setStyle(TableStyle(style))
+                out.append(t)
+                run.clear()
+        for row in rows:
+            # A cell's words have its width less 6 points each side.
+            tall = max(p.wrap(w - 12, frame_h * 8)[1] for p, w in zip(row, widths))
+            if tall + 6 < frame_h - 12:
+                run.append(row)
+            else:
+                close()
+                out.extend(p for p in row if p.getPlainText().strip())
+        close()
+        return out
+
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
                             topMargin=16 * mm, bottomMargin=16 * mm,
                             title=_pdf_safe(meta.get("subject") or "Email"),
@@ -111961,13 +111990,14 @@ def email_to_pdf(meta, html=None, text=None):
     rows = [(k, meta.get(key)) for k, key in (("From", "from"), ("To", "to"), ("Date", "date"),
                                                ("Subject", "subject"),
                                                ("Received in", "mailbox"))]
-    box = Table([[para(k, label), para(xml_escape(str(v or "—")), small)] for k, v in rows],
-                colWidths=[28 * mm, width - 28 * mm])
-    box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f1efe9")),
-                             ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                             ("TOPPADDING", (0, 0), (-1, -1), 3),
-                             ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
-    story = [box, Spacer(1, 8 * mm)]
+    story = table_of([[para(k, label), para(xml_escape(str(v or "—")), small)]
+                      for k, v in rows],
+                     [28 * mm, width - 28 * mm],
+                     [("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f1efe9")),
+                      ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                      ("TOPPADDING", (0, 0), (-1, -1), 3),
+                      ("BOTTOMPADDING", (0, 0), (-1, -1), 3)])
+    story.append(Spacer(1, 8 * mm))
     if html and html.strip():
         blocks = email_blocks(html[:EMAIL_PDF_MAX_CHARS])
     else:
@@ -111986,14 +112016,14 @@ def email_to_pdf(meta, html=None, text=None):
                           default=0)
             weights.append(min(max(longest, 4), 40))
         widths = [width * w / sum(weights) for w in weights]
-        grid = Table([[para(r[i] if i < len(r) else "", small) for i in range(ncols)]
-                      for r in cells], colWidths=widths, repeatRows=0)
-        grid.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
-                                  ("LINEBELOW", (0, 0), (-1, -1), 0.25,
-                                   colors.HexColor("#d9d4c7")),
-                                  ("TOPPADDING", (0, 0), (-1, -1), 2),
-                                  ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
-        story.extend([grid, Spacer(1, 3 * mm)])
+        story.extend(table_of([[para(r[i] if i < len(r) else "", small) for i in range(ncols)]
+                               for r in cells], widths,
+                              [("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LINEBELOW", (0, 0), (-1, -1), 0.25,
+                                colors.HexColor("#d9d4c7")),
+                               ("TOPPADDING", (0, 0), (-1, -1), 2),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+        story.append(Spacer(1, 3 * mm))
     if not blocks:
         story.append(para("(The email has no words in it.)", body))
     doc.build(story)
@@ -112453,7 +112483,16 @@ def receipt_mail_read_box(token, mailbox, since):
                 break
             if msg["id"] in seen:
                 continue
-            outcome, why, documents, error = receipt_mail_one(token, mailbox, msg)
+            try:
+                outcome, why, documents, error = receipt_mail_one(token, mailbox, msg)
+            except Exception as e:
+                # Something in the house broke on this one email. It is tried
+                # again like one Microsoft would not give, and passed after
+                # three, so one email never holds back every one after it: on
+                # 11 Dec a layout fault in one stopped the reader for good.
+                note_site_error("job", "reading one email for invoices", e)
+                outcome, why, documents = None, None, 0
+                error = f"{type(e).__name__}: {str(e)[:300]}"
             conn = get_db()
             if error:
                 prior = conn.execute(
