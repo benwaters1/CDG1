@@ -85362,6 +85362,7 @@ _NOT_PROSE = re.compile(
         | (?:https?://|www\.)\S+         # a link
         | [+(]?[\d][\d\s()+.–-]{6,} # a telephone number
         | [A-Z]{2}-\d+                   # a booking reference
+        | [A-Z]{3}\s[€£$¥]               # a currency in a menu: "EUR €"
         )$""", re.X)
 
 # Proper nouns, which are the same in every language. Kept as a list rather
@@ -85371,6 +85372,11 @@ DO_NOT_TRANSLATE = {
     "Château de Gudanes", "Chateau de Gudanes", "Gudanes", "La Table",
     "Château-Verdun", "Ariège", "Les Cabannes", "Ax-les-Thermes",
     "Monuments Historiques", "Château Ateliers",
+    # On their own as words, now that one word is enough to be filed (see
+    # worth_translating): the masthead's "Château" would come back from the
+    # Spanish job as "Castillo", and a card's or a network's name is its name.
+    "Château", "Visa", "Mastercard", "Amex", "American Express",
+    "Instagram", "Facebook", "Pinterest",
 }
 
 _WORDS = re.compile(r"[A-Za-zÀ-ɏ][A-Za-zÀ-ɏ'’-]*")
@@ -85379,15 +85385,33 @@ _WORDS = re.compile(r"[A-Za-zÀ-ɏ][A-Za-zÀ-ɏ'’-]*")
 def worth_translating(key):
     """Whether a sentence off a page is worth asking anybody to translate.
 
-    Two words or more, not an address or a code, and not a proper noun. The
-    bar is deliberately low: a miss here costs one wasted row, and being too
-    strict costs a sentence a guest reads in the wrong language.
+    Words, not an address or a code, not a proper noun, and not a short date
+    that localise_figures writes itself. The bar is deliberately low: a miss
+    here costs one wasted row, and being too strict costs a sentence a guest
+    reads in the wrong language.
+
+    ONE WORD IS ENOUGH (11 Dec 2026). This asked for two words or more, so a
+    label that is a single word was never filed, and so never translated. On
+    /fr/book and /es/book the room cards said "Sleeps 2", "Size", "Beds",
+    "Bathroom" and "Breakfast" in English, and the booking form "Total",
+    "Telephone", "Postcode", "Cancellation" and every country in both its
+    lists. Nothing errored: the pages were French around English labels. A
+    single word now counts when it has three letters or more, so "70 m²" and
+    "10°C" are still never sent. A name on its own ("Bruce", under a review)
+    is filed too; the model leaves it alone under rule 2, which files it as
+    'skip' once and never again.
     """
     if not key or len(key) < 3 or len(key) > 2000:
         return False
     if key in DO_NOT_TRANSLATE or _NOT_PROSE.match(key):
         return False
-    return len(_WORDS.findall(key)) >= 2
+    words = _WORDS.findall(key)
+    if words and all(w in _DATE_WORDS for w in words) and localise_figures(key, "fr") != key:
+        # A date, which localise_figures writes in each language by rule: "16–18
+        # July 2027", "Fri 11", "Dec". Filed, every night of the year would be
+        # one more row for the model, and its answer could differ from the rule's.
+        return False
+    return len(words) >= 2 or (len(words) == 1 and len(words[0]) >= 3)
 
 
 @app.teardown_request
@@ -85522,11 +85546,32 @@ _EN_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturda
 FIGURE_WORDS = {
     "fr": {"months": ("janvier", "février", "mars", "avril", "mai", "juin", "juillet",
                       "août", "septembre", "octobre", "novembre", "décembre"),
-           "days": ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")},
+           "days": ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"),
+           "months_short": ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.",
+                            "août", "sept.", "oct.", "nov.", "déc."),
+           "days_short": ("lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim.")},
     "es": {"months": ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
                       "agosto", "septiembre", "octubre", "noviembre", "diciembre"),
-           "days": ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")},
+           "days": ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"),
+           "months_short": ("ene", "feb", "mar", "abr", "may", "jun", "jul",
+                            "ago", "sept", "oct", "nov", "dic"),
+           "days_short": ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")},
 }
+# SHORT DATES, A WHOLE TEXT NODE (11 Dec 2026). The forecast on /book prints
+# each night as "Fri 11" with " Dec" in a span of its own, and other lines
+# print "Fri 11 Dec": strftime's %a and %b, which _FIG_DATE does not read. They
+# were never translated, because a label of one word was never filed. Filing
+# them would have sent the model a row for every night of the year, so they are
+# written here instead, as the full dates are, and worth_translating leaves any
+# text this matches to localise_figures. Only when it is the whole of a text
+# node: "May" inside a sentence is the sentence's business.
+_EN_WEEKDAYS_SHORT = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_EN_MONTHS_SHORT = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_FIG_SHORT = re.compile(
+    r"^(?:(" + "|".join(_EN_WEEKDAYS_SHORT) + r")(?: (\d{1,2}))?(?: (" + "|".join(_EN_MONTHS_SHORT) + r"))?"
+    r"|(?:(\d{1,2}) )?(" + "|".join(_EN_MONTHS_SHORT) + r"))$")
+# The words a date is made of, for worth_translating to know one when it sees it.
+_DATE_WORDS = frozenset(_EN_MONTHS + _EN_WEEKDAYS + _EN_MONTHS_SHORT + _EN_WEEKDAYS_SHORT)
 _FIG_MONTH = "|".join(_EN_MONTHS)
 _FIG_DATE = re.compile(
     r"\b(?:(" + "|".join(_EN_WEEKDAYS) + r"),?\s+)?(\d{1,2})(\s*[–—-]\s*\d{1,2})?\s+("
@@ -85540,6 +85585,19 @@ def localise_figures(text, lang):
     words = FIGURE_WORDS.get(lang)
     if not words or not text:
         return text
+
+    short = _FIG_SHORT.match(" ".join(text.split())) if len(text) < 40 else None
+    if short:
+        weekday, day, mon, day_alone, mon_alone = short.groups()
+        day, mon = day or day_alone, mon or mon_alone
+        bits = [words["days_short"][_EN_WEEKDAYS_SHORT.index(weekday)]] if weekday else []
+        if day:
+            bits.append("1er" if lang == "fr" and day == "1" else day)
+        if mon:
+            bits.append(words["months_short"][_EN_MONTHS_SHORT.index(mon)])
+        # The spaces around it are the template's, as translate_page keeps them:
+        # " Dec" is the month's own span after "Fri 11".
+        return text[:len(text) - len(text.lstrip())] + " ".join(bits) + text[len(text.rstrip()):]
 
     def month(name):
         return words["months"][_EN_MONTHS.index(name)]
@@ -132660,7 +132718,19 @@ TRANSLATION_SYSTEM = (
     "one a session ('seance', 'sesion'). 'The full chateau experience' is "
     "'l'experience complete du chateau' in French and 'la experiencia "
     "completa del castillo' in Spanish, and belongs to the retreats only. "
-    "Write the accents the target language uses."
+    "Write the accents the target language uses.\n"
+    # 11 Dec 2026: one word is now enough to be filed (worth_translating), so
+    # the model is sent labels with nothing around them to say what they are.
+    "8. A line may be one word or a short label: a table heading, a button, a "
+    "field on the booking form, an entry in a list of countries. Translate it "
+    "as that label reads on a hotel's booking pages ('Size', 'Beds', "
+    "'Breakfast', 'Total', 'Postcode', 'Apply'). 'Sleeps 2' is how many people "
+    "a room is for: 'Pour 2 personnes' in French, 'Para 2 personas' in Spanish. "
+    "A country is written as the target language names it (Germany: Allemagne, "
+    "Alemania), with any dialling code after it kept exactly; countries are not "
+    "the place names of rule 2, which are the house's own towns and valleys. A "
+    "line that is only a person's name, such as the name under a guest's "
+    "review, is a proper noun under rule 2."
 )
 
 
