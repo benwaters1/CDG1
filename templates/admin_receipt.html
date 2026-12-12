@@ -13,14 +13,15 @@
   <span class="mini-status status-{{ 'overdue' if snap.stage in ('needs_you', 'choose', 'no_line') else ('confirmed' if snap.stage in ('in_pennylane', 'sent_no_line') else 'pending') }}">{{ snap.stage_words }}</span>
   {% if snap.source == 'mail' %}Came by email to {{ snap.mail_box }} {{ local_datetime_str(snap.received_at) }}.
   {% elif snap.source == 'scanner' %}Scanned at the house {{ local_datetime_str(snap.received_at) }}.
-  {% else %}Photographed {{ local_datetime_str(snap.received_at) }}{% if snap.link_label %} on {{ snap.link_label }}{% endif %}{% if snap.uploaded_by_name %} by {{ snap.uploaded_by_name }}{% endif %}.{% endif %}
+  {% else %}Photographed {{ local_datetime_str(snap.received_at) }}{% if snap.link_label %} on {{ snap.link_label }}{% endif %}{% if snap.uploaded_by_name %} by {{ snap.uploaded_by_name }}{% endif %}{% if (snap.photo_parts or 0) > 1 %}, one long receipt in {{ snap.photo_parts }} parts{% endif %}.{% endif %}
   {% if phone_note %}{{ phone_note }}{% endif %}
 </p>
 
 <div class="receipt-split">
   <div>
     <a href="{{ url_for('admin_receipt_photo', snap_id=snap.id) }}" target="_blank" rel="noopener" class="receipt-photo">
-      {% if is_pdf and pdf_preview %}<img src="{{ url_for('admin_receipt_photo', snap_id=snap.id, preview=1) }}" alt="The first page of this receipt's PDF">
+      {% if is_pdf and pdf_preview and (snap.photo_parts or 0) > 1 %}{% for n in range(1, snap.photo_parts + 1) %}<img src="{{ url_for('admin_receipt_photo', snap_id=snap.id, preview=1, page=n) }}" alt="Part {{ n }} of {{ snap.photo_parts }} of this receipt" class="receipt-part">{% endfor %}
+      {% elif is_pdf and pdf_preview %}<img src="{{ url_for('admin_receipt_photo', snap_id=snap.id, preview=1) }}" alt="The first page of this receipt's PDF">
       {% elif is_pdf %}<span class="btn-ghost">Open the PDF it arrived as</span>
       {% else %}<img src="{{ url_for('admin_receipt_photo', snap_id=snap.id) }}" alt="The photograph of this receipt">{% endif %}
     </a>
@@ -318,6 +319,10 @@
 <style>
   .receipt-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; align-items: start; }
   .receipt-photo img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line, #ddd); }
+  /* A long receipt in parts: one strip of paper, top to bottom. */
+  .receipt-photo img.receipt-part { display: block; border-radius: 0; margin-bottom: -1px; }
+  .receipt-photo img.receipt-part:first-child { border-radius: 8px 8px 0 0; }
+  .receipt-photo img.receipt-part:last-child { border-radius: 0 0 8px 8px; margin-bottom: 0; }
   @media (max-width: 760px) { .receipt-split { grid-template-columns: minmax(0, 1fr); } }
   .rc-parts { margin-top: 8px; }
   .rc-parts__row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }

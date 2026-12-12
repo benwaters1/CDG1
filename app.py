@@ -9674,6 +9674,9 @@ def init_db():
         # amounts in the receipt's currency adding up to its total.
         ("receipt_snaps_pl_category_split",
          "ALTER TABLE receipt_snaps ADD COLUMN pl_category_split TEXT"),
+        # One long receipt photographed a piece at a time (12 Dec 2026): how
+        # many photographs it was, joined into one PDF a page each, top first.
+        ("receipt_snaps_photo_parts", "ALTER TABLE receipt_snaps ADD COLUMN photo_parts INTEGER"),
         # Sent to Pennylane before its bank line (a bill), and still to match.
         ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
         ("receipt_snaps_pl_paid_checked",
@@ -109169,7 +109172,7 @@ RECEIPT_SYSTEM = (
 _LAST_RECEIPT_READ = threading.local()
 
 
-def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None):
+def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None, parts=None):
     """What a scanned receipt appears to say. A dict, or None.
 
     PROPOSES. Nothing here is written anywhere a person has not looked at,
@@ -109182,6 +109185,9 @@ def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None):
 
     `recheck` is what did not add up in a first reading (receipt_reading_
     doubts): it is named to the reader, which reads again, harder.
+
+    `parts` is how many photographs one long receipt was taken in, a page
+    each: the reader is told they are one receipt and that they overlap.
     """
     if not claude_configured() or not image_bytes:
         return None
@@ -109192,6 +109198,8 @@ def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None):
                "of it did not add up: " + "; ".join(recheck) + ". Report what is printed. "
                "Where the paper itself does not add up, say so in doubts.")
         effort = RECEIPT_RECHECK_EFFORT
+    if parts and parts > 1:
+        ask += " " + receipt_parts_words(parts)
     # A PDF goes as a document, which the reader takes whole, every page;
     # sent as an image it was refused (a scanner set to PDF, or an invoice
     # dropped on the receipts page from a computer).
@@ -109340,17 +109348,25 @@ def receipt_doubt_text(doubts):
     return ("; ".join(doubts)[:400] or None) if doubts else None
 
 
-def read_receipt_checked(data, media_type="image/jpeg", *, first=None):
+def receipt_parts_words(parts):
+    """What the readers are told about a long receipt taken in parts."""
+    return (f"These {parts} pages are ONE long receipt, photographed from the top a piece at "
+            f"a time, in order. The pieces overlap a little: a line at the foot of one page "
+            f"that is again at the top of the next is one line, to be counted once.")
+
+
+def read_receipt_checked(data, media_type="image/jpeg", *, first=None, parts=None):
     """A reading that adds up, read a second time when the first did not.
     (reading, doubts still standing). `first` is a reading already in hand --
     a listing's -- to check before paying for another."""
-    reading = first if first is not None else read_receipt(data, media_type)
+    more = {"parts": parts} if parts else {}
+    reading = first if first is not None else read_receipt(data, media_type, **more)
     if not reading:
         return None, []
     doubts = receipt_reading_doubts(reading)
     if not doubts:
         return reading, []
-    again = read_receipt(data, media_type, recheck=doubts)
+    again = read_receipt(data, media_type, recheck=doubts, **more)
     if not again:
         # The second reading failed: the first stands, and so do its doubts.
         return reading, doubts
@@ -110207,7 +110223,10 @@ def _receipt_read_step(snap_id):
         return
     _LAST_RECEIPT_READ.why = None
     doubts, checked = [], False
-    whole_pdf = is_pdf and (not row["parent_id"] or row["doc_kind"] == "pages")
+    # A long receipt in parts is one document over several pages, never a
+    # stack to be split a receipt to a page.
+    whole_pdf = (is_pdf and (not row["parent_id"] or row["doc_kind"] == "pages")
+                 and not row["photo_parts"])
     pages = receipt_pdf_page_count(raw) if whole_pdf else None
     if pages and pages > RECEIPT_PDF_PAGES_PER_READ and row["doc_kind"] != "pages":
         return _receipt_pdf_parts(row, raw, pages)
@@ -110218,7 +110237,8 @@ def _receipt_read_step(snap_id):
         # One document already (a cut-out), or a PDF this house cannot open
         # to count: read whole, and read again if the reading does not add up.
         one, doubts = read_receipt_checked(raw if is_pdf else small,
-                                           "application/pdf" if is_pdf else "image/jpeg")
+                                           "application/pdf" if is_pdf else "image/jpeg",
+                                           parts=row["photo_parts"])
         checked = True
         found = {"receipts": [one]} if one else None
         docs = [one] if one else []
@@ -112612,6 +112632,8 @@ def receipt_category_split(snap, picked):
              f"{' '.join(picked['label'].split())}"]
     if snap["description"]:
         facts.insert(1, f"What was bought, in a few words: {snap['description']}")
+    if (snap["photo_parts"] or 0) > 1:
+        facts.append(receipt_parts_words(snap["photo_parts"]))
     vat = receipt_vat_lines_words(snap)
     if vat:
         facts.append("Its VAT summary, a check on the sums rather than the split itself (in "
@@ -114844,6 +114866,9 @@ RECEIPT_SOURCE_ORDER = ["phone", "scanner", "mail", "upload"]
 
 # A scanner's stack saved as one TIFF, past which it is refused in words.
 RECEIPT_TIFF_MAX_PAGES = 200
+# One long receipt in parts: more than this is a stack of receipts, not one.
+# Six photographs of a till roll is well over a metre of it.
+RECEIPT_PARTS_MAX = 6
 
 
 def receipt_tiff_pages_as_pdf(data):
@@ -114876,8 +114901,39 @@ def receipt_tiff_pages_as_pdf(data):
     return out.getvalue()
 
 
+def receipt_parts_as_pdf(raws):
+    """One long receipt, photographed a piece at a time from the top, as one
+    PDF with a photograph to a page, in the order taken (12 Dec 2026: the
+    owner, "what if it's a very long invoice ... it won't fit in 1 photo?").
+    Read as one document and filed as one, which a single photograph of a
+    metre of till roll could never be: shrunk to fit one picture, its print
+    is too small to read.
+
+    The same photographs always make the same bytes -- no date is written
+    into it -- so a phone sending them again after a lost answer is the
+    receipt the house already has, not a second one. Raises ValueError, in
+    words for the phone, when one of them is not a photograph."""
+    from PIL import Image, ImageOps
+    heif_available()
+    pages = []
+    for n, raw in enumerate(raws, 1):
+        try:
+            img = Image.open(io.BytesIO(raw))
+            img.load()
+        except Exception:
+            raise ValueError(f"Part {n} of that receipt is not a photograph this can open. "
+                             "Take that part again.")
+        img = (ImageOps.exif_transpose(img) or img).convert("RGB")
+        img.thumbnail((RECEIPT_KEEP_MAX_SIDE, RECEIPT_KEEP_MAX_SIDE))
+        pages.append(img)
+    out = io.BytesIO()
+    pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=200,
+                  quality=88, title=None, producer=None, creationDate=None, modDate=None)
+    return out.getvalue()
+
+
 def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_box=None,
-                          mail_id=None, original=None):
+                          mail_id=None, original=None, photo_parts=None):
     """Keep one photograph of a receipt. (receipt id, already had it).
 
     `source` is where it came from -- 'phone', 'upload', 'mail' or 'scanner'
@@ -114935,10 +114991,11 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
     try:
         cur = conn.execute(
             "INSERT INTO receipt_snaps (link_id, uploaded_by_user_id, filename, sha256, "
-            "received_at, source, mail_box, mail_id, original_sha256) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "received_at, source, mail_box, mail_id, original_sha256, photo_parts) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (link_id, user_id, stored, digest, now,
-             source or ("phone" if link_id else "upload"), mail_box, mail_id, original))
+             source or ("phone" if link_id else "upload"), mail_box, mail_id, original,
+             photo_parts))
     except sqlite3.IntegrityError:
         # The same photograph, arriving twice at the same moment.
         conn.close()
@@ -114985,7 +115042,7 @@ def receipt_camera(token):
                                                  switched_off=bool(link)), 404)
     who = ((link["made_by"] or "").split() or ["The office"])[0]
     return receipt_link_page(render_template("receipt_camera.html", token=token, link=link,
-                                             who=who))
+                                             who=who, parts_max=RECEIPT_PARTS_MAX))
 
 
 receipt_camera.staff_only = True
@@ -115158,10 +115215,22 @@ def receipt_camera_photo(token):
         return jsonify(error="That is a great many in one hour. They will go in a little "
                              "while, by themselves."), 429
     upload = request.files.get("photo")
+    # One long receipt, a piece to a photograph, sent together: joined here
+    # into one receipt. A single part is simply a photograph.
+    pieces = request.files.getlist("part")
     try:
-        snap_id, had = receive_receipt_photo(upload.read() if upload else b"",
-                                             link_id=link["id"],
-                                             original=request.form.get("original"))
+        if len(pieces) > RECEIPT_PARTS_MAX:
+            raise ValueError(f"That is {len(pieces)} parts. One receipt can be at most "
+                             f"{RECEIPT_PARTS_MAX}: send the rest as a receipt of its own.")
+        if len(pieces) > 1:
+            snap_id, had = receive_receipt_photo(
+                receipt_parts_as_pdf([p.read() for p in pieces]), link_id=link["id"],
+                photo_parts=len(pieces))
+        else:
+            upload = pieces[0] if pieces else upload
+            snap_id, had = receive_receipt_photo(upload.read() if upload else b"",
+                                                 link_id=link["id"],
+                                                 original=request.form.get("original"))
     except ValueError as e:
         return jsonify(error=str(e)), 400
     check = receipt_phone_check(request.form.get("check"))
@@ -115403,7 +115472,9 @@ def admin_receipt_photo(snap_id):
             # without opening it.
             try:
                 with open(os.path.join(UPLOAD_DIR, row["filename"]), "rb") as fh:
-                    img = receipt_pdf_page_image(fh.read(), 1, max_side=1600)
+                    img = receipt_pdf_page_image(
+                        fh.read(), max(1, request.args.get("page", 1, type=int) or 1),
+                        max_side=1600)
                 out = io.BytesIO()
                 img.save(out, "JPEG", quality=85)
                 out.seek(0)

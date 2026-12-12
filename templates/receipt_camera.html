@@ -46,6 +46,17 @@
   not allowed, the page says so and the phone's own camera is one tap away,
   as before -- and stays the way for the rest of the visit.
 
+  One long receipt, a piece at a time (12 Dec 2026). The owner: "what if
+  it's a very long invoice ... it won't fit in 1 photo?" Shrunk to fit one
+  photograph, a metre of till roll prints too small to read, and two halves
+  laid side by side are cut apart as two receipts. "Long receipt" in the
+  camera takes it a piece at a time from the top, Undo drops the last piece,
+  and Finished sends the pieces TOGETHER, as one item in the queue, so the
+  house joins them into one receipt (a PDF, a page each) and reads it as
+  one. Photographs already taken are chosen the same way ("One long receipt
+  in several photos?"). Nothing goes until Finished: a piece on its own
+  would be read as a receipt with no total.
+
   Standalone, not public_base.html or base.html: no header, no menu, nothing
   to tap by mistake.
 #}
@@ -185,6 +196,15 @@
     width: 60px; height: 60px; object-fit: cover; border-radius: 10px; border: 2px solid #fff;
     background: #fff; }
   .live-hint { font-size: 16px; text-align: center; text-shadow: 0 1px 3px #000; max-width: 20em; }
+  /* One long receipt, a piece at a time: what it is up to, Undo and Finished. */
+  .live-parts { display: flex; align-items: center; justify-content: center; gap: 10px;
+    flex-wrap: wrap; max-width: 100%; }
+  .live-parts button { font: inherit; font-size: 17px; font-weight: 650; color: #fff;
+    background: rgba(0, 0, 0, 0.45); border: 2px solid rgba(255, 255, 255, 0.75);
+    border-radius: 22px; padding: 8px 16px; min-height: 44px; cursor: pointer; }
+  .live-parts .finish { background: var(--green); border-color: var(--green); }
+  .live-part-count { font-size: 17px; font-weight: 650; text-shadow: 0 1px 3px #000; }
+  .live-hint.warn { color: #ffd9cf; font-weight: 650; }
   /* A card over the bottom of the view: the doubtful photograph, or the
      camera that would not open. */
   .live-card { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
@@ -235,6 +255,9 @@
   <label class="pick" for="pick" id="pick-words"><strong>Choose from your photos</strong>
     <span>Tick as many as you like</span></label>
   <input type="file" id="pick" accept="image/*,application/pdf" multiple>
+  <label class="quiet-link" for="pick-parts" id="pick-parts-words">One long receipt in several
+    photos? Choose them here, top first</label>
+  <input type="file" id="pick-parts" accept="image/*" multiple>
   <label class="quiet-link" for="cam" id="native-words" hidden>Or the phone's own camera, one
     photo at a time</label>
   <p class="note" id="batch" role="status" aria-live="polite" hidden></p>
@@ -285,6 +308,12 @@
   </div>
   <div class="live-bottom">
     <img class="live-last" id="live-last" alt="The last photograph taken" hidden>
+    <div class="live-parts">
+      <button type="button" id="live-long">Long receipt?</button>
+      <button type="button" id="live-part-undo" hidden>Undo</button>
+      <span class="live-part-count" id="live-part-count" role="status" aria-live="polite" hidden></span>
+      <button type="button" class="finish" id="live-part-done" hidden>Finished</button>
+    </div>
     <button type="button" class="live-shutter" id="live-shutter" aria-label="Take the photograph" disabled></button>
     <span class="live-hint" id="live-hint">Tap once for each receipt. They go by themselves.</span>
   </div>
@@ -443,6 +472,9 @@
   // Room for several receipts in one photograph: each is cut out of this,
   // so it is kept bigger than one receipt would need.
   var MAX_SIDE = 3200;
+  // A piece of one long receipt needs less: it is one receipt's width, and
+  // all its pieces go in one sending.
+  var PART_SIDE = 2400, PARTS_MAX = {{ parts_max|int }};
   var DB = "gudanes-receipts", STORE = "queue";
   var list = document.getElementById("list");
   var sending = false, stopped = false, retryTimer = null;
@@ -506,6 +538,8 @@
   }
   function closeLive() {
     if (!live.open) return;
+    // A long receipt still being taken goes as it is: nothing taken is lost.
+    if (longReceipt) finishLong();
     live.open = false;
     stopStream();
     live.canvases.forEach(function (c) { c.width = 0; c.height = 0; });
@@ -595,7 +629,8 @@
     el("live-light").setAttribute("aria-pressed", live.torch ? "true" : "false");
   }
   function shutterState() {
-    el("live-shutter").disabled = !live.ready || live.busy || !!(live.open && doubted());
+    el("live-shutter").disabled = !live.ready || live.busy || !!(live.open && doubted()) ||
+      !!(longReceipt && longReceipt.parts.length >= PARTS_MAX);
   }
   function liveStatus() {
     if (!live.open) return;
@@ -643,7 +678,8 @@
   function frame(canvas) {
     var v = el("live-video"), w = v.videoWidth, h = v.videoHeight;
     if (!w || !h) return null;
-    var k = Math.min(1, MAX_SIDE / Math.max(w, h)), cw = Math.round(w * k), ch = Math.round(h * k);
+    var side = longReceipt ? PART_SIDE : MAX_SIDE;
+    var k = Math.min(1, side / Math.max(w, h)), cw = Math.round(w * k), ch = Math.round(h * k);
     if (canvas.width !== cw) canvas.width = cw;
     if (canvas.height !== ch) canvas.height = ch;
     canvas.getContext("2d").drawImage(v, 0, 0, cw, ch);
@@ -691,6 +727,7 @@
       el("live-hint").hidden = true;
       best.canvas.toBlob(function (blob) {
         if (!blob) { live.busy = false; shutterState(); return; }
+        if (longReceipt) { addPart(blob, check); live.busy = false; shutterState(); return; }
         var replaces = claim();
         if (replaces) hideRetake();
         accept({ blob: blob, check: check }, "receipt.jpg", replaces, null, false).then(function (went) {
@@ -706,6 +743,83 @@
       }, "image/jpeg", 0.86);
     });
   }
+  // --- one long receipt, a piece at a time ---
+  var longReceipt = null;   // {parts: [{blob, check}]} while one is being taken
+  var HINT = "Tap once for each receipt. They go by themselves.";
+  function lastPart(blob) {
+    if (live.lastUrl) { try { URL.revokeObjectURL(live.lastUrl); } catch (e) {} live.lastUrl = null; }
+    if (blob) { live.lastUrl = URL.createObjectURL(blob); el("live-last").src = live.lastUrl; }
+    el("live-last").hidden = !blob;
+  }
+  function longShow(words, warn) {
+    var on = !!longReceipt, n = on ? longReceipt.parts.length : 0;
+    el("live-long").hidden = on;
+    el("live-part-undo").hidden = !n;
+    el("live-part-count").hidden = !on;
+    el("live-part-done").hidden = !on;
+    el("live-part-count").textContent = n ? n + (n === 1 ? " part" : " parts") : "";
+    el("live-part-done").textContent = n ? "Finished" : "Cancel";
+    var hint = el("live-hint");
+    hint.classList.toggle("warn", !!warn);
+    if (on) {
+      hint.textContent = words || (n
+        ? (n >= PARTS_MAX ? "That is the most for one receipt. Tap Finished."
+                          : "Move down, overlapping a little, and tap for the next part. Or Finished.")
+        : "Start at the top of the receipt. One tap for each part, then Finished.");
+      hint.hidden = false;
+    } else {
+      hint.textContent = HINT;
+      hint.hidden = !!live.sent;
+    }
+    shutterState();
+  }
+  function addPart(blob, check) {
+    longReceipt.parts.push({ blob: blob, check: check });
+    lastPart(blob);
+    var n = longReceipt.parts.length;
+    var doubt = check && check.verdict ? (CHECKED[check.verdict] || CHECKED.blurred)[0] : null;
+    longShow(doubt ? "Part " + n + ": " + doubt.toLowerCase() + ". Tap Undo and take it again." : null,
+             !!doubt);
+  }
+  function startLong() {
+    if (!live.open || longReceipt) return;
+    longReceipt = { parts: [] };
+    lastPart(null);
+    longShow();
+  }
+  function undoPart() {
+    if (!longReceipt || !longReceipt.parts.length) return;
+    longReceipt.parts.pop();
+    var n = longReceipt.parts.length;
+    lastPart(n ? longReceipt.parts[n - 1].blob : null);
+    longShow();
+  }
+  // Finished: the parts go together, as one receipt. One part is simply a
+  // photograph; none, and nothing happened.
+  function finishLong() {
+    if (!longReceipt) return Promise.resolve(false);
+    var parts = longReceipt.parts;
+    longReceipt = null;
+    longShow();
+    if (!parts.length) return Promise.resolve(false);
+    var replaces = claim();
+    if (replaces) hideRetake();
+    if (parts.length === 1) {
+      return accept(parts[0], "receipt.jpg", replaces, null, false).then(function (went) {
+        if (went) live.sent += 1;
+        liveStatus(); showChecked();
+        return went;
+      });
+    }
+    live.sent += 1;
+    liveStatus();
+    return enqueueParts(parts.map(function (p) { return p.blob; }), replaces).then(function () {
+      return true;
+    });
+  }
+  el("live-long").addEventListener("click", startLong);
+  el("live-part-undo").addEventListener("click", undoPart);
+  el("live-part-done").addEventListener("click", function () { finishLong(); });
   function nativeWords() {
     var ok = liveOK();
     el("native-words").hidden = !ok;
@@ -778,9 +892,10 @@
     });
   }
   var memory = [], memoryId = 0;   // only if the phone will not keep anything
-  function enqueue(blob, name, replaces, check, original) {
+  function enqueue(blob, name, replaces, check, original, parts) {
     var item = { blob: blob, name: name, replaces: replaces || null, added: Date.now(),
                  check: check || null, original: original || null };
+    if (parts) item.parts = parts;
     return tx("readwrite", function (s) { return s.add(item); })
       .catch(function () { memoryId += 1; item.id = "m" + memoryId; memory.push(item); return item.id; });
   }
@@ -805,7 +920,8 @@
   // measured and what it made of it, or null when it could not look (a PDF,
   // a kind of photograph this browser cannot draw). It never stops one
   // going: a measurement that fails is no measurement.
-  function shrink(file) {
+  function shrink(file, side) {
+    side = side || MAX_SIDE;
     if (file.type === "application/pdf") return Promise.resolve({ blob: file, check: null });
     return new Promise(function (ok) {
       var url = URL.createObjectURL(file), img = new Image();
@@ -821,7 +937,7 @@
         // for them) sends the photograph as it was taken: never stuck there,
         // never holding up the rest of a batch.
         try {
-          var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, MAX_SIDE / Math.max(w, h));
+          var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, side / Math.max(w, h));
           var c = document.createElement("canvas");
           c.width = Math.round(w * k); c.height = Math.round(h * k);
           c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
@@ -868,15 +984,30 @@
     el.hidden = false;
   }
 
+  // One long receipt's parts, queued as one receipt: they go together or
+  // not at all, so the house never has a piece without the rest.
+  function enqueueParts(blobs, replaces) {
+    return enqueue(null, "receipt.jpg", replaces, null, null, blobs).then(function (id) {
+      if (replaces) retakeQueued[replaces] = 1;
+      mark(id, "sending", "Waiting to send…", blobs[0]);
+      pump();
+      return id;
+    });
+  }
+
   // --- sending, one at a time, again and again until it has gone ---
   function pump() {
     if (sending || stopped) return;
     sending = true;
     oldest().then(function (item) {
       if (!item) { sending = false; return; }
-      mark(item.id, "sending", "Sending…", item.blob);
+      mark(item.id, "sending", "Sending…", item.blob || (item.parts && item.parts[0]));
       var form = new FormData();
-      form.append("photo", item.blob, item.name || "receipt.jpg");
+      if (item.parts) {
+        item.parts.forEach(function (p, i) { form.append("part", p, "part-" + (i + 1) + ".jpg"); });
+      } else {
+        form.append("photo", item.blob, item.name || "receipt.jpg");
+      }
       if (item.replaces) form.append("replaces", item.replaces);
       // What the phone measured, and whether she was warned and sent it
       // anyway: kept with the receipt, so the lines above can be moved by
@@ -912,6 +1043,13 @@
             stopped = true;
             document.getElementById("stopped").hidden = false;
             mark(item.id, "check", "Kept on this phone: the link is switched off.");
+          } else if (res.status === 413) {
+            forget(item.id).then(function () {
+              mark(item.id, "failed", item.parts
+                ? "Too big to send in one go. Take it again in fewer parts."
+                : "That one is too big to send.");
+              pump();
+            });
           } else if (res.status === 400) {
             forget(item.id).then(function () {
               mark(item.id, "failed", (res.body && res.body.error) || "That one could not be sent.");
@@ -1011,6 +1149,37 @@
     });
   });
   document.getElementById("pick").addEventListener("change", function (e) { take(e.target.files); e.target.value = ""; });
+  // The photographs of one long receipt, chosen together: made ready one by
+  // one, then queued as one receipt, in the order the phone gives them.
+  function takeParts(files) {
+    var wanted = Array.prototype.filter.call(files || [], function (file) {
+      return /^image\//.test(file.type || "image/");
+    });
+    if (wanted.length < 2) { take(wanted); return; }
+    var note = document.getElementById("batch");
+    if (wanted.length > PARTS_MAX) {
+      note.textContent = "That is " + wanted.length + " photos. One receipt can be at most " +
+        PARTS_MAX + ": choose its parts again.";
+      note.hidden = false;
+      return;
+    }
+    var blobs = [], chain = Promise.resolve(), replaces = claim();
+    if (replaces) hideRetake();
+    progress(0, wanted.length);
+    wanted.forEach(function (file) {
+      chain = chain.then(function () { return shrink(file, PART_SIDE); }).then(function (got) {
+        blobs.push(got.blob);
+        progress(blobs.length, wanted.length);
+      });
+    });
+    chain.then(function () {
+      progress(null);
+      return enqueueParts(blobs, replaces);
+    }).then(function () { flash(1); });
+  }
+  document.getElementById("pick-parts").addEventListener("change", function (e) {
+    takeParts(e.target.files); e.target.value = "";
+  });
 
   function flash(n) {
     // With the camera open the count at the top says it; nothing covers the view.
@@ -1200,7 +1369,8 @@
   // Anything left from last time goes now.
   waiting().then(function (all) {
     all.forEach(function (item) {
-      mark(item.id, "sending", "Waiting to send…", /\.pdf$/i.test(item.name || "") ? null : item.blob);
+      mark(item.id, "sending", "Waiting to send…", /\.pdf$/i.test(item.name || "") ? null
+           : (item.blob || (item.parts && item.parts[0])));
     });
     pump();
   });

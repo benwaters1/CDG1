@@ -210,6 +210,7 @@ class Everything:
         self.mail = []
         self.read_calls = []
         self.rechecks = []
+        self.parts_told = []            # a long receipt's parts, as the reader was told
         self._pennylane, self._onedrive = pennylane, onedrive
 
     def __enter__(self):
@@ -235,10 +236,12 @@ class Everything:
                 return None
             return json.loads(json.dumps(got))
 
-        def single(image_bytes, media_type="image/jpeg", recheck=None):
+        def single(image_bytes, media_type="image/jpeg", recheck=None, parts=None):
             # `recheck` is the second, harder reading of one that did not add
             # up (read_receipt_checked): kept, so a check can see it was asked.
             outer.read_calls.append(("again" if recheck else "one", media_type))
+            if parts:
+                outer.parts_told.append(parts)
             if recheck:
                 outer.rechecks.append(recheck)
             got = outer.closer(image_bytes, media_type) if callable(outer.closer) else outer.closer
@@ -1077,6 +1080,154 @@ def run():
                     and not [c for c in ev.read_calls if c[0] == "pdf"])
     finally:
         m.pdf_library = saved_lib
+
+    # ------------------------------------------------------------------
+    s.section("One long receipt, a piece at a time")
+
+    def piece(n, size, sideways=False):
+        """A photograph of one piece of a long receipt, different every time.
+        Sideways: the pixels lie on their side, with the tag a phone writes
+        to say so."""
+        img = Image.new("RGB", size, (250, 250, 250))
+        d = ImageDraw.Draw(img)
+        for i in range(12):
+            d.text((30, 30 + i * 40), f"{TAG} piece {n} line {i} {secrets.token_hex(3)}",
+                   fill=(0, 0, 0))
+        out = io.BytesIO()
+        if sideways:
+            exif = Image.Exif()
+            exif[0x0112] = 6
+            img.save(out, "JPEG", quality=90, exif=exif.tobytes())
+        else:
+            img.save(out, "JPEG", quality=90)
+        return out.getvalue()
+
+    def send_parts(pieces, **form):
+        data = {"part": [(io.BytesIO(b), f"part-{i}.jpg") for i, b in enumerate(pieces, 1)],
+                **form}
+        return anon.post(f"/r/{token}/photo", data=data, content_type="multipart/form-data")
+
+    def kept_count():
+        conn = db()
+        n = conn.execute("SELECT COUNT(*) FROM receipt_snaps WHERE link_id = "
+                         "(SELECT id FROM receipt_links WHERE label = ?)",
+                         (TAG + " Mum's iPhone",)).fetchone()[0]
+        conn.close()
+        return n
+
+    def page_shapes(raw):
+        return [("tall" if img.height > img.width else "wide")
+                for img in (m.receipt_pdf_page_image(raw, n, max_side=400)
+                            for n in range(1, m.receipt_pdf_page_count(raw) + 1))]
+
+    # Top to bottom: tall, tall, and a short last piece, so the order shows.
+    pieces = [piece(1, (900, 1300)), piece(2, (900, 1100)), piece(3, (900, 600))]
+    with Everything(reading=None, closer=one("Zzsuperu", day(3), 87.45, 6.10)) as ev:
+        before = kept_count()
+        r = send_parts(pieces)
+        sid = (r.get_json() or {}).get("id")
+        work()
+        row = snap(sid) if sid else None
+        raw = open(m.os.path.join(m.UPLOAD_DIR, row["filename"]), "rb").read() if row else b""
+        # Only a PDF has pages to look at: kept any other way, the checks say so.
+        is_pdf = bool(row) and row["filename"].endswith(".pdf")
+        shapes = page_shapes(raw) if is_pdf else None
+        s.check("three photographs of one long receipt are one receipt, not three",
+                r.status_code == 200 and row and kept_count() == before + 1
+                and row["photo_parts"] == 3, detail=r.get_data(as_text=True)[:200])
+        s.check("kept as one PDF, a photograph to a page, top first",
+                is_pdf and m.receipt_pdf_page_count(raw) == 3
+                and shapes == ["tall", "tall", "wide"], detail=f"{row and row['filename']} {shapes}")
+        s.check("read once, whole, as one receipt: never looked through for several",
+                ev.read_calls == [("one", "application/pdf")] and ev.parts_told == [3]
+                and row["vendor"] == "Zzsuperu" and row["total"] == 87.45,
+                detail=f"{ev.read_calls} {ev.parts_told}")
+        r = send_parts(pieces)
+        s.check("sent again after a lost answer, it is that receipt, not a second",
+                r.status_code == 200 and (r.get_json() or {}).get("id") == sid
+                and (r.get_json() or {}).get("already_had_it") is True
+                and kept_count() == before + 1, detail=r.get_data(as_text=True)[:200])
+        page = oc.get(f"/admin/receipts/{sid}").get_data(as_text=True)
+        s.check("the owner's page shows every part, top to bottom, and says what it was",
+                all(m.re.search(rf"/admin/receipts/{sid}/photo\?[^\"]*page={n}", page)
+                    for n in (1, 2, 3)) and "one long receipt in 3 parts" in page,
+                detail=page[page.find("Photographed"):][:300])
+        r = oc.get(f"/admin/receipts/{sid}/photo?preview=1&page=3")
+        shape = None
+        if r.status_code == 200:
+            got = Image.open(io.BytesIO(r.data))
+            shape = "tall" if got.height > got.width else "wide"
+        s.check("and each part opens as a picture of that part",
+                r.status_code == 200 and r.headers.get("Content-Type") == "image/jpeg"
+                and shape == "wide", detail=f"{r.status_code} {shape}")
+
+        # The readers themselves are told what it is.
+        told = {}
+        was = m.claude_structured
+
+        def listening(client, **request):
+            told["text"] = " ".join(b.get("text", "") for b in request["messages"][0]["content"]
+                                    if b.get("type") == "text")
+            told["kinds"] = [b.get("type") for b in request["messages"][0]["content"]]
+            raise RuntimeError("stood in")
+
+        # Its client stood in too: nothing here may reach Anthropic, and the
+        # stand-in for the request itself answers before anything could.
+        was_client = m.anthropic.Anthropic
+        m.claude_structured, m.anthropic.Anthropic = listening, lambda **_kw: object()
+        try:
+            _harness.REAL_READ_RECEIPT(raw, "application/pdf", parts=3)
+        finally:
+            m.claude_structured, m.anthropic.Anthropic = was, was_client
+        s.check("the reader is told the pages are one receipt, in order, overlapping, a "
+                "line seen twice at a join counted once",
+                told.get("kinds") == ["document", "text"]
+                and "These 3 pages are ONE long receipt" in told.get("text", "")
+                and "to be counted once" in told.get("text", ""), detail=str(told)[:300])
+        asked = []
+        was_split = m.ask_receipt_split
+
+        def split_listening(ask, labels, block):
+            asked.append((ask, block.get("type")))
+            return {"error": "stood in"}
+
+        m.ask_receipt_split = split_listening
+        try:
+            if sid:
+                m.receipt_category_split(snap(sid), {"id": "1", "label": "Repas"})
+        finally:
+            m.ask_receipt_split = was_split
+        s.check("and so is the look at its lines that shares it between categories",
+                asked and asked[0][1] == "document"
+                and "These 3 pages are ONE long receipt" in asked[0][0],
+                detail=str(asked)[:300])
+
+    with Everything(reading=None, closer=one("Zzsuperu", day(3), 12.00)) as ev:
+        before = kept_count()
+        r = send_parts([piece(1, (900, 1300))])
+        row = snap((r.get_json() or {}).get("id") or 0)
+        s.check("one part on its own is simply a photograph",
+                r.status_code == 200 and row and row["filename"].endswith(".jpg")
+                and row["photo_parts"] is None, detail=r.get_data(as_text=True)[:200])
+        before = kept_count()
+        r = send_parts([piece(n, (600, 800)) for n in range(1, m.RECEIPT_PARTS_MAX + 2)])
+        s.check(f"more than {m.RECEIPT_PARTS_MAX} parts is refused, saying so, and nothing kept",
+                r.status_code == 400 and f"at most {m.RECEIPT_PARTS_MAX}"
+                in (r.get_json() or {}).get("error", "") and kept_count() == before,
+                detail=r.get_data(as_text=True)[:200])
+        r = send_parts([piece(1, (600, 800)), b"not a photograph at all"])
+        s.check("a part that is not a photograph is refused, naming the part, and nothing kept",
+                r.status_code == 400 and "Part 2 of that receipt is not a photograph"
+                in (r.get_json() or {}).get("error", "") and kept_count() == before,
+                detail=r.get_data(as_text=True)[:200])
+    raw = m.receipt_parts_as_pdf([piece(1, (900, 1300)), piece(2, (1300, 900), sideways=True)])
+    s.check("a part taken with the phone on its side is put the right way up",
+            page_shapes(raw) == ["tall", "tall"], detail=str(page_shapes(raw)))
+    r = anon.get(f"/r/{token}")
+    s.check("the camera page offers a long receipt, in the camera and from the photos",
+            r.status_code == 200 and 'id="live-long"' in r.get_data(as_text=True)
+            and 'id="pick-parts"' in r.get_data(as_text=True)
+            and f"PARTS_MAX = {m.RECEIPT_PARTS_MAX}" in r.get_data(as_text=True))
 
     # ------------------------------------------------------------------
     s.section("A backlog of six hundred")

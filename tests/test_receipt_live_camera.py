@@ -37,6 +37,14 @@ TESTING, and why:
 
   ON A COMPUTER NOTHING CHANGES: the button chooses files.
 
+  ONE LONG RECEIPT, A PIECE AT A TIME (12 Dec 2026). "Long receipt?" takes
+  it in parts from the top; nothing goes until Finished, and then the parts
+  go TOGETHER, as one receipt -- a piece sent alone would be a receipt with
+  no total. Undo drops the last part, the shutter stops at the most one
+  receipt can be, Done sends what was taken rather than losing it, and a
+  blurred part is said at once without stopping the rest. Photographs
+  already taken can be chosen as one long receipt the same way.
+
 These run in a real browser, at real speed, against a stand-in camera that
 films a drawn receipt (Chrome's own, fed a picture): the browser's fast clock
 does not run a camera at all. A browser is needed; this suite fails rather
@@ -310,6 +318,113 @@ COMPUTER_STEPS = """
     out.steps.tapped = seen();
 """
 
+# What goes, and as what: a long receipt's parts, or one photograph.
+PARTS_SEEN = """<script>
+window.__sent = [];
+(function () {
+  var inner = window.fetch;
+  window.fetch = function (url, opts) {
+    if (opts && opts.method === "POST") {
+      var fd = opts.body;
+      window.__sent.push({ parts: fd.getAll("part").length, photo: !!fd.get("photo") });
+    }
+    return inner(url, opts);
+  };
+})();
+</script>"""
+
+# The parts, read the same way after every step.
+LONG_LOOK = """
+    var count = function () { return $("live-part-count").textContent; };
+    function look() {
+      return { long: shown("live-long"), undo: shown("live-part-undo"),
+               finish: shown("live-part-done"), finishWords: $("live-part-done").textContent,
+               count: count(), countShown: shown("live-part-count"),
+               hint: $("live-hint").textContent, hintShown: shown("live-hint"),
+               warn: $("live-hint").classList.contains("warn"),
+               shutter: !$("live-shutter").disabled, live: shown("live"), last: shown("live-last"),
+               doubt: shown("live-doubt"), sent: JSON.parse(JSON.stringify(window.__sent)),
+               batch: shown("batch") ? $("batch").textContent : "",
+               streams: window.__streams.length,
+               ended: window.__streams.every(function (s) {
+                 return s.getVideoTracks().every(function (t) { return t.readyState === "ended"; });
+               }) };
+    }
+    async function part() {
+      var before = count();
+      $("live-shutter").click();
+      // The count moves and the shutter comes back in the same moment -- except
+      // at the most one receipt can be, where it stays stopped.
+      await until(function () { return count() !== before; }, 10000);
+      await wait(150);
+    }
+    async function sentMore(before) {
+      await until(function () { return window.__sent.length > before; }, 10000);
+      await wait(200);
+    }
+    $("shoot").click();
+    await until(function () { return !$("live-shutter").disabled; }, 15000);
+"""
+
+LONG_STEPS = LONG_LOOK + """
+    out.steps.open = look();
+    $("live-long").click();
+    out.steps.started = look();
+    await part(); await part(); await part();
+    out.steps.three = look();
+    $("live-part-undo").click();
+    out.steps.undone = look();
+    await part();
+    $("live-part-done").click();
+    await sentMore(0);
+    out.steps.finished = look();
+    $("live-shutter").click();
+    await sentMore(1);
+    out.steps.ordinary = look();
+    $("live-long").click(); await part();
+    $("live-part-done").click();
+    await sentMore(2);
+    out.steps.onePart = look();
+    $("live-long").click();
+    $("live-part-done").click();
+    await wait(600);
+    out.steps.cancelled = look();
+    $("live-long").click();
+    for (var i = 0; i < 6; i += 1) await part();
+    out.steps.full = look();
+    $("live-done").click();
+    await sentMore(3);
+    out.steps.closed = look();
+    function load(name) {
+      return new Promise(function (ok) {
+        var x = new XMLHttpRequest(); x.open("GET", name); x.responseType = "blob";
+        x.onload = function () { ok(new File([x.response], name, { type: "image/jpeg" })); };
+        x.send();
+      });
+    }
+    function choose(files) {
+      var input = $("pick-parts"), dt = new DataTransfer();
+      files.forEach(function (f) { dt.items.add(f); });
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    var files = await Promise.all(["p1.jpg", "p2.jpg", "p3.jpg"].map(load));
+    choose(files);
+    await sentMore(4);
+    out.steps.chosen = look();
+    choose([0, 1, 2, 0, 1, 2, 0].map(function (n) { return files[n]; }));
+    await wait(800);
+    out.steps.tooMany = look();
+"""
+
+LONG_BLURRED_STEPS = LONG_LOOK + """
+    $("live-long").click();
+    await part();
+    out.steps.blurred = look();
+    $("live-part-undo").click();
+    out.steps.undone = look();
+"""
+
 
 def cleanup():
     conn = db()
@@ -492,6 +607,73 @@ def _run(s, workdir):
             not c["live"] and c["pickClicks"] == 1 and c["streams"] == 0
             and got["steps"]["start"]["words"] == "Drop receipts here, or click to choose"
             and not got["steps"]["start"]["native"], detail=json.dumps(c)[:300])
+
+    # ------------------------------------------------------------------
+    s.section("One long receipt, a piece at a time, in the camera")
+    for n, size in ((1, (700, 1000)), (2, (700, 900)), (3, (700, 500))):
+        Image.new("RGB", size, (250, 250, 250)).save(os.path.join(workdir, f"p{n}.jpg"))
+    got, said = in_chrome(browser, workdir, flow(LONG_STEPS, PARTS_SEEN), camera=sharp_cam)
+    if not s.check("a long receipt: the page ran from start to finish without an error",
+                   got and not got.get("crash") and not got.get("errors"),
+                   detail=str(got and (got.get("crash") or got.get("errors"))) or said):
+        return
+    st = got["steps"]
+    o, b = st["open"], st["started"]
+    s.check("the camera offers 'Long receipt?', and nothing else of it until asked",
+            o["long"] and not o["undo"] and not o["finish"] and not o["countShown"],
+            detail=json.dumps(o)[:300])
+    s.check("asked, it says to start at the top, with Cancel and no Undo yet",
+            not b["long"] and b["finish"] and b["finishWords"] == "Cancel" and not b["undo"]
+            and b["hintShown"] and b["hint"].startswith("Start at the top") and b["shutter"],
+            detail=json.dumps(b)[:300])
+    t = st["three"]
+    s.check("three taps are three parts, and nothing has gone yet",
+            t["count"] == "3 parts" and t["undo"] and t["finishWords"] == "Finished"
+            and t["sent"] == [] and t["last"] and t["live"], detail=json.dumps(t)[:300])
+    s.check("Undo drops the last part", st["undone"]["count"] == "2 parts"
+            and st["undone"]["sent"] == [], detail=json.dumps(st["undone"])[:200])
+    f = st["finished"]
+    s.check("Finished sends the parts together, as one receipt",
+            f["sent"] == [{"parts": 3, "photo": False}], detail=json.dumps(f["sent"]))
+    s.check("and the camera goes back to one receipt a tap, still open",
+            f["long"] and not f["countShown"] and not f["finish"] and f["live"] and f["shutter"],
+            detail=json.dumps(f)[:300])
+    s.check("the next tap is an ordinary photograph, as before",
+            st["ordinary"]["sent"][-1] == {"parts": 0, "photo": True},
+            detail=json.dumps(st["ordinary"]["sent"]))
+    s.check("a long receipt of one part goes as an ordinary photograph",
+            st["onePart"]["sent"][-1] == {"parts": 0, "photo": True}
+            and len(st["onePart"]["sent"]) == 3, detail=json.dumps(st["onePart"]["sent"]))
+    s.check("Cancel with no parts sends nothing", len(st["cancelled"]["sent"]) == 3
+            and st["cancelled"]["long"], detail=json.dumps(st["cancelled"])[:300])
+    u = st["full"]
+    s.check(f"at {m.RECEIPT_PARTS_MAX} parts the shutter stops, and says to finish",
+            u["count"] == f"{m.RECEIPT_PARTS_MAX} parts" and not u["shutter"]
+            and "most for one receipt" in u["hint"], detail=json.dumps(u)[:300])
+    c = st["closed"]
+    s.check("Done with a long receipt half taken sends what was taken, and lets the camera go",
+            c["sent"][-1] == {"parts": m.RECEIPT_PARTS_MAX, "photo": False} and not c["live"]
+            and c["ended"], detail=json.dumps(c)[:300])
+    s.check("photographs already taken, chosen as one long receipt, go together",
+            st["chosen"]["sent"][-1] == {"parts": 3, "photo": False}
+            and len(st["chosen"]["sent"]) == 5, detail=json.dumps(st["chosen"]["sent"]))
+    s.check(f"more than {m.RECEIPT_PARTS_MAX} chosen is said at once, and nothing goes",
+            len(st["tooMany"]["sent"]) == 5
+            and f"at most {m.RECEIPT_PARTS_MAX}" in st["tooMany"]["batch"],
+            detail=json.dumps(st["tooMany"])[:300])
+
+    got, said = in_chrome(browser, workdir, flow(LONG_BLURRED_STEPS, PARTS_SEEN),
+                          camera=blurred_cam)
+    if not s.check("a long receipt, blurred: the page ran without an error",
+                   got and not got.get("crash") and not got.get("errors"),
+                   detail=str(got and (got.get("crash") or got.get("errors"))) or said):
+        return
+    bl = got["steps"]["blurred"]
+    s.check("a blurred part is said at once, with Undo, and does not stop the receipt",
+            bl["count"] == "1 part" and bl["warn"] and "Tap Undo" in bl["hint"]
+            and not bl["doubt"] and bl["sent"] == [], detail=json.dumps(bl)[:300])
+    s.check("and Undo takes it away", got["steps"]["undone"]["count"] == ""
+            and not got["steps"]["undone"]["warn"], detail=json.dumps(got["steps"]["undone"])[:300])
 
 
 if __name__ == "__main__":
