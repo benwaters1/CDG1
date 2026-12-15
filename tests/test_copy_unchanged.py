@@ -303,7 +303,7 @@ m = _harness.m
 # 12 Dec 2026: moved to 3b3e72a, the private retreat at two nights or more (owner: "say 2 nights or more"):
 # its figures strip, opening, finer details and descriptions. Against 3496f2a that listed /events/private
 # alone. Was: "3496f2a"
-COPY_BASE = "3b3e72a"
+COPY_BASE = "97b4f2f"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
