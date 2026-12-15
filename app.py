@@ -9677,6 +9677,18 @@ def init_db():
         # One long receipt photographed a piece at a time (12 Dec 2026): how
         # many photographs it was, joined into one PDF a page each, top first.
         ("receipt_snaps_photo_parts", "ALTER TABLE receipt_snaps ADD COLUMN photo_parts INTEGER"),
+        # A long receipt taken as ordinary photographs, one after another (15
+        # Dec 2026): whether a document's paper runs off the picture, so that
+        # it is a piece of one; the receipt a piece was joined into; and, on
+        # the joined one, the pieces it was made from, top first (JSON ids).
+        ("receipt_snaps_cut_off", "ALTER TABLE receipt_snaps ADD COLUMN cut_off TEXT"),
+        ("receipt_snaps_joined_into", "ALTER TABLE receipt_snaps ADD COLUMN joined_into INTEGER"),
+        ("receipt_snaps_join_parts", "ALTER TABLE receipt_snaps ADD COLUMN join_parts TEXT"),
+        # The time printed on it, HH:MM: two photographs of one receipt share
+        # it, two purchases of one total on one day do not (15 Dec 2026).
+        ("receipt_snaps_spent_time", "ALTER TABLE receipt_snaps ADD COLUMN spent_time TEXT"),
+        # A card slip photographed on its own, kept with the receipt it paid.
+        ("receipt_snaps_slip_of", "ALTER TABLE receipt_snaps ADD COLUMN slip_of INTEGER"),
         # Sent to Pennylane before its bank line (a bill), and still to match.
         ("receipt_snaps_pl_early", "ALTER TABLE receipt_snaps ADD COLUMN pl_early INTEGER"),
         ("receipt_snaps_pl_paid_checked",
@@ -11779,7 +11791,9 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipts_settings", "admin_receipts_missing",
                  "admin_receipts_mail_now", "admin_receipts_inbox",
                  "admin_receipts_mail_again",
-                 "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget")
+                 "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget",
+                 "admin_receipt_category", "admin_receipt_category_note",
+                 "admin_receipt_category_split", "admin_receipt_join")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
@@ -109019,6 +109033,17 @@ RECEIPT_CHECK_FIELDS = {
     "total_as_printed": {"type": "string",
                          "description": "That total exactly as printed, every character: "
                                         "'1 234,56 €', '37,70'. Empty when there is none."},
+    "time_printed": {"type": "string",
+                     "description": "The time of the purchase printed on it (heure), as HH:MM "
+                                    "on the 24-hour clock. Empty when no time is printed."},
+    "cut_off": {"type": "string", "enum": ["none", "bottom", "top", "both"],
+                "description": "Whether THIS document's paper runs off the edge of the "
+                               "picture. bottom: its foot is not in the picture (the total, "
+                               "the payment or the VAT summary are past the bottom edge). "
+                               "top: its head is not (the shop's name or its first lines are "
+                               "past the top edge). both: neither end is, a piece from the "
+                               "middle. none: all of it is in view. Never about another "
+                               "document."},
     "amount_before_tax": {"type": ["number", "null"],
                           "description": "The total before VAT (Total HT), if printed."},
     "vat_lines": {"type": "array",
@@ -109074,7 +109099,7 @@ RECEIPT_CHECK_FIELDS = {
 
 # Asked for as plain strings (above), so an empty one means nothing printed.
 RECEIPT_BLANK_MEANS_NONE = ("total_label", "total_as_printed", "iban", "payment_reference",
-                            "vendor_vat_number", "doubts")
+                            "vendor_vat_number", "doubts", "time_printed")
 
 
 def receipt_blanks_to_none(reading):
@@ -109160,6 +109185,11 @@ RECEIPT_SYSTEM = (
     "tax_amount 0. An 'Avoir' is a credit note.\n\n"
     "HOW IT WAS PAID, only if it is printed: 'CB', 'Carte', 'Visa', 'Mastercard' and "
     "'Sans contact' are card, and 'Espèces' is cash.\n\n"
+    "A LONG RECEIPT may not fit in one photograph, and is then taken in pieces, one "
+    "photograph after another. Say in cut_off whether the paper runs off the picture, and "
+    "read what is in view: a piece without its total leaves the total null, and is read "
+    "again whole once it is joined to the next photograph. A piece of a receipt is not "
+    "unreadable.\n\n"
     "If the image is blank, cannot be read, or is not a receipt or an invoice at all, "
     "set unreadable. If any digit of the total or of the date is hard to make out, say "
     "so with total_sure false rather than choose one."
@@ -109401,9 +109431,13 @@ RECEIPTS_IN_PHOTO_SCHEMA = {
                                            "bottom": {"type": "number"}},
                             "required": ["left", "top", "right", "bottom"],
                             "additionalProperties": False},
+                    "background": {"type": "boolean",
+                                   "description": "True for paper the photograph was not "
+                                                  "taken of: at its edges, or under or behind "
+                                                  "another document and mostly out of view."},
                     **_RECEIPT_FIELDS,
                 },
-                "required": ["kind", "box", *RECEIPT_CHECK_FIELDS],
+                "required": ["kind", "box", "background", *RECEIPT_CHECK_FIELDS],
                 "additionalProperties": False,
             },
         },
@@ -109420,7 +109454,10 @@ RECEIPTS_IN_PHOTO_SYSTEM = RECEIPT_SYSTEM + (
     "machine's slip lying beside the receipt for the same purchase (the same total) "
     "is part of that receipt, not another document: include it in that receipt's box. "
     "Pages of one invoice are one document. Give each document's box generously, "
-    "never clipping its total."
+    "never clipping its total. List only the documents the photograph was taken of: paper "
+    "at its edges, or lying under or behind them and mostly out of view (the rest of a "
+    "pile), is background -- mark it so. One long receipt is one document, even folded, "
+    "curled or crumpled: never list its parts as several."
 )
 
 
@@ -109434,7 +109471,8 @@ RECEIPTS_IN_PDF_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    **_RECEIPT_DOC_ITEM["properties"],
+                    **{k: v for k, v in _RECEIPT_DOC_ITEM["properties"].items()
+                       if k != "background"},
                     "pages": {"type": "array", "items": {"type": "integer"},
                               "description": "The pages it is on, the first page of the "
                                              "PDF being 1."},
@@ -109988,10 +110026,19 @@ def receipt_phone_words(row, made_by=None):
         return "done", f"{n} receipts in one {where} ✓"
     if stage == "reading":
         return "reading", "Got it. Reading it now…"
+    if receipt_is_piece(row) and receipt_young(row, RECEIPT_PIECE_WAIT_MINUTES):
+        # "reading", so the page keeps asking until it is joined.
+        if row["cut_off"] == "top":
+            return "reading", "Part of a long receipt ✓ Joining it to the part before…"
+        return "reading", "Part of a long receipt ✓ Now take the next part."
     if receipt_unreadable(row):
         return "retake", ("Could not read this one. Please take it again: flat, in good "
                           "light, all of it in the picture.")
     if stage == "set_aside":
+        if row["joined_into"]:
+            return "done", "Joined into one long receipt ✓"
+        if row["slip_of"]:
+            return "done", "Card slip: kept with its receipt ✓"
         if (row["set_aside_why"] or "").startswith("taken again"):
             return "done", "Taken again ✓"
         return "done", "Set aside" + (f": {said}" if said else "")
@@ -110034,6 +110081,11 @@ def receipt_reading_fields(reading):
     if amount_due is not None and total is not None and abs(amount_due - total) < 0.005:
         amount_due = None
     state = reading.get("payment_state")
+    clock = re.fullmatch(r"\s*(\d{1,2})\s*[:hH.]\s*(\d{2})(?:\s*[:.]\s*\d{2})?\s*",
+                         str(reading.get("time_printed") or ""))
+    spent_time = (f"{int(clock.group(1)):02d}:{clock.group(2)}"
+                  if clock and int(clock.group(1)) < 24 and int(clock.group(2)) < 60 else None)
+    cut = reading.get("cut_off")
 
     def words(key, size):
         return (str(reading.get(key) or "").strip()[:size]) or None
@@ -110052,7 +110104,10 @@ def receipt_reading_fields(reading):
             "vendor_vat": re.sub(r"\s", "", words("vendor_vat_number", 40) or "") or None,
             "credit_note": 1 if reading.get("credit_note") else 0,
             "issued_by_house": 1 if reading.get("issued_by_house") else 0,
-            "read_note": words("doubts", 300), "read_doubt": None}
+            "read_note": words("doubts", 300), "read_doubt": None,
+            # A long receipt in ordinary photographs, and two copies of one
+            # receipt told from two purchases (15 Dec 2026).
+            "spent_time": spent_time, "cut_off": cut if cut in ("bottom", "top", "both") else None}
 
 
 def pdf_library():
@@ -110143,8 +110198,15 @@ def receipt_documents(found):
     """The documents a photograph's reading lists, a card slip folded into the
     receipt it belongs to. The reader is asked to do that itself; this is for
     when it does not, because a slip read as a second receipt waits for a bank
-    line its receipt has already taken, and is emailed as unmatched."""
+    line its receipt has already taken, and is emailed as unmatched.
+
+    Paper the reader marks as background -- the edge of the pile the receipt
+    was photographed on -- is dropped, unless it is all there is; and one
+    document listed twice over is kept once (receipt_listed_once). On 12 Dec
+    2026 the top of one long receipt came back as three receipts, and the
+    paper round a photograph's edges as three more."""
     docs = [dict(d) for d in (found or {}).get("receipts") or [] if isinstance(d, dict)]
+    docs = [d for d in docs if not d.get("background")] or docs
     slips = [d for d in docs if d.get("kind") == "card_slip"]
     keep = [d for d in docs if d.get("kind") != "card_slip"]
     for slip in slips:
@@ -110165,7 +110227,50 @@ def receipt_documents(found):
             twin["paid_with"] = slip["paid_with"]
         if slip.get("pages") or twin.get("pages"):
             twin["pages"] = sorted({*(twin.get("pages") or []), *(slip.get("pages") or [])})
-    return keep
+    return receipt_listed_once(keep)
+
+
+def _receipt_box_area(box):
+    """How much of the picture a box covers, 0 to 1; 0 for no box."""
+    try:
+        return max(0.0, float(box["right"]) - float(box["left"])) * \
+            max(0.0, float(box["bottom"]) - float(box["top"]))
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def _receipt_boxes_overlap(a, b):
+    try:
+        return (min(float(a["right"]), float(b["right"])) > max(float(a["left"]), float(b["left"]))
+                and min(float(a["bottom"]), float(b["bottom"]))
+                > max(float(a["top"]), float(b["top"])))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def receipt_listed_once(docs):
+    """One document listed twice over, kept once: the same shop, total and
+    date (or neither printed on either), in boxes that overlap. The larger box
+    is kept, being more of the paper. A PDF's documents carry pages, not
+    boxes, and are never taken for one another."""
+    def figure(v):
+        try:
+            return round(float(v), 2)
+        except (TypeError, ValueError):
+            return None
+
+    def same(a, b):
+        return (receipt_vendor_key(a.get("vendor_short") or a.get("vendor_name"))
+                == receipt_vendor_key(b.get("vendor_short") or b.get("vendor_name"))
+                and figure(a.get("amount")) == figure(b.get("amount"))
+                and (a.get("spent_on") or None) == (b.get("spent_on") or None)
+                and _receipt_boxes_overlap(a.get("box"), b.get("box")))
+
+    kept = []
+    for d in sorted(docs, key=lambda d: _receipt_box_area(d.get("box")), reverse=True):
+        if not any(same(d, k) for k in kept):
+            kept.append(d)
+    return [d for d in docs if any(d is k for k in kept)]
 
 
 def _receipt_read_failed(snap_id, row, why):
@@ -110271,7 +110376,7 @@ def _receipt_read_step(snap_id):
 # The columns a reading fills beyond the shop, date and total (9 Dec 2026).
 RECEIPT_READ_EXTRA = ("amount_due", "due_date", "payment_state", "iban", "payment_ref",
                       "invoice_number", "vendor_vat", "credit_note", "issued_by_house",
-                      "read_note", "read_doubt")
+                      "read_note", "read_doubt", "spent_time", "cut_off")
 
 
 def _receipt_write_reading(snap_id, found, fields):
@@ -111405,6 +111510,135 @@ def receipt_read_kind(snap):
     return found.get("kind") if isinstance(found, dict) else None
 
 
+def receipt_young(row, minutes):
+    """Whether it arrived less than `minutes` ago."""
+    try:
+        got = datetime.fromisoformat(row["received_at"])
+    except (TypeError, ValueError):
+        return False
+    if got.tzinfo is None:
+        got = got.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - got < timedelta(minutes=minutes)
+
+
+def _receipt_minutes(hhmm):
+    try:
+        hours, minutes = (int(x) for x in (hhmm or "").split(":"))
+    except ValueError:
+        return None
+    return hours * 60 + minutes
+
+
+def receipt_times_differ(a, b, minutes):
+    """Both print a time, and they are more than `minutes` apart."""
+    ta, tb = _receipt_minutes(a["spent_time"]), _receipt_minutes(b["spent_time"])
+    return ta is not None and tb is not None and abs(ta - tb) > minutes
+
+
+def _receipt_put_aside(conn, snap_id, why, now, **links):
+    """Another receipt than the one being settled set aside, saying why, and
+    letting go of a bank line it had not yet been sent on. The caller commits."""
+    conn.execute(
+        f"""UPDATE receipt_snaps SET set_aside_at = ?, set_aside_why = ?,
+                  settled_at = COALESCE(settled_at, ?),
+                  bank_txn_id = CASE WHEN pl_invoice_id IS NULL THEN NULL ELSE bank_txn_id END
+                  {"".join(f", {k} = ?" for k in links)}
+            WHERE id = ?""", (now, why, now, *links.values(), snap_id))
+    log_audit(conn, "receipt_set_aside", f"receipt #{snap_id}", why, actor=None)
+
+
+# A card slip photographed on its own, apart from its receipt (12 Dec 2026:
+# Conuca's slip and the Intermarché receipt it paid, Le Fournil's slip and Le
+# Fournil Cabannais's receipt, each filed as a purchase of its own). It is
+# kept with its receipt as the proof of payment, and set aside rather than
+# sent: the receipt says what was bought and the VAT; the slip only that it
+# was paid. A slip waits a few minutes for its receipt before going on by
+# itself, so that sent first it does not take the bank line the receipt
+# should have.
+RECEIPT_SLIP_WAIT_MINUTES = 10
+RECEIPT_SLIP_MINUTES_APART = 10
+
+
+def receipt_is_slip(row):
+    return receipt_read_kind(row) == "card_slip"
+
+
+def receipt_slip_waits(row):
+    """A card slip from a phone, not yet settled, still within its minutes
+    for the receipt it paid to be photographed too."""
+    return (row["source"] == "phone" and not row["settled_at"] and receipt_is_slip(row)
+            and receipt_young(row, RECEIPT_SLIP_WAIT_MINUTES))
+
+
+def receipt_slip_pair(conn, snap):
+    """A card slip and the receipt it paid, photographed apart: (slip,
+    receipt), this one being either, or None.
+
+    The same day and the same total; the times printed, where both print one,
+    within RECEIPT_SLIP_MINUTES_APART; neither from an inbox, neither set
+    aside, and the receipt not paid in cash. A slip already in Pennylane
+    stands as it is. Of several, the one from the same phone first, then the
+    one photographed nearest in time."""
+    if snap["source"] == "mail" or not snap["spent_on"] or not snap["total"]:
+        return None
+    mine_slip = receipt_is_slip(snap)
+    found = []
+    for other in conn.execute(
+            """SELECT * FROM receipt_snaps WHERE id != ? AND spent_on = ?
+                 AND ABS(total - ?) < 0.005 AND COALESCE(source, '') != 'mail'
+                 AND set_aside_at IS NULL AND split_count IS NULL ORDER BY id""",
+            (snap["id"], snap["spent_on"], snap["total"])).fetchall():
+        if receipt_is_slip(other) == mine_slip:
+            continue
+        slip, paid = (snap, other) if mine_slip else (other, snap)
+        if paid["paid_cash"] or receipt_times_differ(slip, paid, RECEIPT_SLIP_MINUTES_APART):
+            continue
+        if slip is other and (other["pl_sent_at"] or other["pl_matched_at"]):
+            continue
+        try:
+            apart = abs(datetime.fromisoformat(other["received_at"])
+                        - datetime.fromisoformat(snap["received_at"])).total_seconds()
+        except (TypeError, ValueError):
+            apart = float("inf")
+        found.append(((other["link_id"] != snap["link_id"], apart, other["id"]), slip, paid))
+    if not found:
+        return None
+    _rank, slip, paid = min(found, key=lambda f: f[0])
+    return slip, paid
+
+
+def receipt_taken_again(conn, snap):
+    """An earlier photograph of this same receipt, or None: the same shop,
+    day and total, and -- where both print them -- the same time and the same
+    ticket number.
+
+    Two purchases of one total on one day print two times, so they stay two
+    (receipt_twin: "two coffees at the same price on the same morning are two
+    receipts"). With no time printed on either, the same shop, day and total
+    is taken for one receipt photographed twice, and set aside where the owner
+    can put it back. Never one from an inbox, whose copies receipt_twin finds
+    by invoice number, and never a card slip (receipt_slip_pair). On 12 Dec
+    2026 one Super U receipt was filed four times, and an Action one three."""
+    if (snap["source"] == "mail" or not snap["spent_on"] or not snap["total"]
+            or receipt_is_slip(snap)):
+        return None
+    number = _invoice_number_key(snap["invoice_number"])
+    for other in conn.execute(
+            """SELECT * FROM receipt_snaps WHERE id < ? AND spent_on = ?
+                 AND ABS(total - ?) < 0.005 AND COALESCE(source, '') != 'mail'
+                 AND set_aside_at IS NULL AND split_count IS NULL ORDER BY id""",
+            (snap["id"], snap["spent_on"], snap["total"])).fetchall():
+        if receipt_is_slip(other) or not receipt_same_supplier(other, snap):
+            continue
+        if receipt_times_differ(snap, other, 2):
+            continue
+        theirs = _invoice_number_key(other["invoice_number"])
+        if number and theirs and number != theirs:
+            continue
+        return other
+    return None
+
+
 def _receipt_settle_step(snap_id):
     """What follows from a reading, once, before anything is filed or sent.
 
@@ -111429,11 +111663,36 @@ def _receipt_settle_step(snap_id):
             twin = receipt_twin(conn, snap)
             if twin is not None:
                 why = f"the same invoice as receipt #{twin['id']}"
+    slip_of = None
+    if not why and not snap["pl_sent_at"]:
+        # A card slip and its receipt photographed apart: the slip is kept
+        # with the receipt, whichever came first (15 Dec 2026).
+        pair = receipt_slip_pair(conn, snap)
+        if pair is not None:
+            slip, paid = pair
+            said = f"the card slip for receipt #{paid['id']}, kept with it as proof of payment"
+            if slip["id"] == snap_id:
+                why, twin, slip_of = said, paid, paid["id"]
+            else:
+                _receipt_put_aside(conn, slip["id"], said, now, duplicate_of=snap_id,
+                                   slip_of=snap_id)
+    if not why and not snap["pl_sent_at"]:
+        # The same receipt photographed again. The first copy stays -- unless
+        # it is one whose figures did not add up and this one reads clearly.
+        again = receipt_taken_again(conn, snap)
+        if again is not None:
+            if receipt_doubtful(again) and not (again["pl_sent_at"] or again["pl_matched_at"]
+                                                or again["bank_txn_id"]):
+                _receipt_put_aside(conn, again["id"],
+                                   f"taken again as #{snap_id}, which reads clearly", now,
+                                   duplicate_of=snap_id)
+            else:
+                why, twin = f"taken again: the same receipt as #{again['id']}", again
     if why:
         conn.execute(
             """UPDATE receipt_snaps SET set_aside_at = ?, set_aside_why = ?, settled_at = ?,
-                      duplicate_of = ? WHERE id = ?""",
-            (now, why, now, twin["id"] if twin is not None else None, snap_id))
+                      duplicate_of = ?, slip_of = ? WHERE id = ?""",
+            (now, why, now, twin["id"] if twin is not None else None, slip_of, snap_id))
         log_audit(conn, "receipt_set_aside", f"receipt #{snap_id}", why, actor=None)
         conn.commit()
         conn.close()
@@ -111879,9 +112138,7 @@ RECEIPT_EMAIL_WHY = {
                 "Paid in cash, on a card Pennylane does not read, or a figure misread? Check the "
                 "total and the date on its page. It is still looked for every hour, and goes on "
                 "its bank line in Pennylane if one comes."),
-    "choose": ("pick its bank line",
-               "{choices} bank lines have exactly this total near its date, so it was not sent "
-               "by itself. Pick the right one on its page and it goes."),
+    "choose": ("pick its bank line", "{choose}"),
     "cash": ("paid in cash",
              "Paid in cash, so there is no bank line to put it on. It stays here and on "
              "OneDrive, and nothing goes to Pennylane."),
@@ -111964,6 +112221,16 @@ def receipt_email_reason(snap, ctx):
     return "choose" if (snap["bank_choices"] or 0) > 0 else "no_line"
 
 
+def receipt_choose_words(n):
+    """The "pick its bank line" email's sentence, for one line or several
+    (it said "1 bank lines have" until 15 Dec 2026)."""
+    if n == 1:
+        return ("One bank line has exactly this total near its date, but it was not sent by "
+                "itself. Check it is this purchase on its page, and it goes.")
+    return (f"{n or 'Several'} bank lines have exactly this total near its date, so it was "
+            "not sent by itself. Pick the right one on its page and it goes.")
+
+
 def receipt_email(conn, snap, reason):
     """(subject, body) for the email to accounts about a photographed receipt
     that did not go to Pennylane. Written to be drawn as one of the house's
@@ -111991,6 +112258,7 @@ def receipt_email(conn, snap, reason):
                            "the photograph"))
     lines = [said.format(off=off, days=(house_today() - day).days if day else "",
                          choices=snap["bank_choices"] or "Several",
+                         choose=receipt_choose_words(snap["bank_choices"]),
                          tries=snap["pl_attempts"] or 0,
                          error=snap["pl_error"] or "nothing useful",
                          doubt=(snap["read_doubt"] or "").rstrip(".")), ""]
@@ -113337,6 +113605,258 @@ def receipt_category_setup(conn):
 
 # --- the worker -------------------------------------------------------------
 
+# --- a long receipt in ordinary photographs ----------------------------------
+#
+# Mum photographed a long Super U receipt as two and then three ordinary
+# photographs (12 Dec 2026), not with the camera's "Long receipt?" button.
+# Each was read as a receipt of its own: the top was "could not be read" for
+# want of a total, and paper round the edges of the pile came back as more
+# receipts. A document whose paper runs off the picture is now a piece; a
+# piece cut at its foot and the piece in the very next photograph cut at its
+# head are joined into one PDF, a photograph a page, and read whole -- as the
+# button would have sent them. Joined, it can be cut again and joined again,
+# up to RECEIPT_PARTS_MAX photographs. A piece nothing joins goes on by
+# itself after a few minutes.
+
+RECEIPT_PIECE_GAP_MINUTES = 5      # the most between one photograph and the next
+RECEIPT_PIECE_WAIT_MINUTES = 10    # how long a piece waits for the rest of it
+
+
+def receipt_piece_leaves(row):
+    """The photographs (or cut-outs) a receipt is made of, top first: itself,
+    or the pieces it was joined from."""
+    try:
+        got = json.loads(row["join_parts"] or "null")
+    except ValueError:
+        got = None
+    return [int(i) for i in got] if isinstance(got, list) and got else [row["id"]]
+
+
+def receipt_is_piece(row):
+    """A piece of a long receipt that may still be joined: from a camera
+    link, read, its paper running off the picture, and nothing else done
+    with it -- not set aside, not sent, not typed in by the owner."""
+    return bool(row["cut_off"] in ("bottom", "top", "both") and row["link_id"]
+                and row["source"] == "phone" and row["read_at"]
+                and not (row["set_aside_at"] or row["split_count"] or row["joined_into"]
+                         or row["pl_sent_at"] or row["pl_matched_at"] or row["checked_at"]))
+
+
+def _receipt_photo_of(conn, row):
+    """The photograph a receipt was taken in: itself, or the one it was cut
+    out of."""
+    if row["parent_id"]:
+        return conn.execute("SELECT * FROM receipt_snaps WHERE id = ?",
+                            (row["parent_id"],)).fetchone()
+    return row
+
+
+def _receipt_piece_ends(conn, row):
+    """(first photograph, last photograph) of a receipt, or (None, None)."""
+    leaves = receipt_piece_leaves(row)
+    if leaves == [row["id"]]:
+        photo = _receipt_photo_of(conn, row)
+        return photo, photo
+    ends = [conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (i,)).fetchone()
+            for i in (leaves[0], leaves[-1])]
+    if None in ends:
+        return None, None
+    return _receipt_photo_of(conn, ends[0]), _receipt_photo_of(conn, ends[1])
+
+
+def receipt_photo_beside(conn, photo, step, gap=RECEIPT_PIECE_GAP_MINUTES):
+    """The photograph the same link sent next (step 1) or just before (step
+    -1), within `gap` minutes (None: however long), or None. Only what the
+    phone sent: not a cut-out, and not a receipt joined here."""
+    if photo is None or not photo["link_id"]:
+        return None
+    later = step > 0
+    sign, order = (">", "") if later else ("<", " DESC")
+    row = conn.execute(
+        f"""SELECT * FROM receipt_snaps
+             WHERE link_id = ? AND parent_id IS NULL AND join_parts IS NULL AND id != ?
+               AND (received_at {sign} ? OR (received_at = ? AND id {sign} ?))
+             ORDER BY received_at{order}, id{order} LIMIT 1""",
+        (photo["link_id"], photo["id"], photo["received_at"], photo["received_at"],
+         photo["id"])).fetchone()
+    if row is None or gap is None:
+        return row
+    try:
+        apart = abs(datetime.fromisoformat(row["received_at"])
+                    - datetime.fromisoformat(photo["received_at"]))
+    except (TypeError, ValueError):
+        return None
+    return row if apart <= timedelta(minutes=gap) else None
+
+
+def receipt_pieces_in(conn, photo, end=0):
+    """The receipts that start (end 0) or finish (end -1) in this photograph:
+    itself, the cut-outs made of it, and any receipt joined here whose first
+    or last piece it is."""
+    rows = list(conn.execute(
+        "SELECT * FROM receipt_snaps WHERE (id = ? OR parent_id = ?) AND join_parts IS NULL "
+        "ORDER BY id", (photo["id"], photo["id"])).fetchall())
+    for joined in conn.execute(
+            "SELECT * FROM receipt_snaps WHERE link_id = ? AND join_parts IS NOT NULL "
+            "AND joined_into IS NULL AND set_aside_at IS NULL", (photo["link_id"],)).fetchall():
+        ends = _receipt_piece_ends(conn, joined)
+        if ends[end] is not None and ends[end]["id"] == photo["id"]:
+            rows.append(joined)
+    return rows
+
+
+def _receipt_pieces_agree(a, b):
+    """Nothing read off the two says they are two receipts: the shop and the
+    day, where both were read, are the same."""
+    ka, kb = receipt_vendor_key(a["vendor"]), receipt_vendor_key(b["vendor"])
+    if ka and kb and not (ka == kb or (min(len(ka), len(kb)) >= 5 and (ka in kb or kb in ka))):
+        return False
+    return not (a["spent_on"] and b["spent_on"] and a["spent_on"] != b["spent_on"])
+
+
+def _receipt_piece_size(row):
+    """How much of its photograph a piece is: 1 for a whole photograph."""
+    if not row["parent_id"]:
+        return 1.0
+    try:
+        return _receipt_box_area(json.loads(row["crop_box"] or "null"))
+    except ValueError:
+        return 0.0
+
+
+def receipt_join_partner(conn, row):
+    """The piece this one joins, as (top piece, bottom piece), or None.
+
+    One cut at its foot joins the next photograph's piece cut at its head;
+    one cut at its head, the last photograph's piece cut at its foot. Only
+    from the same link, only the very next photograph it sent, only within
+    RECEIPT_PIECE_GAP_MINUTES, never a shop or a day that disagrees, and never
+    past RECEIPT_PARTS_MAX photographs. Where that photograph holds several,
+    the one from the same shop, then the largest."""
+    if not receipt_is_piece(row):
+        return None
+    first, last = _receipt_piece_ends(conn, row)
+    if first is None:
+        return None
+    mine = len(receipt_piece_leaves(row))
+    for step, photo, wants, theirs in ((1, last, ("bottom", "both"), ("top", "both")),
+                                        (-1, first, ("top", "both"), ("bottom", "both"))):
+        if row["cut_off"] not in wants:
+            continue
+        near = receipt_photo_beside(conn, photo, step)
+        if near is None:
+            continue
+        found = [p for p in receipt_pieces_in(conn, near, 0 if step > 0 else -1)
+                 if p["id"] != row["id"] and receipt_is_piece(p) and p["cut_off"] in theirs
+                 and _receipt_pieces_agree(row, p)
+                 and mine + len(receipt_piece_leaves(p)) <= RECEIPT_PARTS_MAX]
+        if not found:
+            continue
+        found.sort(key=lambda p: (not (receipt_vendor_key(p["vendor"])
+                                       and receipt_vendor_key(p["vendor"])
+                                       == receipt_vendor_key(row["vendor"])),
+                                  -_receipt_piece_size(p), p["id"]))
+        return (row, found[0]) if step > 0 else (found[0], row)
+    return None
+
+
+def receipt_join_refusal(a, b):
+    """Why two receipts cannot be joined by hand, in words, or None."""
+    if b is None:
+        return "There is no receipt with that number."
+    if a["id"] == b["id"]:
+        return "That is this receipt. Give the number of the other part."
+    for r in (a, b):
+        if r["pl_sent_at"] or r["pl_matched_at"]:
+            return f"Receipt #{r['id']} is in Pennylane already, so it stays as it is."
+        if r["split_count"]:
+            return (f"Receipt #{r['id']} is a photograph of several receipts: join the one cut "
+                    "out of it instead.")
+        if r["joined_into"]:
+            return f"Receipt #{r['id']} is part of receipt #{r['joined_into']} already."
+    return None
+
+
+def receipt_join_pieces(first, second, *, by_owner=False):
+    """Two pieces of one long receipt made one receipt: their photographs a
+    page each, top first, in one PDF, read whole as the camera's "Long
+    receipt?" button would have sent it. Both pieces are set aside, saying
+    what they were joined into. The new receipt's id; ValueError, in words,
+    when it cannot be done."""
+    leaves = receipt_piece_leaves(first) + receipt_piece_leaves(second)
+    if len(leaves) > RECEIPT_PARTS_MAX:
+        raise ValueError(f"That would be {len(leaves)} photographs, and one receipt can be at "
+                         f"most {RECEIPT_PARTS_MAX}.")
+    conn = get_db()
+    files = [conn.execute("SELECT filename FROM receipt_snaps WHERE id = ?", (i,)).fetchone()
+             for i in leaves]
+    conn.close()
+    if any(f is None or f["filename"].lower().endswith(".pdf") for f in files):
+        raise ValueError("Only photographs can be joined, and one of these is a PDF.")
+    raws = []
+    for f in files:
+        with open(os.path.join(UPLOAD_DIR, f["filename"]), "rb") as fh:
+            raws.append(fh.read())
+    body = receipt_parts_as_pdf(raws)
+    stored = _receipt_keep(body, "pdf")
+    now = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        a = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (first["id"],)).fetchone()
+        b = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (second["id"],)).fetchone()
+        refused = receipt_join_refusal(a, b) if a is not None else "That receipt has gone."
+        if refused:
+            raise ValueError(refused)
+        cur = conn.execute(
+            """INSERT INTO receipt_snaps (link_id, uploaded_by_user_id, filename, sha256,
+                      received_at, source, photo_parts, join_parts)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (a["link_id"] or b["link_id"], a["uploaded_by_user_id"] or b["uploaded_by_user_id"],
+             stored, f"{hashlib.sha256(body).hexdigest()}:joined:{now}",
+             max(a["received_at"], b["received_at"]), a["source"] or b["source"],
+             len(leaves), json.dumps(leaves)))
+        new_id = cur.lastrowid
+        for piece, other in ((a, b), (b, a)):
+            why = (f"joined with #{other['id']} into #{new_id}: one long receipt in "
+                   f"{len(leaves)} photographs")
+            conn.execute(
+                """UPDATE receipt_snaps SET set_aside_at = ?, set_aside_why = ?,
+                          settled_at = COALESCE(settled_at, ?), joined_into = ?,
+                          bank_txn_id = CASE WHEN pl_invoice_id IS NULL THEN NULL
+                                             ELSE bank_txn_id END
+                    WHERE id = ?""", (now, why, now, new_id, piece["id"]))
+            log_audit(conn, "receipt_joined", f"receipt #{piece['id']}", why,
+                      **({} if by_owner else {"actor": None}))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        conn.close()
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, stored))
+        except OSError:
+            pass
+        raise
+    conn.close()
+    wake_receipt_worker()
+    return new_id
+
+
+def _receipt_join_step(snap_id):
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    pair = receipt_join_partner(conn, snap) if snap else None
+    conn.close()
+    if pair is None:
+        return
+    try:
+        receipt_join_pieces(*pair)
+    except ValueError as e:
+        # Not tried again: it goes on as a receipt of its own.
+        log_line(f"[receipts] #{snap_id} not joined: {e}")
+        _receipt_set(snap_id, cut_off=None)
+
+
 def receipt_next_step(conn, snap, *, ctx=None):
     """The next thing to do for this receipt, or None while it waits for
     something -- a person, a bank line, a retry coming due."""
@@ -113347,6 +113867,14 @@ def receipt_next_step(conn, snap, *, ctx=None):
         if (ctx["reader_on"] and not snap["read_error"]
                 and (snap["read_attempts"] or 0) < RECEIPT_READ_TRIES):
             return "read"
+    # A piece of a long receipt (15 Dec 2026): joined to the photograph beside
+    # it when that holds the rest, else given a few minutes for the rest to
+    # come before it is taken on its own.
+    if receipt_is_piece(snap):
+        if receipt_join_partner(conn, snap) is not None:
+            return "join"
+        if receipt_young(snap, RECEIPT_PIECE_WAIT_MINUTES):
+            return None
     if not receipt_ready(snap) or receipt_doubtful(snap):
         # Not filed under a name it does not have, or under figures that do
         # not add up. Emailed, with its PDF, once its day for a retake is up
@@ -113357,6 +113885,10 @@ def receipt_next_step(conn, snap, *, ctx=None):
             return "email" if snap["pdf_filename"] else "pdf"
         return None
     if not snap["settled_at"]:
+        if receipt_slip_waits(snap) and receipt_slip_pair(conn, snap) is None:
+            # A card slip whose receipt is not here yet (its receipt already
+            # here, it is settled at once and set aside with it).
+            return None
         return "settle"
     if not snap["pdf_filename"]:
         return "pdf"
@@ -113395,7 +113927,8 @@ def receipt_next_step(conn, snap, *, ctx=None):
     return None
 
 
-RECEIPT_STEPS = {"read": _receipt_read_step, "settle": _receipt_settle_step,
+RECEIPT_STEPS = {"read": _receipt_read_step, "join": _receipt_join_step,
+                 "settle": _receipt_settle_step,
                  "pdf": _receipt_pdf_step,
                  "match": _receipt_match_step, "pennylane": _receipt_pennylane_step,
                  "onedrive": _receipt_onedrive_step, "email": _receipt_email_step,
@@ -115444,9 +115977,28 @@ def admin_receipt(snap_id):
         "AND message_id = ?", (row["mail_box"], row["mail_id"])).fetchone() \
         if row["mail_id"] else None
     category = receipt_category_view(conn, row, bank)
+    # A long receipt the house did not see was one (15 Dec 2026): what it was
+    # joined from, what it went into, and the next photograph's receipt
+    # offered to join it with.
+    joined_from = receipt_piece_leaves(row) if row["join_parts"] else []
+    slips = conn.execute("SELECT id FROM receipt_snaps WHERE slip_of = ? ORDER BY id",
+                         (snap_id,)).fetchall()
+    join_with = None
+    can_join = not (row["pl_sent_at"] or row["pl_matched_at"] or row["split_count"]
+                    or row["joined_into"]) and not (
+        row["filename"].lower().endswith(".pdf") and not row["join_parts"])
+    if can_join:
+        _first, last = _receipt_piece_ends(conn, row)
+        near = receipt_photo_beside(conn, last, 1, gap=None) if last is not None else None
+        if near is not None:
+            ahead = [p for p in receipt_pieces_in(conn, near)
+                     if not (p["split_count"] or p["joined_into"] or p["pl_sent_at"])]
+            join_with = ahead[0]["id"] if ahead else None
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
                            mail_seen=mail_seen, category=category,
+                           joined_from=joined_from, slips=slips, can_join=can_join,
+                           join_with=join_with,
                            next_id=next_id, reading=reading, parts=parts,
                            phone_note=receipt_phone_check_words(row),
                            is_pdf=row["filename"].lower().endswith(".pdf"),
@@ -115900,6 +116452,32 @@ def admin_receipt_set_aside(snap_id):
     wake_receipt_worker()
     flash(said, "success")
     return _receipt_back(snap_id)
+
+
+@app.route("/admin/receipts/<int:snap_id>/join", methods=["POST"])
+@owner_required
+def admin_receipt_join(snap_id):
+    """Two photographs of one long receipt joined by hand, when the house did
+    not see they were one: this one and the receipt numbered, in the order
+    they were taken, read again as one."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    other_id = request.form.get("with_id", type=int)
+    other = (conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (other_id,)).fetchone()
+             if other_id else None)
+    conn.close()
+    refused = receipt_join_refusal(row, other)
+    if refused:
+        flash(refused, "error")
+        return _receipt_back(snap_id)
+    first, second = sorted((row, other), key=lambda r: (r["received_at"] or "", r["id"]))
+    try:
+        new_id = receipt_join_pieces(first, second, by_owner=True)
+    except ValueError as e:
+        flash(str(e), "error")
+        return _receipt_back(snap_id)
+    flash(f"Joined into one long receipt, #{new_id}, which is read again as one.", "success")
+    return _receipt_back(new_id)
 
 
 @app.route("/admin/receipts/upload", methods=["POST"])

@@ -30,6 +30,8 @@ NOT_SETTINGS = {
     "regenerate_supplier_link": "a new token for the supplier upload link",
     "supplier_invoice_submit": "a supplier's upload, from outside",
     "workshop_feedback": "a guest's feedback, from outside",
+    "admin_receipt_retry": "clears the note of the last failed category run when a "
+                           "receipt is tried again",
 }
 
 SAVES_A_SETTING = re.compile(r"app_settings|set_setting\(|save_setting\(|_save_money_setting|"

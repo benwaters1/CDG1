@@ -44,6 +44,23 @@ import _harness
 m = _harness.m
 TAG = "zzreceiptphone"
 SEED = [0]
+CLOCK = [0]
+
+
+def printed_times(got):
+    """Each reading the stand-in gives, with a time printed on it of its own
+    unless the check names one. A real receipt prints the time it was paid;
+    without one, two photographs the stand-in reads alike are the same shop,
+    day and total, which the house takes for one receipt photographed twice
+    (receipt_taken_again, 15 Dec 2026) and sets the second aside."""
+    docs = got.get("receipts") if isinstance(got, dict) and "receipts" in got else [got]
+    for d in docs or []:
+        if isinstance(d, dict) and "time_printed" not in d:
+            # Eleven minutes on each time: never within the minutes either
+            # check allows, and round the whole day before one comes again.
+            CLOCK[0] = (CLOCK[0] + 11) % 1440
+            d["time_printed"] = f"{CLOCK[0] // 60:02d}:{CLOCK[0] % 60:02d}"
+    return got
 
 
 def photo(size=(1400, 1000)):
@@ -226,7 +243,7 @@ class Everything:
             if outer.reading is None:
                 m._LAST_RECEIPT_READ.why = outer.why or "unreadable"
                 return None
-            return json.loads(json.dumps(outer.reading))
+            return printed_times(json.loads(json.dumps(outer.reading)))
 
         def in_pdf(pdf_bytes):
             outer.read_calls.append(("pdf", m.receipt_pdf_page_count(pdf_bytes)))
@@ -234,7 +251,7 @@ class Everything:
             if not got:
                 m._LAST_RECEIPT_READ.why = outer.why or "unreadable"
                 return None
-            return json.loads(json.dumps(got))
+            return printed_times(json.loads(json.dumps(got)))
 
         def single(image_bytes, media_type="image/jpeg", recheck=None, parts=None):
             # `recheck` is the second, harder reading of one that did not add
@@ -247,7 +264,7 @@ class Everything:
             got = outer.closer(image_bytes, media_type) if callable(outer.closer) else outer.closer
             if got is None:
                 m._LAST_RECEIPT_READ.why = outer.why or "unreadable"
-            return json.loads(json.dumps(got)) if got else None
+            return printed_times(json.loads(json.dumps(got))) if got else None
 
         def mail(to, subject, body, **kw):
             outer.mail.append({"to": to, "subject": subject, "body": body, **kw})

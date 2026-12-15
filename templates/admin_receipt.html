@@ -14,6 +14,10 @@
   {% if snap.source == 'mail' %}Came by email to {{ snap.mail_box }} {{ local_datetime_str(snap.received_at) }}.
   {% elif snap.source == 'scanner' %}Scanned at the house {{ local_datetime_str(snap.received_at) }}.
   {% else %}Photographed {{ local_datetime_str(snap.received_at) }}{% if snap.link_label %} on {{ snap.link_label }}{% endif %}{% if snap.uploaded_by_name %} by {{ snap.uploaded_by_name }}{% endif %}{% if (snap.photo_parts or 0) > 1 %}, one long receipt in {{ snap.photo_parts }} parts{% endif %}.{% endif %}
+  {% if joined_from %}Joined here from {% for i in joined_from %}<a href="{{ url_for('admin_receipt', snap_id=i) }}">#{{ i }}</a>{{ ', ' if not loop.last }}{% endfor %}, photographed one after another.{% endif %}
+  {% if snap.joined_into %}Part of <a href="{{ url_for('admin_receipt', snap_id=snap.joined_into) }}">receipt #{{ snap.joined_into }}</a>, one long receipt.{% endif %}
+  {% if snap.slip_of %}The card slip for <a href="{{ url_for('admin_receipt', snap_id=snap.slip_of) }}">receipt #{{ snap.slip_of }}</a>.{% endif %}
+  {% if slips %}Its card slip: {% for s in slips %}<a href="{{ url_for('admin_receipt', snap_id=s.id) }}">#{{ s.id }}</a>{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
   {% if phone_note %}{{ phone_note }}{% endif %}
 </p>
 
@@ -309,7 +313,16 @@
           <button type="submit" class="btn-mini btn-mini-danger">Set aside</button>
           {% endif %}
         </form>
+        {% if can_join %}
+        <form method="post" action="{{ url_for('admin_receipt_join', snap_id=snap.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="field-label" for="rc-join">Part of a long receipt? Join it with receipt</label>
+          <input id="rc-join" type="number" name="with_id" min="1" inputmode="numeric" value="{{ join_with or '' }}" placeholder="its number">
+          <button type="submit" class="btn-mini">Join into one</button>
+        </form>
+        {% endif %}
       </div>
+      {% if can_join %}<p class="upload-hint">Joining puts the two in the order they were taken, a page each, and reads them again as one receipt{% if join_with %}; #{{ join_with }} is the next photograph taken on the same phone{% endif %}.</p>{% endif %}
       {% if snap.set_aside_at %}<p class="upload-hint">Set aside {{ local_datetime_str(snap.set_aside_at) }}{% if snap.set_aside_why %}: {{ snap.set_aside_why }}{% endif %}.</p>{% endif %}
     </div>
     {% endif %}

@@ -97,6 +97,8 @@ MAY_WRITE_IN_CODE = {
     "write_about_stay": "the helper every stay letter goes through",
     "_receipt_email_step": "a notice to accounts about a receipt that did not go to "
                            "Pennylane, with its PDF -- never to a guest",
+    "run_receipt_category_report_job": "the morning list to accounts of what was done "
+                                       "with receipts -- never to a guest",
 }
 TEMPLATE_CALLS = ("render_email_template(", "email_template_text(",
                   # The cancellation letter with its money paragraph (26 Oct 2026).
