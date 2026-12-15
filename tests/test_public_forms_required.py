@@ -174,9 +174,16 @@ def _cleanup():
     for table in ("workshop_transactions", "workshop_booking_guests", "workshop_messages"):
         conn.execute(f"DELETE FROM {table} WHERE workshop_booking_id IN {ids}", (like,))
     conn.execute("DELETE FROM workshop_bookings WHERE guest_email LIKE ?", (like,))
+    parties = [r[0] for r in conn.execute(
+        "SELECT DISTINCT party_id FROM bookings WHERE guest_email LIKE ? AND party_id IS NOT NULL",
+        (like,))]
+    conn.execute("DELETE FROM tasks WHERE booking_id IN "
+                 "(SELECT id FROM bookings WHERE guest_email LIKE ?)", (like,))
     conn.execute("DELETE FROM booking_extras WHERE booking_id IN "
                  "(SELECT id FROM bookings WHERE guest_email LIKE ?)", (like,))
     conn.execute("DELETE FROM bookings WHERE guest_email LIKE ?", (like,))
+    for pid in parties:
+        conn.execute("DELETE FROM booking_parties WHERE id = ?", (pid,))
     conn.execute("DELETE FROM restaurant_bookings WHERE guest_email LIKE ?", (like,))
     conn.execute("DELETE FROM workshop_sessions WHERE notes = ?", (TAG + " sitting",))
     conn.execute("DELETE FROM workshops WHERE title = ?", (TAG + " atelier",))
@@ -218,6 +225,26 @@ def _room_and_nights():
     finally:
         conn.close()
     raise AssertionError("no three free nights for the room form")
+
+
+def _two_rooms_and_nights():
+    """Two rooms free together for three nights, inside the house's nightly
+    limit, for the form that books rooms together (book_party)."""
+    conn = db()
+    try:
+        rooms = conn.execute("SELECT * FROM rooms WHERE active = 1 AND one_off = 0 "
+                             "AND max_occupancy >= 2 ORDER BY id LIMIT 2").fetchall()
+        day = house_today() + timedelta(days=95)
+        for _ in range(400):
+            end = day + timedelta(days=3)
+            with m.app.test_request_context():
+                free = all(m.is_range_available(conn, r["id"], day, end)[0] for r in rooms)
+                if free and not m.party_rooms_limit_error(conn, [r["id"] for r in rooms], day, end):
+                    return rooms, day
+            day += timedelta(days=1)
+    finally:
+        conn.close()
+    raise AssertionError("no three nights two rooms are free together")
 
 
 def _dinner_day():
@@ -263,6 +290,10 @@ def run():
 def _run(s):
     sid = _atelier()
     room, arrive = _room_and_nights()
+    (pa, pb), together_on = _two_rooms_and_nights()
+    together_off = together_on + timedelta(days=3)
+    together_page = (f"/book/party?rooms={pa['id']},{pb['id']}&arrival={together_on.isoformat()}"
+                     f"&departure={together_off.isoformat()}&party=4")
     dinner = _dinner_day()
     later = house_today() + timedelta(days=40)
 
@@ -301,6 +332,16 @@ def _run(s):
                     **_harness.BOOKING_DETAILS, "guest_phone": PHONE},
          {"adults": ["party_size"]},
          lambda e: bool(_one("SELECT 1 FROM bookings WHERE guest_email = ?", (e,)))),
+        # 15 Dec 2026: a party bigger than a room books its rooms on one form.
+        ("Rooms booked together", "book_party.html", "book_party", "/book/party",
+         lambda e: {"rooms": f"{pa['id']},{pb['id']}", "arrival": together_on.isoformat(),
+                    "departure": together_off.isoformat(), "party": "4",
+                    f"adults_{pa['id']}": "2", f"under18_{pa['id']}": "0",
+                    f"adults_{pb['id']}": "2", f"under18_{pb['id']}": "0",
+                    "guest_first": "Zz", "guest_last": "Person", "guest_email": e,
+                    "agree_terms": "on", **_harness.BOOKING_DETAILS, "guest_phone": PHONE},
+         {},
+         lambda e: bool(_one("SELECT 1 FROM bookings WHERE guest_email = ?", (e,)))),
         ("The room waiting list", "book_rooms.html", "join_waitlist", "/waitlist/join",
          lambda e: {"name": "Zz Person", "email": e, "party_size": "2",
                     "desired_arrival": later.isoformat(),
@@ -331,6 +372,7 @@ def _run(s):
         "The newsletter, on the booking page": "/book",
         "An event enquiry": "/events",
         "A room": f"/book/{room['id']}",
+        "Rooms booked together": together_page,
         "A table at La Table": "/restaurant/book",
         "A place on an atelier": f"/workshops/register/{sid}",
     }
@@ -378,7 +420,7 @@ def _run(s):
         r = m.app.test_client().post(url, data={**data(whole), **guard})
         s.check("filled in as a person would, it is taken", taken(whole),
                 detail=f"HTTP {r.status_code}; " + "; ".join(_harness.flashes(r)[:2]))
-        if template == "book_room.html":
+        if template in ("book_room.html", "book_party.html"):
             _cleanup_room(whole)
         for field in required:
             email = f"{TAG}.{re.sub(r'[^a-z]', '', label.lower())[:20]}.{field.replace('_', '')}@example.invalid"
@@ -392,15 +434,22 @@ def _run(s):
             kept = taken(email) if email else _any_kept(label)
             s.check(f"without {field}, it is not", not kept and r.status_code < 500,
                     detail=f"HTTP {r.status_code}; page requires {required}")
-            if template == "book_room.html" and email:
+            if template in ("book_room.html", "book_party.html") and email:
                 _cleanup_room(email)
 
 
 def _cleanup_room(email):
     conn = db()
-    conn.execute("DELETE FROM booking_extras WHERE booking_id IN "
-                 "(SELECT id FROM bookings WHERE guest_email = ?)", (email,))
+    ids = "(SELECT id FROM bookings WHERE guest_email = ?)"
+    # Rooms booked together are tied in one party, and each has its tasks.
+    parties = [r[0] for r in conn.execute(
+        f"SELECT DISTINCT party_id FROM bookings WHERE id IN {ids} AND party_id IS NOT NULL",
+        (email,))]
+    conn.execute(f"DELETE FROM tasks WHERE booking_id IN {ids}", (email,))
+    conn.execute(f"DELETE FROM booking_extras WHERE booking_id IN {ids}", (email,))
     conn.execute("DELETE FROM bookings WHERE guest_email = ?", (email,))
+    for pid in parties:
+        conn.execute("DELETE FROM booking_parties WHERE id = ?", (pid,))
     conn.commit()
     conn.close()
 
@@ -415,6 +464,7 @@ def _any_kept(label):
         "The newsletter, on the booking page": "SELECT 1 FROM newsletter_subscribers WHERE email = ''",
         "An event enquiry": "SELECT 1 FROM event_inquiries WHERE contact_email = ''",
         "A room": "SELECT 1 FROM bookings WHERE guest_email = '' AND guest_name = 'Zz Person'",
+        "Rooms booked together": "SELECT 1 FROM bookings WHERE guest_email = '' AND guest_name = 'Zz Person'",
         "The room waiting list": "SELECT 1 FROM waitlist_entries WHERE email = ''",
         "A table at La Table": "SELECT 1 FROM restaurant_bookings WHERE guest_email = ''",
         "The dinner waiting list": "SELECT 1 FROM restaurant_waitlist WHERE email = ''",

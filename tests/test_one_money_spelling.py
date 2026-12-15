@@ -36,6 +36,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUEST_FACING = {
     "create_booking": "the booking's lines in the confirmation letter",
     "book_room": "what a guest sees while booking, and the names sent to Stripe",
+    "party_line_items": "the same, for rooms booked together: the names sent to Stripe",
+    "_party_stay_lines": "the lines of the guest's letter for one room of a party",
+    "write_party_bookings": "that letter's total, as create_booking writes it",
     "restaurant_book": "the same, for a table",
     "manage_booking": "the guest's own page, telling them what changed",
     "workshop_pay_balance": "the guest paying an atelier balance",

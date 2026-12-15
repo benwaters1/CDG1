@@ -38074,6 +38074,7 @@ def keep_guest_message(to_address, subject, body, channel="email", delivered=Fal
 LETTERS_IN_CODE = {
     "create_booking": "To the house: a stay booked, or waiting on you",
     "create_booking_from_stripe_session": "To the house: a paid stay that clashes",
+    "write_party_bookings": "To the house: rooms booked together, or waiting on you",
     "create_restaurant_booking_from_stripe_session": "To the house: a paid dinner over capacity",
     "manage_booking": "To the house: a guest changed their stay",
     "restaurant_manage": "To the house: a guest changed their dinner",
@@ -67207,7 +67208,9 @@ def book_party():
     extras = conn.execute(
         "SELECT * FROM extras WHERE active = 1 AND guest_bookable = 1 "
         "ORDER BY sort_order, name").fetchall()
-    dinners_offered, dinner_notes = dinner_for_form(conn, arrival, departure)
+    # Only the offer: this form lists each dinner night itself, so the room
+    # page's note pointing down to them has nothing to point at.
+    dinners_offered = dinner_for_form(conn, arrival, departure)[0]
     too_soon_ids = {e["id"] for e in extras if extra_too_soon(e, arrival)}
     rules = [stay_rules(conn, r, arrival, departure) for r in rooms]
     on_request = any(rl["on_request"] for rl in rules)
@@ -67219,7 +67222,7 @@ def book_party():
             "book_party.html", req=req, rooms=rooms, lines=lines, figures=figures,
             arrival=arrival.isoformat(), departure=departure.isoformat(), nights=nights,
             room_ids=room_ids, extras=extras, too_soon_ids=too_soon_ids,
-            dinner_offer=dinners_offered, dinner_notes=dinner_notes,
+            dinner_offer=dinners_offered,
             extra_days=[(d.isoformat(), format_date_human(d.isoformat()))
                         for d in stay_days(arrival, departure)],
             on_request=on_request, stripe_enabled=stripe_enabled(),
@@ -67262,9 +67265,10 @@ def book_party():
             return page(_party_form_lines(rooms, request.form, req["shares"]), typed(request.form))
         form = request.form
         lines = _party_form_lines(rooms, form, req["shares"])
-        guest_name = (form.get("guest_name", "").strip() or " ".join(
-            x for x in (form.get("guest_first", "").strip(), form.get("guest_last", "").strip())
-            if x))[:200]
+        # Both boxes, as the page requires them: either alone was taken as the
+        # whole name, so "Zz" or "Person" could book four rooms.
+        first, last = form.get("guest_first", "").strip(), form.get("guest_last", "").strip()
+        guest_name = f"{first} {last}"[:200] if first and last else ""
         guest_email = form.get("guest_email", "").strip().lower()
         guest_phone = phone_from_form("guest_phone")
         special_requests = form.get("special_requests", "").strip()
@@ -67293,7 +67297,7 @@ def book_party():
 
         error = None
         if not guest_name or not guest_email:
-            error = "Name and email are required."
+            error = "Your first name, last name and email are required."
         elif not EMAIL_RE.match(guest_email):
             error = "Enter a valid email address."
         elif arrival < house_today():
@@ -67301,7 +67305,11 @@ def book_party():
         else:
             for x, rl in zip(lines, rules):
                 title = room_title_and_plain(x["room"]["name"])
-                if x["adults"] < 1:
+                # The page requires the box; a post without it is not given
+                # the even split the empty form opens with.
+                if not (form.get(f"adults_{x['room']['id']}") or "").strip().isdigit():
+                    error = f"Please say how many adults are staying in {title}."
+                elif x["adults"] < 1:
                     error = f"Each room needs an adult in it: {title} has none."
                 elif room_party_problem(x["room"], x["guests"], x["under_18"]):
                     error = f"{title}: {room_party_problem(x['room'], x['guests'], x['under_18'])}"
