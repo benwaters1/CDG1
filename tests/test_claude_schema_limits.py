@@ -102,32 +102,58 @@ def _local_schema(fn, name):
 
 def schemas_in_source():
     """{(line, name): schema or None} for every claude_structured call in
-    app.py, a schema passed through a helper followed to each of its callers."""
+    app.py, a schema passed through helpers followed to each place it is named
+    -- through however many: from 15 Dec 2026 the receipt readers' go through
+    _receipt_listing and then receipt_claude_structured."""
     tree = ast.parse(open(m.__file__, encoding="utf-8").read())
     functions = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    # Each call, and the function it is made in: the innermost, as a nested
+    # function is walked after the one around it.
+    made_in = {}
+    for fn in functions.values():
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call):
+                made_in[node] = fn
     calls_of = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             calls_of.setdefault(node.func.id, []).append(node)
+
+    def params_of(fn):
+        return [a.arg for a in fn.args.args] + [a.arg for a in fn.args.kwonlyargs]
+
+    def given_to(call, fn, name):
+        arg = next((k.value for k in call.keywords if k.arg == name), None)
+        positional = [a.arg for a in fn.args.args]
+        if arg is None and name in positional and len(call.args) > positional.index(name):
+            arg = call.args[positional.index(name)]
+        return arg
+
     found = {}
+
+    def through(fn, name, via, depth=0):
+        callers = calls_of.get(fn.name, [])
+        if not callers:
+            found[(fn.lineno, f"{fn.name}'s {name}, never called")] = None
+        for call in callers:
+            arg = given_to(call, fn, name)
+            outer = made_in.get(call)
+            if (isinstance(arg, ast.Name) and outer is not None and arg.id in params_of(outer)
+                    and depth < 5):
+                through(outer, arg.id, via + [outer.name], depth + 1)
+                continue
+            label, schema = _resolve(arg)
+            found[(call.lineno, f"{label}, through {' and '.join(via)}")] = schema
+
     for fn in functions.values():
-        params = [a.arg for a in fn.args.args]
         for node in ast.walk(fn):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                     and node.func.id == "claude_structured"):
                 continue
             given = next((k.value for k in node.keywords if k.arg == "schema"), None)
-            if isinstance(given, ast.Name) and given.id in params + [a.arg for a in fn.args.kwonlyargs]:
+            if isinstance(given, ast.Name) and given.id in params_of(fn):
                 # Passed through: what every caller of this helper hands it.
-                callers = calls_of.get(fn.name, [])
-                if not callers:
-                    found[(node.lineno, f"{fn.name}'s {given.id}, never called")] = None
-                for call in callers:
-                    arg = next((k.value for k in call.keywords if k.arg == given.id), None)
-                    if arg is None and given.id in params and len(call.args) > params.index(given.id):
-                        arg = call.args[params.index(given.id)]
-                    name, schema = _resolve(arg)
-                    found[(call.lineno, f"{name}, through {fn.name}")] = schema
+                through(fn, given.id, [fn.name])
             else:
                 name, schema = _resolve(given)
                 if schema is None and isinstance(given, ast.Name):
@@ -245,6 +271,21 @@ def run():
     finally:
         m.anthropic.Anthropic = was_anth
         m.claude_configured = was_conf
+
+    s.section("Every field the receipt readers ask for is required, null when it is not there")
+    for name in ("RECEIPT_SCHEMA", "RECEIPTS_IN_PHOTO_SCHEMA", "RECEIPTS_IN_PDF_SCHEMA"):
+        optional = count(getattr(m, name))[1]
+        s.check(f"{name} has no optional field: optional fields are what make a schema "
+                "too complex, and with ten it refused every receipt on 15 Dec 2026",
+                not optional, detail=", ".join(optional))
+    box = m.RECEIPTS_IN_PDF_SCHEMA["properties"]["receipts"]["items"]["properties"]["box"]
+    s.check("a field that could be left out but not be null may now be null: the box of a "
+            "document alone on its page of a PDF",
+            any(alt.get("type") == "null" for alt in box.get("anyOf") or [])
+            and "left" in m.json.dumps(box))
+    kinds = m.RECEIPT_SCHEMA["properties"]["kind"]
+    s.check("and one with a list of answers keeps its list, not a null beside it",
+            "enum" in kinds and "anyOf" not in kinds)
 
     s.section("Only an empty check field is taken as nothing printed")
     reading = m.receipt_blanks_to_none({"iban": "FR76 3000", "doubts": "", "vendor_name": ""})
