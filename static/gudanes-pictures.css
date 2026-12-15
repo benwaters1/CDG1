@@ -1508,9 +1508,11 @@ body.has-hero .g-top:not(.is-solid) .g-curtop__s{ color: #fff; }
 .g .g-open-day__cap{ margin-top: var(--s3); font-family: var(--serif); font-style: italic; font-size: 16px; line-height: 1.5; color: var(--ink-soft, #5b4a33); text-align: center; }
 
 /* 26 Nov 2026: one small print on its own (the bride at the gates, on /events/weddings), centred, never wider
-   than its 387px file allows. */
-.g .g-print{ margin: 0 auto var(--s6); max-width: 24rem; }
-.g .g-print img{ width: 100%; height: auto; }
+   than its 387px file allows. 15 Dec 2026: its own name. It was .g-print, which /press's six pages in a row
+   took on 23 Nov for a six-column grid, later in gudanes.css: the bride was drawn in one column of six, 60px
+   wide, above the guest's words, and nothing reported it. */
+.g .g-loneprint{ margin: 0 auto var(--s6); max-width: 24rem; }
+.g .g-loneprint img{ width: 100%; height: auto; }
 
 /* ==========================================================================
    THE MENU'S TWO BOXES, SMALLER (owner, 26 Nov 2026, a phone screenshot:
