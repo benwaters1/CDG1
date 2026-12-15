@@ -303,7 +303,11 @@ m = _harness.m
 # 12 Dec 2026: moved to 3b3e72a, the private retreat at two nights or more (owner: "say 2 nights or more"):
 # its figures strip, opening, finer details and descriptions. Against 3496f2a that listed /events/private
 # alone. Was: "3496f2a"
-COPY_BASE = "e434e88"
+# 15 Dec 2026: moved to d126d52, rooms booked together (owner: "they can put in their guests and it does the
+# listing of the rooms with the minimum price available"). The menu's booking box gained Guests, so against
+# e434e88 every public page differed there and nowhere else, and the room pages' "More than one room?" now
+# points to the whole-party search. Was: "e434e88"
+COPY_BASE = "d126d52"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
