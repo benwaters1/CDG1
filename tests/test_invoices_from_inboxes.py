@@ -254,6 +254,10 @@ def run():
     s = Suite("Invoices from the inboxes")
     oc, ec, _owner, _emp = clients()
     cleanup()
+    # Filing in folders has its own suite (test_accounts_inbox_folders),
+    # with a stand-in Microsoft that keeps emails in folders; this one's
+    # does not.
+    setting("receipts_mail_sort", "0")
 
     # ------------------------------------------------------------------
     s.section("Every letter the app sends says so")
@@ -729,7 +733,7 @@ def run():
                     data={"mailbox": BOX, "message_id": "m-passed"}).status_code in (302, 403))
 
     # ------------------------------------------------------------------
-    s.section("Tagged green only when it is in Pennylane, then filed")
+    s.section("Tagged green only when it is in Pennylane")
     with Inboxes(g, sorter):
         tagged, filed, refused = m.receipt_mail_follow_up("zz-token")
     s.check("nothing is tagged while its invoice is still on its way", tagged == 0 and not g.patched)
@@ -748,14 +752,12 @@ def run():
             g.master[BOX] == [{"displayName": "On Pennylane", "color": "preset4"}],
             detail=str(g.master[BOX]))
     s.check("and no other email is tagged", g.patched == ["m-supplier"], detail=str(g.patched))
-    s.check("with nothing moved, as no folder is named", not g.moved and seen("m-supplier")["tagged_at"]
-            and not seen("m-supplier")["filed_at"])
-    setting("receipts_mail_folder", "Factures")
+    s.check("and tagging moves nothing: filing is the sorter's",
+            not g.moved and seen("m-supplier")["tagged_at"] and not seen("m-supplier")["filed_at"])
     with Inboxes(g, sorter):
         tagged, filed, refused = m.receipt_mail_follow_up("zz-token")
-    s.check("with a folder named, it is filed in it, by year, the folders made",
-            filed == 1 and g.moved == [("m-supplier", g.folders[(BOX, g.folders[(BOX, None, "Factures")], "2026")])],
-            detail=f"{g.moved} {g.folders}")
+    s.check("tagged once, not again every hour", tagged == 0 and g.patched == ["m-supplier"],
+            detail=str(g.patched))
     s.check("and the colour is not made twice", len(g.master[BOX]) == 1)
     conn = db()
     conn.execute("UPDATE receipt_snaps SET pl_sent_at = ? WHERE mail_box = ? AND mail_id = ?",
@@ -851,15 +853,16 @@ def run():
         "receipts_email_to": "", "receipts_onedrive_user": "", "receipts_onedrive_folder": "Reçus",
         "receipts_bank_since": "", "receipts_days_before": "3", "receipts_days_after": "10",
         "receipts_wait_days": "7", "receipts_mail_on": "1", "receipts_mail_boxes": f"{BOX}; {OTHER_BOX}",
-        "receipts_mail_since": "2026-10-01", "receipts_mail_folder": "Factures/2026:*"})
+        "receipts_mail_since": "2026-10-01", "receipts_mail_sort": "1", "receipts_fy_start": "4"})
     conn = db()
     s.check("the inbox settings save", m.receipt_setting(conn, "receipts_mail_on") == "1"
             and m.receipt_setting(conn, "receipts_mail_boxes") == f"{BOX}, {OTHER_BOX}"
             and m.receipt_setting(conn, "receipts_mail_since") == "2026-10-01",
             detail=m.receipt_setting(conn, "receipts_mail_boxes"))
-    s.check("and a folder name keeps no character Outlook refuses",
-            m.receipt_setting(conn, "receipts_mail_folder") == "Factures2026",
-            detail=m.receipt_setting(conn, "receipts_mail_folder"))
+    s.check("and so do the folders and the month the financial year starts",
+            m.receipt_setting(conn, "receipts_mail_sort") == "1"
+            and m.receipt_setting(conn, "receipts_fy_start") == "4",
+            detail=m.receipt_setting(conn, "receipts_fy_start"))
     conn.close()
     r = oc.post("/admin/receipts/settings", data={"receipts_mail_boxes": "not an address"},
                 follow_redirects=True)

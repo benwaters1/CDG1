@@ -161,6 +161,7 @@ SUITES = [
     "test_receipt_bank_names",
     "test_receipt_photo_batch",
     "test_receipt_pieces_and_copies",
+    "test_accounts_inbox_folders",
     "test_invoices_to_pay",
     "test_supplier_accounts_learned",
     "test_receipt_categories",

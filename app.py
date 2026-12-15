@@ -9751,6 +9751,20 @@ def init_db():
         # needs the owner; cleared when it takes the flag off again.
         ("receipt_mail_seen_flagged_at",
          "ALTER TABLE receipt_mail_seen ADD COLUMN flagged_at TEXT"),
+        # The folder the house filed an email in (receipt_mail_sort), as names
+        # from the top ("Reconciled/FY26-27"), and the folder's id; "owner"
+        # once the owner moved it themselves, "gone" once it was deleted.
+        ("receipt_mail_seen_filed_as",
+         "ALTER TABLE receipt_mail_seen ADD COLUMN filed_as TEXT"),
+        ("receipt_mail_seen_filed_folder_id",
+         "ALTER TABLE receipt_mail_seen ADD COLUMN filed_folder_id TEXT"),
+        # The receipt a letter of the app's is about, from its link (0: none).
+        ("receipt_mail_seen_about_snap",
+         "ALTER TABLE receipt_mail_seen ADD COLUMN about_snap INTEGER"),
+        # Why tagging, flagging or filing it was refused. Never in `error`,
+        # which is the reader's: an email with one is read again.
+        ("receipt_mail_seen_sort_error",
+         "ALTER TABLE receipt_mail_seen ADD COLUMN sort_error TEXT"),
         ("receipt_mail_seen_by_internet_id",
          "CREATE INDEX IF NOT EXISTS idx_receipt_mail_seen_internet "
          "ON receipt_mail_seen(internet_id)"),
@@ -109221,7 +109235,7 @@ def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None, parts=No
     """
     if not claude_configured() or not image_bytes:
         return None
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=RECEIPT_CLAUDE_TIMEOUT)
     ask, effort = "Read this receipt.", RECEIPT_EFFORT
     if recheck:
         ask = ("Read this document again, slowly, from the paper itself. A first reading "
@@ -109241,7 +109255,7 @@ def read_receipt(image_bytes, media_type="image/jpeg", *, recheck=None, parts=No
              {"type": "image", "source": {
                  "type": "base64", "media_type": media_type, "data": data}})
     try:
-        parsed, why = claude_structured(
+        parsed, why = receipt_claude_structured(
             client, schema=RECEIPT_SCHEMA, effort=effort,
             model=RECEIPT_MODEL, max_tokens=RECEIPT_MAX_TOKENS,
             system=RECEIPT_SYSTEM,
@@ -109491,6 +109505,51 @@ RECEIPTS_IN_PDF_SCHEMA = {
     "additionalProperties": False,
 }
 
+
+# Every field the receipt readers ask for is required, and null says it is
+# not there (15 Dec 2026). Ten were optional and nullable both -- two ways of
+# saying one thing -- and optional fields are what Anthropic names as what
+# makes a schema's grammar too big to build: with the long-receipt fields
+# added, it refused every reading as "too complex". A field that could be
+# left out but could not be null (the PDF's box, for a document alone on its
+# page) may now be null; one with a list of answers keeps it ("other",
+# "unknown"). Every reading is taken with .get(), so a null is what a missing
+# field always was.
+def receipt_schema_required(schema):
+    """The schema with every field of every object required."""
+    out = json.loads(json.dumps(schema))
+
+    def nullable(prop):
+        kind = prop.get("type")
+        return ((isinstance(kind, list) and "null" in kind)
+                or any(alt.get("type") == "null" for alt in prop.get("anyOf") or []))
+
+    def walk(node):
+        if isinstance(node, dict):
+            props = node.get("properties")
+            if isinstance(props, dict):
+                required = set(node.get("required") or [])
+                for key, prop in list(props.items()):
+                    if (key not in required and isinstance(prop, dict)
+                            and not nullable(prop) and "enum" not in prop):
+                        about = prop.pop("description", None)
+                        props[key] = {"anyOf": [prop, {"type": "null"}]}
+                        if about:
+                            props[key]["description"] = about
+                node["required"] = list(props)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(out)
+    return out
+
+
+RECEIPT_SCHEMA = receipt_schema_required(RECEIPT_SCHEMA)
+RECEIPTS_IN_PHOTO_SCHEMA = receipt_schema_required(RECEIPTS_IN_PHOTO_SCHEMA)
+RECEIPTS_IN_PDF_SCHEMA = receipt_schema_required(RECEIPTS_IN_PDF_SCHEMA)
+
 RECEIPTS_IN_PDF_SYSTEM = RECEIPT_SYSTEM + (
     " The PDF may be one document or several: a scanned stack of receipts, one to a "
     "page or several to a page, or an invoice running over several pages. List each "
@@ -109500,14 +109559,79 @@ RECEIPTS_IN_PDF_SYSTEM = RECEIPT_SYSTEM + (
 )
 
 
+# What a receipt reader does when Anthropic refuses its schema as too complex
+# (15 Dec 2026). The long-receipt work added three fields, and from that
+# afternoon's deploy every reading was refused -- 400, "Schema is too complex"
+# -- so nothing could be read, the joined long receipt #260 included. Every
+# limit Anthropic publishes was met (the schema-limit suite counts them); the
+# one behind this refusal is not published, and the key is only on the
+# server, so it cannot be measured here. The schemas now have no optional
+# field, which is what Anthropic names as the cost (receipt_schema_required).
+# If one is still refused, it is asked again at once without the printed time
+# and the background mark, keeping cut_off -- whether the paper runs off the
+# picture, which is how the second half of a long receipt is found and
+# joined -- and only then without cut_off too, as it was asked for weeks. The
+# step that worked is remembered for the process, and each refusal is a site
+# error, so the owner can see which.
+RECEIPT_SCHEMA_FALLBACKS = (("time_printed", "background"),
+                            ("time_printed", "cut_off", "background"))
+RECEIPT_SCHEMA_EXTRAS = RECEIPT_SCHEMA_FALLBACKS[-1]
+_RECEIPT_SCHEMA_REFUSED = {}
+
+
+def receipt_schema_lean(schema, drop=RECEIPT_SCHEMA_EXTRAS):
+    """The schema without the fields in `drop`, wherever they are in it."""
+    lean = json.loads(json.dumps(schema))
+
+    def strip(node):
+        if isinstance(node, dict):
+            props = node.get("properties")
+            if isinstance(props, dict):
+                for key in drop:
+                    props.pop(key, None)
+                if isinstance(node.get("required"), list):
+                    node["required"] = [k for k in node["required"] if k not in drop]
+            for value in node.values():
+                strip(value)
+        elif isinstance(node, list):
+            for value in node:
+                strip(value)
+    strip(lean)
+    return lean
+
+
+def receipt_claude_structured(client, *, schema, **request):
+    """claude_structured for a receipt reader: asked with the whole schema, and
+    while Anthropic refuses it as too complex, asked again at once with the
+    next step of RECEIPT_SCHEMA_FALLBACKS -- and from then on from that step."""
+    whole, key = schema, json.dumps(schema, sort_keys=True)
+    last = len(RECEIPT_SCHEMA_FALLBACKS)
+    for step in range(_RECEIPT_SCHEMA_REFUSED.get(key, 0), last + 1):
+        # The whole schema, or it less this step's fields: never more than it.
+        # Sent under its own name, so the schema-limit suite follows it to
+        # each reader and counts the whole one.
+        schema = receipt_schema_lean(whole, RECEIPT_SCHEMA_FALLBACKS[step - 1]) if step else whole
+        try:
+            return claude_structured(client, schema=schema, **request)
+        except Exception as e:
+            if "too complex" not in str(e).lower() or step == last:
+                raise
+            _RECEIPT_SCHEMA_REFUSED[key] = step + 1
+            without = ", ".join(RECEIPT_SCHEMA_FALLBACKS[step])
+            log_line(f"[claude] a receipt schema was refused as too complex; asked again "
+                     f"without {without}")
+            note_site_error("job", f"the receipt reader's schema, asked again without {without}",
+                            e)
+
+
 def _receipt_listing(block, schema, system, ask, what):
     """One request that lists every document in a photograph or a PDF, read.
     The parsed answer, or None with _LAST_RECEIPT_READ.why saying why."""
     if not claude_configured():
         return None
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=RECEIPT_CLAUDE_TIMEOUT)
     try:
-        parsed, why = claude_structured(
+        parsed, why = receipt_claude_structured(
             client, schema=schema, effort=RECEIPT_EFFORT, model=RECEIPT_MODEL,
             max_tokens=RECEIPT_MAX_TOKENS, system=system,
             messages=[{"role": "user", "content": [block, {"type": "text", "text": ask}]}],
@@ -109663,6 +109787,12 @@ RECEIPT_LINK_HOURLY = 400
 # How long the worker sleeps when nothing wakes it. A photograph wakes it at
 # once; this is for retries that have come due.
 RECEIPT_WORKER_IDLE_SECONDS = 120
+# One step longer than this and the worker is taken to have stuck: it is
+# started again, and the receipt it stuck on put off (watch_receipt_worker).
+RECEIPT_WORKER_STUCK_MINUTES = 30
+# Each call to Claude the receipt work makes gives up after this many
+# seconds. The library's own default is ten minutes, tried three times.
+RECEIPT_CLAUDE_TIMEOUT = 240
 # A claim older than this belongs to a worker that died mid-receipt.
 RECEIPT_CLAIM_STALE_MINUTES = 15
 # Pennylane allows 25 requests in any five seconds, per token, and answers a
@@ -109702,9 +109832,12 @@ RECEIPT_SETTING_DEFAULTS = {
     "receipts_mail_boxes": "",
     # Empty means the bank lines' first day.
     "receipts_mail_since": "",
-    # A folder to move an email into once it is in Pennylane, by year. Empty
-    # leaves it where it is, tagged.
-    "receipts_mail_folder": "",
+    # The accounts inbox sorted into folders by the state of what is in each
+    # email -- Issues, Unreconciled, Reconciled by financial year (owner,
+    # 15 Dec 2026, receipt_mail_sort). On, because the owner asked for it.
+    "receipts_mail_sort": "1",
+    # The month the financial year starts, for Reconciled/FY26-27.
+    "receipts_fy_start": "7",
     # The bank lines read from Pennylane start here. Empty means the first of
     # January last year, which covers a year-end backlog.
     "receipts_bank_since": "",
@@ -112184,9 +112317,16 @@ def receipt_retake_pending(snap):
     return datetime.now(timezone.utc) - received < timedelta(hours=RECEIPT_UNREADABLE_EMAIL_HOURS)
 
 
-def receipt_email_reason(snap, ctx):
+def receipt_email_reason(snap, ctx, *, sticky=False):
     """Why accounts should hear about this receipt, as a RECEIPT_EMAIL_WHY key,
-    or None. None for every receipt that went to Pennylane or is on its way."""
+    or None. None for every receipt that went to Pennylane or is on its way.
+
+    `sticky` for a flag or a folder, which can be undone: no bank line is
+    still no bank line while it waits to be looked for again after the next
+    sync. A letter goes once, so it waits for the fresh look; a flag that
+    waited for it came off every hour at the sync and was missing whenever
+    the worker was behind -- on 15 Dec 2026 every "no bank line" email in
+    accounts@ was unflagged so."""
     if snap["set_aside_at"] or snap["pl_sent_at"] or snap["pl_matched_at"] or snap["split_count"]:
         return None
     if not receipt_ready(snap):
@@ -112213,7 +112353,9 @@ def receipt_email_reason(snap, ctx):
     # Not until it has been looked for among bank lines read since it was
     # last looked for, and not until the days for its line to arrive are up.
     synced = ctx["synced_at"]
-    if not synced or not snap["bank_looked_at"] or snap["bank_looked_at"] < synced:
+    if not snap["bank_looked_at"]:
+        return None
+    if not sticky and (not synced or snap["bank_looked_at"] < synced):
         return None
     day = parse_date(snap["spent_on"] or "")
     if not day or (ctx["today"] - day).days < receipt_wait_days(snap, ctx["wait_days"]):
@@ -112634,7 +112776,7 @@ def ask_receipt_category(ask, labels):
                              "better": {"type": "string"},
                              "mixed": {"type": "boolean"}}}
     try:
-        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=RECEIPT_CLAUDE_TIMEOUT)
         parsed, why = claude_structured(
             client, schema=schema, effort="low", model=RECEIPT_CATEGORY_MODEL,
             max_tokens=1000, system=RECEIPT_CATEGORY_SYSTEM,
@@ -112753,7 +112895,7 @@ def ask_receipt_split(ask, labels, block):
                                      "what": {"type": "string"}}}},
                   "why": {"type": "string"}}}
     try:
-        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=RECEIPT_CLAUDE_TIMEOUT)
         parsed, why = claude_structured(
             client, schema=schema, effort="medium", model=RECEIPT_CATEGORY_MODEL,
             max_tokens=4000, system=RECEIPT_SPLIT_SYSTEM,
@@ -113961,6 +114103,7 @@ def process_receipt_snap(snap_id, *, max_steps=12):
             conn.close()
             if not step:
                 break
+            _RECEIPT_WORKER["on"][threading.get_ident()] = (snap_id, step, time.monotonic())
             try:
                 RECEIPT_STEPS[step](snap_id)
             except Exception as e:
@@ -113985,6 +114128,7 @@ def process_receipt_snap(snap_id, *, max_steps=12):
             if after and after["next_try_at"] and after["next_try_at"] > datetime.now(timezone.utc).isoformat():
                 break
     finally:
+        _RECEIPT_WORKER["on"].pop(threading.get_ident(), None)
         _receipt_set(snap_id, claimed_at=None)
     return done
 
@@ -114024,14 +114168,16 @@ def wake_receipt_worker():
     _RECEIPT_WAKE.set()
 
 
-def work_through_receipts():
+def work_through_receipts(generation=None):
     """Everything due, one receipt at a time, until nothing is. The count.
 
     A receipt is taken up at most three times a pass: one that keeps finding
     something to do without getting anywhere must not hold the rest behind it.
+    A worker that has been replaced (watch_receipt_worker) stops at the next
+    receipt, so two never work through the same list.
     """
     total, seen = 0, {}
-    while True:
+    while generation is None or _RECEIPT_WORKER["generation"] == generation:
         conn = get_db()
         due = [i for i in receipts_due(conn, limit=200) if seen.get(i, 0) < 3][:40]
         conn.close()
@@ -114039,25 +114185,95 @@ def work_through_receipts():
             return total
         moved = 0
         for snap_id in due:
+            if generation is not None and _RECEIPT_WORKER["generation"] != generation:
+                return total
             seen[snap_id] = seen.get(snap_id, 0) + 1
             if process_receipt_snap(snap_id):
                 moved += 1
         total += moved
         if not moved:
             return total
+    return total
 
 
-def receipt_worker_loop():
-    while True:
+# The receipt worker as it stands: which thread is the one that counts, and
+# what each thread is on (receipt, step, since). 15 Dec 2026: the worker
+# stopped mid-afternoon with nothing said -- no error, no site error -- and
+# for hours nothing was read, matched or filed, a receipt joined that evening
+# sat unread, and every "no bank line" flag in accounts@ waited on it.
+_RECEIPT_WORKER = {"generation": 0, "thread": None, "on": {}}
+
+
+def receipt_worker_loop(generation=0):
+    while _RECEIPT_WORKER["generation"] == generation:
         _RECEIPT_WAKE.wait(timeout=RECEIPT_WORKER_IDLE_SECONDS)
+        if _RECEIPT_WORKER["generation"] != generation:
+            return
         _RECEIPT_WAKE.clear()
         try:
             with app.test_request_context(base_url=PUBLIC_BASE_URL or None):
                 g.change_job = "receipts"
-                work_through_receipts()
+                work_through_receipts(generation)
         except Exception as e:
             log_line(f"[receipts] worker pass failed: {e}")
             note_site_error("loop", "the receipt worker", e)
+
+
+def start_receipt_worker():
+    """A receipt worker thread, the one that counts from now on. One before it
+    stops at its next receipt, if it ever comes back from where it stuck."""
+    _RECEIPT_WORKER["generation"] += 1
+    gen = _RECEIPT_WORKER["generation"]
+    thread = threading.Thread(target=receipt_worker_loop, args=(gen,), daemon=True,
+                              name=f"receipt-worker-{gen}")
+    _RECEIPT_WORKER["thread"] = thread
+    thread.start()
+    return thread
+
+
+def receipt_worker_stuck():
+    """(receipt, step, minutes, where) when the worker has stopped, or been on
+    one step longer than RECEIPT_WORKER_STUCK_MINUTES; None while it is well.
+    `where` is the worker's own stack, function and line, innermost first,
+    so the cause is named rather than guessed at."""
+    thread = _RECEIPT_WORKER["thread"]
+    if thread is None:
+        return None
+    if not thread.is_alive():
+        return None, None, 0, "the worker thread had ended"
+    doing = _RECEIPT_WORKER["on"].get(thread.ident)
+    if not doing:
+        return None
+    snap_id, step, since = doing
+    minutes = (time.monotonic() - since) / 60
+    if minutes < RECEIPT_WORKER_STUCK_MINUTES:
+        return None
+    frame = sys._current_frames().get(thread.ident)
+    where = " < ".join(f"{f.name} ({os.path.basename(f.filename)}:{f.lineno})"
+                       for f in reversed(traceback.extract_stack(frame)[-8:])) \
+        if frame else "not known"
+    return snap_id, step, int(minutes), where
+
+
+def watch_receipt_worker():
+    """Started again when it has stopped or stuck, from the automation loop
+    every five minutes. The receipt it stuck on is put off six hours, so the
+    new worker does not stick on it too, and where it stuck is kept as a site
+    error. Words for the log, or None while it is well."""
+    stuck = receipt_worker_stuck()
+    if not stuck:
+        return None
+    snap_id, step, minutes, where = stuck
+    said = (f"the receipt worker was on #{snap_id} ({step}) for {minutes} minutes"
+            if snap_id else "the receipt worker had stopped") + ", and was started again"
+    note_site_error("loop", "the receipt worker", RuntimeError(f"{said}. Where: {where}"))
+    if snap_id:
+        _receipt_set(snap_id, claimed_at=None, next_try_at=(
+            datetime.now(timezone.utc) + timedelta(hours=6)).isoformat())
+    start_receipt_worker()
+    wake_receipt_worker()
+    log_line(f"[receipts] {said}")
+    return said
 
 
 def run_receipt_bank_sync_job(conn):
@@ -114603,7 +114819,7 @@ def triage_invoice_mail(subject, sender, text, files):
     ask = (f"From: {sender}\nSubject: {subject}\nAttached files:\n{listing}\n\n"
            f"The email:\n{text[:12000]}")
     try:
-        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=RECEIPT_CLAUDE_TIMEOUT)
         parsed, why = claude_structured(
             client, schema=RECEIPT_MAIL_TRIAGE_SCHEMA, effort="low",
             model=RECEIPT_MAIL_TRIAGE_MODEL, max_tokens=4000,
@@ -114877,9 +115093,9 @@ def run_receipt_mail_job(conn):
         said.append(f"{mailbox}: {looked} looked at, {took} with an invoice")
         if error:
             failed.append(f"{mailbox}: {error}")
-    tagged, filed, tag_error = receipt_mail_follow_up(token)
-    if tagged or filed:
-        said.append(f"{tagged} tagged {RECEIPT_MAIL_TAG}, {filed} filed")
+    tagged, _filed, tag_error = receipt_mail_follow_up(token)
+    if tagged:
+        said.append(f"{tagged} tagged {RECEIPT_MAIL_TAG}")
     if tag_error:
         failed.append(tag_error)
     flagged, unflagged, flag_error = receipt_mail_flags(token)
@@ -114887,6 +115103,13 @@ def run_receipt_mail_job(conn):
         said.append(f"{flagged} flagged, {unflagged} flag(s) taken off")
     if flag_error:
         failed.append(flag_error)
+    moved, l_flagged, l_unflagged, owners, sort_error = receipt_mail_sort(token)
+    if moved or l_flagged or l_unflagged or owners:
+        said.append(f"{moved} filed in folders, {l_flagged} letter(s) flagged, "
+                    f"{l_unflagged} letter flag(s) taken off"
+                    + (f", {owners} left where the owner put them" if owners else ""))
+    if sort_error:
+        failed.append(sort_error)
     wake_receipt_worker()
     if failed:
         raise JobFailed("; ".join(said + failed))
@@ -114983,10 +115206,11 @@ def receipt_mail_on_pennylane(conn, mailbox, message_id):
     return True
 
 
-def _receipt_mail_folder(token, mailbox, name, year, cache):
-    """The folder an email is filed in, made when it is not there: the owner's
-    folder, and inside it one for the year."""
-    key = (mailbox, name, year)
+def _receipt_mail_folder(token, mailbox, parts, cache):
+    """The folder an email is filed in, made where it is not there: one at the
+    top of the mailbox, and inside it each below ("Reconciled", "FY26-27").
+    (its id, or None and Microsoft's words.)"""
+    key = (mailbox, tuple(parts))
     if key in cache:
         return cache[key]
 
@@ -115003,19 +115227,21 @@ def _receipt_mail_folder(token, mailbox, name, year, cache):
                                                 headers=RECEIPT_MAIL_PREFER)
         return ((made or {}).get("id"), None) if status in (200, 201) else (None, err)
 
-    top, err = child(f"/users/{mailbox}/mailFolders", name)
-    if not top:
-        return None, err
-    inner, err = child(f"/users/{mailbox}/mailFolders/{top}/childFolders", str(year))
-    cache[key] = (inner, err)
-    return inner, err
+    parent, fid, err = f"/users/{mailbox}/mailFolders", None, None
+    for name in parts:
+        fid, err = child(parent, str(name))
+        if not fid:
+            break
+        parent = f"/users/{mailbox}/mailFolders/{fid}/childFolders"
+    cache[key] = (fid, None) if fid else (None, err)
+    return cache[key]
 
 
 def receipt_mail_needs_you(conn, mailbox, message_id, ctx):
     """Whether any receipt taken from this email needs the owner: what a
     photograph's would be emailed about (receipt_email_reason) -- not read,
     figures that do not add up, no bank line by now, Pennylane refusing."""
-    return any(receipt_email_reason(d, ctx) for d in conn.execute(
+    return any(receipt_email_reason(d, ctx, sticky=True) for d in conn.execute(
         "SELECT * FROM receipt_snaps WHERE mail_box = ? AND mail_id = ? "
         "AND split_count IS NULL", (mailbox, message_id)).fetchall())
 
@@ -115031,7 +115257,8 @@ def receipt_mail_flags(token):
     ctx = receipt_context(conn)
     rows = conn.execute(
         "SELECT mailbox, message_id, flagged_at FROM receipt_mail_seen "
-        "WHERE outcome = 'read' AND documents > 0").fetchall()
+        "WHERE outcome = 'read' AND documents > 0 "
+        "AND COALESCE(filed_as, '') != 'gone'").fetchall()
     todo = []
     for r in rows:
         needs = receipt_mail_needs_you(conn, r["mailbox"], r["message_id"], ctx)
@@ -115046,6 +115273,14 @@ def receipt_mail_flags(token):
         code, _body, err = graph_mailbox_write(
             "PATCH", f"/users/{mailbox}/messages/{mid}", token,
             {"flag": {"flagStatus": status}}, headers=RECEIPT_MAIL_PREFER)
+        if code not in (200, 204) and _graph_gone(err):
+            # Deleted in Outlook: let go of, not refused again every hour.
+            conn = get_db()
+            conn.execute("UPDATE receipt_mail_seen SET filed_as = 'gone', flagged_at = NULL "
+                         "WHERE mailbox = ? AND message_id = ?", (mailbox, mid))
+            conn.commit()
+            conn.close()
+            continue
         if code not in (200, 204):
             refused = refused or f"{mailbox}: flagging was refused ({err})"
             continue
@@ -115064,70 +115299,352 @@ def receipt_mail_flags(token):
 
 
 def receipt_mail_follow_up(token):
-    """Each email whose invoices are all in Pennylane now: tagged in Outlook,
-    and filed in the owner's folder if one is named. (tagged, filed, the
-    first refusal in words, or None)."""
+    """Each email whose invoices are all in Pennylane now, tagged "On
+    Pennylane" in green in Outlook. (tagged, 0, the first refusal in words, or
+    None.) Where it is filed is receipt_mail_sort's (15 Dec 2026), which puts
+    every email of the books where its state says, and moves it on.
+
+    A refusal is kept in sort_error, never in error: error is the reader's
+    own, and an email with one is read again from the start next hour."""
     conn = get_db()
-    folder = receipt_setting(conn, "receipts_mail_folder").strip()
     rows = conn.execute(
         """SELECT * FROM receipt_mail_seen WHERE outcome = 'read' AND documents > 0
-             AND (tagged_at IS NULL OR (? != '' AND filed_at IS NULL))
-           ORDER BY received_at LIMIT 200""", (folder,)).fetchall()
+             AND tagged_at IS NULL AND COALESCE(filed_as, '') != 'gone'
+           ORDER BY received_at LIMIT 200""").fetchall()
     ready = [r for r in rows if receipt_mail_on_pennylane(conn, r["mailbox"], r["message_id"])]
     conn.close()
-    tagged = filed = 0
-    refused, categories_made, folders = None, set(), {}
+    tagged = 0
+    refused, categories_made = None, set()
     for r in ready:
         mailbox, mid = r["mailbox"], r["message_id"]
+        if mailbox not in categories_made:
+            ensure_receipt_mail_category(token, mailbox)
+            categories_made.add(mailbox)
         sets = {}
-        if not r["tagged_at"]:
-            if mailbox not in categories_made:
-                ensure_receipt_mail_category(token, mailbox)
-                categories_made.add(mailbox)
-            current = graph_get(f"/users/{mailbox}/messages/{mid}", token,
-                                headers=RECEIPT_MAIL_PREFER, params={"$select": "categories"})
-            if current is None:
-                refused = refused or f"{mailbox}: {graph_last_error() or 'no answer'}"
-                sets["error"] = graph_last_error()
-            else:
-                cats = list(current.get("categories") or [])
-                if RECEIPT_MAIL_TAG not in cats:
-                    status, _b, err = graph_mailbox_write(
-                        "PATCH", f"/users/{mailbox}/messages/{mid}", token,
-                        {"categories": cats + [RECEIPT_MAIL_TAG]}, headers=RECEIPT_MAIL_PREFER)
-                    if status not in (200, 204):
-                        refused = refused or (f"{mailbox}: tagging was refused ({err}). It "
-                                              "needs Mail.ReadWrite on the inbox app.")
-                        sets["error"] = err
-                if "error" not in sets:
-                    sets["tagged_at"] = datetime.now(timezone.utc).isoformat()
-                    tagged += 1
-        if folder and not r["filed_at"] and (r["tagged_at"] or sets.get("tagged_at")):
-            # The house's year, not UTC's: an invoice that came at 00:30 on
-            # 1 January is filed under the new year, where the owner looks.
-            arrived = house_date(r["received_at"]) if r["received_at"] else None
-            year = str((arrived or house_today()).year)
-            fid, err = _receipt_mail_folder(token, mailbox, folder, year, folders)
-            if fid:
+        current = graph_get(f"/users/{mailbox}/messages/{mid}", token,
+                            headers=RECEIPT_MAIL_PREFER, params={"$select": "categories"})
+        if current is None and _graph_gone(graph_last_error()):
+            sets["filed_as"] = "gone"         # deleted: nothing to tag
+        elif current is None:
+            refused = refused or f"{mailbox}: {graph_last_error() or 'no answer'}"
+            sets["sort_error"] = (graph_last_error() or "no answer")[:300]
+        else:
+            cats = list(current.get("categories") or [])
+            if RECEIPT_MAIL_TAG not in cats:
                 status, _b, err = graph_mailbox_write(
-                    "POST", f"/users/{mailbox}/messages/{mid}/move", token,
-                    {"destinationId": fid}, headers=RECEIPT_MAIL_PREFER)
-            if fid and status in (200, 201):
-                sets["filed_at"] = datetime.now(timezone.utc).isoformat()
-                filed += 1
+                    "PATCH", f"/users/{mailbox}/messages/{mid}", token,
+                    {"categories": cats + [RECEIPT_MAIL_TAG]}, headers=RECEIPT_MAIL_PREFER)
+                if status not in (200, 204):
+                    refused = refused or (f"{mailbox}: tagging was refused ({err}). It "
+                                          "needs Mail.ReadWrite on the inbox app.")
+                    sets["sort_error"] = (err or "refused")[:300]
+            if "sort_error" not in sets:
+                sets.update(tagged_at=datetime.now(timezone.utc).isoformat(), sort_error=None)
+                tagged += 1
+        conn = get_db()
+        cols = ", ".join(f"{k} = ?" for k in sets)
+        conn.execute(f"UPDATE receipt_mail_seen SET {cols} WHERE mailbox = ? AND "
+                     "message_id = ?", (*sets.values(), mailbox, mid))
+        conn.commit()
+        conn.close()
+    return tagged, 0, refused
+
+
+# --- the accounts inbox, in folders (15 Dec 2026) ----------------------------
+#
+# The owner, 15 Dec 2026, of accounts@: "can you put all those emails into
+# folders too, i note none have flags like i asked, i need the accounts
+# tidier", and then "make sure the files make sense and are automatic,
+# reconciled FY26/27 etc, unreconciled, issues". Every email of the books goes
+# where its state says, and moves on by itself when the state changes:
+#
+#   Issues               something in it needs the owner: not read, figures
+#                        that do not add up, no bank line by now, a line to
+#                        pick, Pennylane refusing, paid in cash. Flagged too.
+#   Unreconciled         read and in order, waiting for its bank line.
+#   Reconciled/FY26-27   on its bank line in Pennylane, under the financial
+#                        year of the date on it.
+#   Set aside            set aside on its page: not for the books.
+#   Reports              the morning list of what was done, a day after it came.
+#   From the app         every other letter the app sent to the inbox
+#                        (backups, summaries, notices), a day after it came.
+#
+# An invoice that came by email is filed by its own receipts. A letter the app
+# wrote about a photographed receipt is filed by that receipt, found from the
+# link in it -- so the letter saying a receipt could not be read moves to
+# Reconciled when that receipt is on its line. An email still being read stays
+# in the inbox until there is something to say about it.
+#
+# Only ever moved out of the inbox, or out of the folder this put it in: one
+# the owner moved, or deleted, is theirs, and is left where they put it.
+
+RECEIPT_SORT_FOLDERS = {
+    "issue": "Issues", "unreconciled": "Unreconciled", "reconciled": "Reconciled",
+    "aside": "Set aside", "report": "Reports", "app": "From the app",
+}
+# The app's reports and notices stay in the inbox this long first, to be seen
+# there. A receipt's letter goes when its receipt says.
+RECEIPT_SORT_SETTLE_HOURS = 24
+# Moves in one hourly run: a first run on a full inbox does the rest an hour on.
+RECEIPT_SORT_PER_RUN = 150
+# Letters opened in one run for the receipt they are about (each once, ever).
+RECEIPT_SORT_LETTERS_PER_RUN = 80
+
+
+def receipt_fy_start(conn):
+    """The month the house's financial year starts, 1 to 12."""
+    return _receipt_int_setting(conn, "receipts_fy_start", 1, 12)
+
+
+def receipt_financial_year(day, start_month):
+    """The financial year a day falls in, as its folder is named: FY26-27 for
+    the year that starts in July 2026, FY2026 when the year is the calendar's."""
+    if start_month == 1:
+        return f"FY{day.year}"
+    start = day.year if day.month >= start_month else day.year - 1
+    return f"FY{start % 100:02d}-{(start + 1) % 100:02d}"
+
+
+def receipt_books_state(conn, snap, ctx, _depth=0):
+    """Where one receipt stands for the books, as the accounts inbox files it:
+    'issue' (it needs the owner), 'unreconciled' (in order, waiting for its
+    bank line), 'reconciled' (on its line in Pennylane), 'aside' (set aside,
+    not for the books), or None while it is still being read, or has its day
+    for a retake, and there is nothing to say yet. A card slip kept with its
+    receipt, a piece joined into a long one and a copy stand where that
+    receipt stands; a photograph of several, where its receipts do."""
+    if snap["split_count"]:
+        parts = conn.execute("SELECT * FROM receipt_snaps WHERE parent_id = ?",
+                             (snap["id"],)).fetchall()
+        return receipt_mail_state(conn, parts, ctx)[0] if parts else None
+    if snap["pl_sent_at"] or snap["pl_matched_at"]:
+        return "reconciled"
+    if snap["set_aside_at"]:
+        if snap["pl_covered_txn_id"]:
+            return "reconciled"
+        other = snap["joined_into"] or snap["slip_of"] or snap["duplicate_of"]
+        if other and _depth < 3:
+            twin = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (other,)).fetchone()
+            if twin:
+                return receipt_books_state(conn, twin, ctx, _depth + 1)
+        return "aside"
+    if receipt_email_reason(snap, ctx, sticky=True):
+        return "issue"
+    if not snap["read_at"] and not snap["checked_at"]:
+        return None
+    if not receipt_ready(snap) or receipt_doubtful(snap):
+        return None
+    return "unreconciled"
+
+
+def receipt_mail_state(conn, docs, ctx):
+    """One email's state from its receipts': an issue if any is one, nothing
+    yet while any is still being read, unreconciled while any waits for its
+    line, reconciled once all are in the books, set aside if none is.
+    (state, the day its financial year is told by, or None.)"""
+    states = [(receipt_books_state(conn, d, ctx), d) for d in docs]
+    names = [s for s, _d in states]
+    if not names or None in names and "issue" not in names:
+        return None, None
+    if "issue" in names:
+        return "issue", None
+    if "unreconciled" in names:
+        return "unreconciled", None
+    if "reconciled" in names:
+        days = [parse_date(d["spent_on"] or "") for s, d in states if s == "reconciled"]
+        days = [x for x in days if x]
+        return "reconciled", (min(days) if days else None)
+    return "aside", None
+
+
+def receipt_own_mail_kind(subject):
+    """What a letter the app sent to the inbox is, by the subject it writes:
+    'letter' about one receipt ("Receipt — Super U, €66.78: ..."), the
+    morning 'report' ("Receipts: 2 put on bank lines"), or any other 'app'
+    letter -- a backup, a summary, a booking notice."""
+    s = (subject or "").strip()
+    if re.match(r"Receipts\s*:", s):
+        return "report"
+    if re.match(r"Receipt(?!s)\b", s):
+        return "letter"
+    return "app"
+
+
+def _receipt_letter_about(token, mailbox, mid):
+    """The receipt a letter of the app's is about, from the link to its page in
+    it: its id, 0 when there is none, None when Microsoft did not give the
+    letter (graph_last_error says why)."""
+    got = graph_get(f"/users/{mailbox}/messages/{mid}", token, headers=RECEIPT_MAIL_PREFER,
+                    params={"$select": "body"})
+    if got is None:
+        return None
+    from urllib.parse import unquote
+    # Unquoted, for a link Outlook wrapped in a safe-link address.
+    text = unquote(html_unescape(((got.get("body") or {}).get("content")) or ""))
+    hit = re.search(r"/admin/receipts/(\d+)(?![\d/])", text)
+    return int(hit.group(1)) if hit else 0
+
+
+def _graph_gone(words):
+    """Whether Microsoft's words say the email is not there any more."""
+    return bool(words) and ("answered 404" in words or "NotFound" in words)
+
+
+def _receipt_sort_plan(conn, r, ctx, fy_start, now):
+    """(the folder an email belongs in, as names from the top, or None to
+    leave it; the flag a letter of the app's should carry: True, False, or
+    None to leave it). An invoice's own email is flagged by receipt_mail_flags."""
+    flag = None
+    if r["outcome"] == "read":
+        docs = conn.execute(
+            "SELECT * FROM receipt_snaps WHERE mail_box = ? AND mail_id = ? "
+            "AND split_count IS NULL", (r["mailbox"], r["message_id"])).fetchall()
+        state, day = receipt_mail_state(conn, docs, ctx)
+    else:
+        kind = receipt_own_mail_kind(r["subject"])
+        snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?",
+                            (r["about_snap"],)).fetchone() \
+            if kind == "letter" and r["about_snap"] else None
+        if snap is not None:
+            state, day = receipt_mail_state(conn, [snap], ctx)
+            flag = None if state is None else state == "issue"
+        else:
+            try:
+                came = datetime.fromisoformat(str(r["received_at"]).replace("Z", "+00:00"))
+                came = came if came.tzinfo else came.replace(tzinfo=timezone.utc)
+            except ValueError:
+                came = None
+            settled = came is None or now - came >= timedelta(hours=RECEIPT_SORT_SETTLE_HOURS)
+            state = ("report" if kind == "report" else "app") if settled else None
+            day, flag = None, (False if r["flagged_at"] else None)
+    if state is None:
+        return None, flag
+    top = RECEIPT_SORT_FOLDERS[state]
+    if state == "reconciled":
+        when = day or (house_date(r["received_at"]) if r["received_at"] else None) \
+            or house_today()
+        return (top, receipt_financial_year(when, fy_start)), flag
+    return (top,), flag
+
+
+def receipt_mail_sort(token):
+    """Every email of the books in the inboxes put in the folder its state
+    says, and moved on when that changes; a letter of the app's about a
+    receipt that needs the owner flagged, and the flag taken off again once it
+    does not. (moved, flagged, flags taken off, left where the owner put them,
+    the first refusal in words or None.) Nothing while receipts_mail_sort is
+    off. Never a write held open across a call to Microsoft."""
+    conn = get_db()
+    if receipt_setting(conn, "receipts_mail_sort") != "1":
+        conn.close()
+        return 0, 0, 0, 0, None
+    letters = [(r["mailbox"], r["message_id"]) for r in conn.execute(
+        "SELECT mailbox, message_id, subject FROM receipt_mail_seen WHERE outcome = 'ours' "
+        "AND about_snap IS NULL AND filed_as IS NULL ORDER BY received_at").fetchall()
+        if receipt_own_mail_kind(r["subject"]) == "letter"][:RECEIPT_SORT_LETTERS_PER_RUN]
+    conn.close()
+    refused = None
+    for mailbox, mid in letters:
+        about = _receipt_letter_about(token, mailbox, mid)
+        sets = {"about_snap": about}
+        if about is None:
+            words = graph_last_error() or "no answer"
+            if not _graph_gone(words):
+                refused = refused or f"{mailbox}: a letter could not be opened ({words})"
+                continue
+            sets = {"filed_as": "gone"}
+        conn = get_db()
+        cols = ", ".join(f"{k} = ?" for k in sets)
+        conn.execute(f"UPDATE receipt_mail_seen SET {cols} WHERE mailbox = ? AND message_id = ?",
+                     (*sets.values(), mailbox, mid))
+        conn.commit()
+        conn.close()
+
+    conn = get_db()
+    ctx = receipt_context(conn)
+    fy_start = receipt_fy_start(conn)
+    now = datetime.now(timezone.utc)
+    rows = conn.execute(
+        """SELECT * FROM receipt_mail_seen
+            WHERE ((outcome = 'read' AND documents > 0) OR outcome = 'ours')
+              AND COALESCE(filed_as, '') NOT IN ('owner', 'gone')
+            ORDER BY received_at""").fetchall()
+    todo = []
+    for r in rows:
+        if (r["outcome"] == "ours" and r["about_snap"] is None
+                and receipt_own_mail_kind(r["subject"]) == "letter"):
+            continue        # not opened yet, so its receipt is not known
+        path, flag = _receipt_sort_plan(conn, r, ctx, fy_start, now)
+        change = None
+        if r["outcome"] == "ours":
+            if flag is True and not r["flagged_at"]:
+                change = "flagged"
+            elif flag is False and r["flagged_at"]:
+                change = "notFlagged"
+        if path is not None and "/".join(path) == (r["filed_as"] or ""):
+            path = None
+        if change or path:
+            todo.append((r["mailbox"], r["message_id"], path, change, r["filed_folder_id"]))
+    conn.close()
+
+    moved = flagged = unflagged = owners = 0
+    folders, inboxes = {}, {}
+    for mailbox, mid, path, change, filed_in in todo:
+        sets = {}
+        if change:
+            code, _b, err = graph_mailbox_write(
+                "PATCH", f"/users/{mailbox}/messages/{mid}", token,
+                {"flag": {"flagStatus": change}}, headers=RECEIPT_MAIL_PREFER)
+            if code in (200, 204):
+                sets["flagged_at"] = now.isoformat() if change == "flagged" else None
+                flagged += change == "flagged"
+                unflagged += change != "flagged"
             else:
-                refused = refused or f"{mailbox}: filing into {folder} was refused ({err})"
-                sets["error"] = err
+                refused = refused or f"{mailbox}: flagging was refused ({err})"
+        if path and moved < RECEIPT_SORT_PER_RUN:
+            if mailbox not in inboxes:
+                got = graph_get(f"/users/{mailbox}/mailFolders/inbox", token,
+                                headers=RECEIPT_MAIL_PREFER, params={"$select": "id"})
+                inboxes[mailbox] = (got or {}).get("id")
+            here = graph_get(f"/users/{mailbox}/messages/{mid}", token,
+                             headers=RECEIPT_MAIL_PREFER, params={"$select": "parentFolderId"})
+            words = graph_last_error()
+            if not inboxes[mailbox]:
+                # Without the inbox to compare with, every email would look
+                # moved by the owner and be let go of for good.
+                refused = refused or f"{mailbox}: the inbox could not be found"
+            elif here is None:
+                if _graph_gone(words):
+                    sets["filed_as"] = "gone"
+                else:
+                    refused = refused or f"{mailbox}: an email could not be found ({words})"
+                    sets["sort_error"] = (words or "no answer")[:300]
+            elif here.get("parentFolderId") not in {inboxes[mailbox], filed_in} - {None}:
+                sets["filed_as"] = "owner"
+                owners += 1
+            else:
+                fid, err = _receipt_mail_folder(token, mailbox, path, folders)
+                status = None
+                if fid and fid != here.get("parentFolderId"):
+                    status, _b, err = graph_mailbox_write(
+                        "POST", f"/users/{mailbox}/messages/{mid}/move", token,
+                        {"destinationId": fid}, headers=RECEIPT_MAIL_PREFER)
+                if fid and (fid == here.get("parentFolderId") or status in (200, 201)):
+                    sets.update(filed_as="/".join(path), filed_folder_id=fid,
+                                filed_at=now.isoformat(), sort_error=None)
+                    moved += 1
+                else:
+                    refused = refused or (f"{mailbox}: filing into {'/'.join(path)} was "
+                                          f"refused ({err})")
+                    sets["sort_error"] = (err or "refused")[:300]
         if sets:
-            if "error" not in sets:
-                sets["error"] = None
             conn = get_db()
             cols = ", ".join(f"{k} = ?" for k in sets)
             conn.execute(f"UPDATE receipt_mail_seen SET {cols} WHERE mailbox = ? AND "
                          "message_id = ?", (*sets.values(), mailbox, mid))
             conn.commit()
             conn.close()
-    return tagged, filed, refused
+    return moved, flagged, unflagged, owners, refused
 
 
 def ensure_receipt_mail_category(token, mailbox):
@@ -115204,13 +115721,14 @@ def receipt_mail_setup(conn):
         "LIMIT 1").fetchone()
     taken = conn.execute("SELECT COUNT(*), COALESCE(SUM(documents), 0) FROM receipt_mail_seen "
                          "WHERE outcome = 'read'").fetchone()
-    folder = receipt_setting(conn, "receipts_mail_folder")
+    sorting = receipt_setting(conn, "receipts_mail_sort") == "1"
     said = (f"Read every hour for invoices: {boxes}, from "
             f"{format_date_short(receipt_mail_since(conn).isoformat())}. "
             f"{taken[0]} email{'' if taken[0] == 1 else 's'} so far held "
             f"{taken[1]} invoice{'' if taken[1] == 1 else 's'}. Each email is tagged "
             f"“{RECEIPT_MAIL_TAG}” in green once its invoice is in Pennylane"
-            + (f", and moved to the {folder} folder, by year." if folder else "."))
+            + (", and every email of the books is filed in Issues, Unreconciled or "
+               "Reconciled by financial year, as it stands." if sorting else "."))
     if refused:
         said += f" Microsoft refused the last one: {refused['error']}"
     return {"name": "Inboxes", "ok": not refused, "said": said}
@@ -116596,8 +117114,18 @@ def admin_receipts_settings():
     values["receipts_mail_boxes"] = ", ".join(boxes)
     mail_since = parse_date(f.get("receipts_mail_since") or "")
     values["receipts_mail_since"] = mail_since.isoformat() if mail_since else ""
-    values["receipts_mail_folder"] = re.sub(r'[\\/:*?"<>|#%]', "",
-                                            (f.get("receipts_mail_folder") or "")).strip()[:60]
+    if "receipts_fy_start" in f:
+        # Only from the form that has the fields: a post without them
+        # leaves both as they are.
+        values["receipts_mail_sort"] = "1" if f.get("receipts_mail_sort") else "0"
+        try:
+            month = int(f.get("receipts_fy_start") or 0)
+        except ValueError:
+            month = 0
+        if not 1 <= month <= 12:
+            flash("Choose the month the financial year starts in. Nothing was saved.", "error")
+            return redirect(url_for("admin_receipts") + "#settings")
+        values["receipts_fy_start"] = str(month)
     conn = get_db()
     was = receipts_onedrive_place(conn)
     was_folder = receipt_setting(conn, "receipts_onedrive_folder")
@@ -144197,6 +144725,10 @@ def automation_tick():
 def automation_loop():
     while True:
         try:
+            watch_receipt_worker()
+        except Exception as e:
+            note_site_error("loop", "watching the receipt worker", e)
+        try:
             automation_tick()
         except Exception as e:
             log_line(f"[automation] tick failed: {e}")
@@ -154758,7 +155290,7 @@ def start_background_work():
     threading.Thread(target=house_calendar_loop, daemon=True).start()
     # The receipts from a phone, one at a time as they arrive: a backlog of
     # hundreds must not hold the automation list behind it.
-    threading.Thread(target=receipt_worker_loop, daemon=True, name="receipt-worker").start()
+    start_receipt_worker()
 
 
 if __name__ == "__main__":
