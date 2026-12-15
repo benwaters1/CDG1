@@ -91,7 +91,15 @@ PAGES = {
         ("and all thirteen behind See all", r'See all 13 photos', 1),
     ],
     "/restoration": [
-        ("As We Found It: the fifteen as a contact sheet", r'class="g-bande g-bande--contact', 1),
+        # 15 Dec 2026 (owner: "theres better first photos than this", then "on the restoration and gallery they need
+        # to change themselves too - not everywhere but they need to auto scroll"): four open the section, the three
+        # beside the chateau changing by themselves to six more, and the rest as a strip that moves on its own.
+        ("As We Found It: the chateau down its drive and three rooms, the three changing by themselves",
+         r'<div class="g-mos g-mos--lead g-mos--4 [^"]*g-found__mos" data-turn>\s*<figure class="g-mos__i"><img [^>]*'
+         r'drive-under-a-storm-sky(?:(?!</div>).)*?(?:<figure class="g-mos__i" data-turn-place>.*?){3}'
+         r'<template data-turn-more>(?:<img [^>]*>){6}</template>', 1),
+        ("and the rest as a contact sheet that moves on its own",
+         r'class="g-bande g-bande--contact g-bande--moving\s*" aria-label="As we found it" tabindex="0" data-bande>', 1),
         ("The Family's Own Work: the long list in two halves, each beside a photograph", r'class="g-sp[^"]*">\s*<div class="g-sp__text">\s*<ul class="g-how">', 2),
         ("The Work, Room by Room: a slider", r'aria-label="The work, room by room"', 1),
         ("The Wallpaper: framed, and in a museum mount", r'<div class="g-pair"><figure class="g-cadre g-cadre--rect.*?<figure class="g-pp ', 1),
@@ -104,8 +112,12 @@ PAGES = {
         ("the chateau today across the page", r'class="g-plein "', 1),
     ],
     "/story": [
-        ("The People Who Keep It: three in an album", r'class="g-album g-album--3 ', 1),
-        ("and the rest in a slider", r'aria-label="The people who keep it"', 1),
+        # 15 Dec 2026 (owner: "it was meant to be a photo of mum and jas, mum and a dog, bruce, the harpers bazaar of
+        # me"). The album and the slider of nine went; the block is matched whole, so a fifth photograph fails it.
+        ("The People Who Keep It: the four photographs the owner named, and no more",
+         r'<div class="g-household g-rv">(?:\s*<figure class="g-household__p[^"]*"><img src="/static/img/family/'
+         r'(?:the-family-at-the-gates|on-the-balcony|bruce|harpers-bazaar-2014)\.jpg"[^>]*><figcaption[^>]*>[^<]*'
+         r'</figcaption></figure>){4}\s*</div>', 1),
     ],
     "/facilities": [
         ("The Grounds: a collage of four", r'class="g-mos g-mos--lead g-mos--4 ', 1),
@@ -131,7 +143,10 @@ PAGES = {
         ("the band of four: one photograph across the page, down the drive", r'class="g-plein "[^>]*>\s*<div class="g-plein__f"><img src="[^"]*down-the-drive', 1),
     ],
     "/gallery": [
-        ("the gallery as a masonry of mixed heights", r'g-gal--masonry', 1),
+        # 15 Dec 2026 (owner: "they need to auto scroll"): a strip to a section, moving on its own, every other one
+        # the other way; was a masonry of mixed heights.
+        ("each section a strip that moves on its own", r'<section class="g-bande g-bande--moving g-gal__strip g-lb-scope[^"]*"[^>]*\sdata-bande>', 5),
+        ("every other one the other way", r'g-gal__strip g-lb-scope g-bande--back"', 2),
         # 23 Nov (the live audit): a phone was sent 1600px for a 174px tile.
         ("each tile offered at the size it is shown", r'<img src="[^"]*" srcset="/pic/\d+/[^"]*" sizes="auto, ', 6),
         # and the lightbox opens the photograph's own file, not the small copy the page drew
@@ -368,7 +383,9 @@ def run():
         s.check("no band of four left (a film strip or one photograph across the page instead)",
                 'class="g-band"' not in shown)
         mos = re.findall(r'<div class="g-mos .*?</div>\s*(?=<(?!figure))', shown, re.S)
-        s.check("no collage of more than four", all(b.count("<img") <= 4 for b in mos))
+        # The photographs a collage changes to wait in a template, which the page does not draw.
+        s.check("no collage of more than four",
+                all(re.sub(r"<template\b.*?</template>", "", b, flags=re.S).count("<img") <= 4 for b in mos))
         keys, listed = [], set()
         for tag in re.findall(r"<img\b[^>]*>", shown):
             hit = re.search(r'\ssrc="([^"]*)"', tag)
@@ -395,6 +412,35 @@ def run():
         s.check("nor the same photograph under two names, by what is in it", not same,
                 detail="; ".join(" = ".join(pair) for pair in same[:3]))
     _unnamed_retreats(s, client)
+    s.section("Photographs that move by themselves: six pages, and nowhere else")
+    # 15 Dec 2026 (owner: "on the restoration and gallery they need to change themselves too - not everywhere but
+    # they need to auto scroll", then "not just restoration and gallery, make more of them scroll on their own but
+    # not all as itll make people [dizzy]" and "not only scroll but change too"). data-bande sets a strip moving,
+    # data-turn a collage changing and data-car-auto a slider turning; the script that does all three is on every
+    # page, so the pages are told apart by the attributes alone. The pages where a guest is choosing and paying (a
+    # room, the booking form, the retreats' dates) and the pages that are read (the story, the history) stay still.
+    from test_copy_unchanged import public_paths
+    movers, crowded = {}, []
+    for path in public_paths(client):
+        r = client.get(path)
+        if r.status_code != 200:
+            continue
+        page = r.get_data(as_text=True)
+        what = sorted(set(re.findall(r'\sdata-(bande|turn|car-auto)(?:="[^"]*")?[\s>]', page)))
+        if what:
+            movers[path] = what
+        # One thing moves in a section, not two: a collage that changes beside a slider that turns is the dizziness.
+        for sec in re.findall(r'<section class="g-sec[^"]*".*?</div></section>', page, re.S):
+            n = len(re.findall(r'\sdata-turn[\s>=]', sec)) + len(re.findall(r'\sdata-car-auto[\s>]', sec))
+            if n > 1:
+                crowded.append(path)
+    want = {"/restoration": ["bande", "turn"], "/gallery": ["bande"], "/events/weddings": ["turn"],
+            "/events/photoshoots": ["turn"], "/facilities": ["car-auto"], "/events/private": ["car-auto"]}
+    s.check("the photographs move on those six pages and on no other", sorted(movers) == sorted(want),
+            detail=str(sorted(movers)))
+    for path, what in sorted(want.items()):
+        s.check(f"{path}: {' and '.join(what)}", movers.get(path) == what, detail=str(movers.get(path)))
+    s.check("never two moving things in one section", not crowded, detail=str(crowded))
     return s
 
 

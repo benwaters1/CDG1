@@ -125,7 +125,9 @@
           </a></li>
           {% endfor %}
         </ul>
-        <p class="g-hbook__foot">Every meal, the wine, the château’s chefs and much more, with nothing to pay at the end. <a href="{{ url_for('workshops_public') }}#dates">See every date</a></p>
+        {#- 15 Dec 2026 (owner: "this needs to say ... your workshop/retreat ... is all inclusive, not that it includes
+            food and wine, it doesn't sound like a workshop then"): it says all inclusive first, and the classes. -#}
+        <p class="g-hbook__foot">Your retreat is all inclusive: your room, the classes, every meal and much more, with nothing to pay at the end. <a href="{{ url_for('workshops_public') }}#dates">See every date</a></p>
       </div>
       <div class="g-hbook__p" id="hb-s" role="tabpanel" aria-labelledby="hb-tab-s">
       <form class="g-herosearch" method="get" action="{{ url_for('book_rooms') }}#results">

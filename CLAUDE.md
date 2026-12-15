@@ -264,6 +264,17 @@ page rendered perfectly while doing the wrong thing.
   add a third-party call, add it there too. The suite runs against a copy of
   the REAL database, so "it only sends to test addresses" is never true here.
 
+- **A photograph beside words is as tall as the words.** A split drew its
+  photograph as a fixed 4:5 portrait and centred the words on it, so a
+  paragraph or two floated in a field of empty sand: thirteen sections on
+  eight pages, found by the owner, not by anything here ("those big gaps
+  dont look good ... it doesnt make you want to scroll"). The rule after
+  the split in `gudanes-pictures.css` sizes the photograph to the words,
+  24rem to 44rem, and the history page's postcards sit level and stay
+  beside their words. Don't fix one section with a class again: that is
+  how seven pages kept it. `test_split_heights` measures every public
+  page in a browser.
+
 - **Three names, one deployment.** www. is the public site, admin. the
   staff side (`ADMIN_HOST`), and the Railway address is the Outlook add-in's
   and must stay exactly as it is. One sign-in holds across the house's names

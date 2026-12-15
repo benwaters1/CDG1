@@ -94,15 +94,6 @@ def run():
     s.check("nothing in the page itself says three to seven nights, or from three nights",
             main and "three to seven nights" not in main and "from three nights" not in main)
 
-    # 12 Dec 2026 (owner, of Your Own Retreat: "this looks terrible the design"): its few words sat in the middle of a
-    # field of sand beside a 4:5 portrait twice their height, and At the Château's Tables did the same. Both splits
-    # carry g-sp--few, which draws the photograph landscape beside them on a wide screen.
-    for head in ("Your Own Retreat", "At the Château’s Tables"):
-        sp = re.search(r'<div class="g-sp([^"]*)">(?:(?!<div class="g-sp[ "]).)*?<h2 class="g-place">%s</h2>' % re.escape(head),
-                       page, re.S)
-        s.check(f"{head} is drawn as a few-words split", sp is not None and "g-sp--few" in sp.group(1).split(),
-                detail=sp.group(1) if sp else "split not found")
-
     s.section("What it includes is what a retreat includes, written once")
     incl = re.search(r'<section class="g-sec g-sec--sand g-wed-us g-priv-incl">(.*?)</section>', page, re.S)
     incl = incl.group(1) if incl else ""

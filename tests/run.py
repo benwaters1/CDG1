@@ -719,6 +719,8 @@ SUITES = [
     "test_private_top",
     # 24 Nov 2026: the private page is a private retreat; JBL (BRIEF-private-retreat-and-images, 1 and 2).
     "test_private_retreat",
+    "test_split_heights",
+    "test_navy_bands",
     # 25 Nov 2026: the RetreatGuru private stay, brought in and holding the château (the same brief, 1b).
     "test_private_stay_held",
     # 23 November 2026: the photographs the owner will not have on the site, by what they show.

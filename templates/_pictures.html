@@ -63,8 +63,11 @@
     a desktop; never moves on its own. A slide may be a dict with href and
     title (a room card) instead of a plain photograph. -#}
 {#- thumbs=True adds a strip of small photographs under the slider, each a button to its slide: a room's own gallery. -#}
-{% macro carrousel(slides, label, cls='', thumbs=False, upto=None) -%}
-<section class="g-car {{ cls }}" data-car aria-roledescription="carousel" aria-label="{{ label }}">
+{#- moving=True: the slider turns to its next photograph by itself every few seconds, while it is on screen, and stops
+    for good the moment anyone touches it (15 Dec 2026, owner: "make more of them scroll on their own but not all").
+    Never beside a collage that changes: one thing moves in a section, not two. -#}
+{% macro carrousel(slides, label, cls='', thumbs=False, upto=None, moving=False) -%}
+<section class="g-car {{ cls }}" data-car{% if moving %} data-car-auto{% endif %} aria-roledescription="carousel" aria-label="{{ label }}">
   <div class="g-car__track" data-car-track tabindex="0">
     {%- for s in slides %}
     {%- set p = [s.src, s.alt, s.cap] if s is mapping else s %}
@@ -95,12 +98,20 @@
 {#- E. LA MOSAÏQUE. One large photograph and two or three small ('lead'),
     or two tall and one wide ('tall'). Never more than four. mounted=True
     sets each in the museum mount, for objects and finds. -#}
-{% macro mosaique(photos, layout='lead', cls='', mounted=False) -%}
+{#- more: further photographs the collage changes to by itself, one place at a time, the lead staying put (15 Dec
+    2026, owner: "on the restoration and gallery they need to change themselves too"). They wait in a template, so the
+    page draws only the four until they are wanted; the script below turns them.
+    turn=True: the same, changing to the rest of its own section's photographs, the ones waiting behind See all that
+    are not already on the page (15 Dec, later: "not only scroll but change too"). No list to keep twice. -#}
+{% macro mosaique(photos, layout='lead', cls='', mounted=False, more=None, turn=False) -%}
 {%- set ps = photos[:4] -%}
-<div class="g-mos g-mos--{{ layout }} g-mos--{{ ps|length }}{% if mounted %} g-mos--mounted{% endif %} g-rv {{ cls }}">
+<div class="g-mos g-mos--{{ layout }} g-mos--{{ ps|length }}{% if mounted %} g-mos--mounted{% endif %} g-rv {{ cls }}"{% if more %} data-turn{% elif turn %} data-turn="seeall"{% endif %}>
   {%- for p in ps %}
-  <figure class="g-mos__i">{{ pic(p[0], p[1], sizes=('(min-width: 64rem) 50vw, 100vw' if loop.first else '(min-width: 64rem) 25vw, 50vw')) }}{{ _cap(p) }}</figure>
+  <figure class="g-mos__i"{% if (more or turn) and not loop.first %} data-turn-place{% endif %}>{{ pic(p[0], p[1], sizes=('(min-width: 64rem) 50vw, 100vw' if loop.first else '(min-width: 64rem) 25vw, 50vw')) }}{{ _cap(p) }}</figure>
   {%- endfor %}
+  {%- if more %}
+  <template data-turn-more>{% for p in more %}{{ pic(p[0], p[1], sizes='(min-width: 64rem) 25vw, 50vw') }}{% endfor %}</template>
+  {%- endif %}
 </div>
 {%- endmacro %}
 
@@ -140,10 +151,12 @@
     reduced motion (it scrolls by hand instead). 'contact': a contact sheet
     with sprocket edges and frame numbers, which scrolls by hand. The numbers
     are drawn by the stylesheet, like the sprocket holes: film, not words. -#}
-{% macro bande(photos, label, mode='drift', cls='') -%}
+{% macro bande(photos, label, mode='drift', cls='', moving=False) -%}
 {#- 9 Nov, evening (owner's second review, 2.7): no strip drifts any more. Without data-bande the script below adds
-    no copies, so a strip is a plain row of its photographs, each once. -#}
-<section class="g-bande g-bande--{{ mode }} {{ cls }}" aria-label="{{ label }}" tabindex="0">
+    no copies, so a strip is a plain row of its photographs, each once.
+    15 Dec 2026 (owner: "on the restoration and gallery they need to change themselves too - not everywhere but they
+    need to auto scroll"): moving=True drifts again, on the pages that ask for it and nowhere else. -#}
+<section class="g-bande g-bande--{{ mode }}{% if moving %} g-bande--moving{% endif %} {{ cls }}" aria-label="{{ label }}" tabindex="0"{% if moving %} data-bande{% endif %}>
   <div class="g-bande__row" data-bande-row>
     {%- for p in photos %}
     <figure class="g-bande__i">{{ pic(p[0], p[1], sizes='22rem') }}</figure>
@@ -271,14 +284,59 @@
     });
     var t; track.addEventListener('scroll', function(){ clearTimeout(t); t = setTimeout(paint, 60); }, {passive: true});
     paint();
+
+    /* A slider that turns by itself (carrousel(..., moving=True)): one photograph on every few seconds, round to the
+       first again after the last. Only while most of it is on screen and the tab is in front, never under the
+       pointer or the keyboard, and never again once someone has touched it: from then on it is theirs. The count is
+       not read out while it turns itself, or a screen reader would hear it every few seconds. */
+    if(car.hasAttribute('data-car-auto') && !still && slides.length > 1){
+      var seen = false, held = false, stopped = false;
+      if(n) n.setAttribute('aria-live', 'off');
+      function stop(){
+        if(stopped) return;
+        stopped = true;
+        if(n) n.setAttribute('aria-live', 'polite');
+        car.classList.remove('is-turning');
+      }
+      ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(function(ev){ car.addEventListener(ev, stop, {passive: true}); });
+      car.addEventListener('mouseenter', function(){ held = true; });
+      car.addEventListener('mouseleave', function(){ held = false; });
+      car.addEventListener('focusin', function(){ held = true; });
+      car.addEventListener('focusout', function(){ held = false; });
+      if('IntersectionObserver' in window){
+        new IntersectionObserver(function(es){ seen = es[es.length - 1].isIntersecting; }, {threshold: 0.5}).observe(car);
+      } else seen = true;
+      car.classList.add('is-turning');
+      setInterval(function(){
+        if(stopped || !seen || held || document.hidden) return;
+        var i = at();
+        go(i >= slides.length - 1 ? 0 : i + 1);
+      }, 5200);
+    }
   });
 
   /* The drifting strip. Copies of the photographs follow the originals, as
      many as it takes to cover the screen twice, so the loop has no seam even
      with four photographs on a wide screen. The copies are painted, not
      <img>, so the lightbox and a screen reader see each photograph once. */
+  /* sizes="auto" is for a photograph that waits to be scrolled to; Chrome then draws it at no shape of its own
+     (300 by 150) until told one. A photograph that moves is asked for at once, so it goes, with the containment
+     public_base.html's stand-in for auto may have pinned on it (data-drawn): it is drawn at its own shape. */
+  function own(i){
+    if(/^\s*auto\s*(,|$)/i.test(i.getAttribute('sizes') || '')) i.setAttribute('sizes', i.getAttribute('sizes').replace(/^\s*auto\s*,?\s*/i, '') || '100vw');
+    if(i.hasAttribute('data-drawn')){ i.removeAttribute('data-drawn'); i.style.contain = ''; i.style.containIntrinsicSize = ''; }
+    i.loading = 'eager';
+  }
+  /* Start something once it comes within a screen of view, not at page load: /gallery has a strip in every section. */
+  function near(el, go){
+    if(!('IntersectionObserver' in window)){ go(); return; }
+    var o = new IntersectionObserver(function(es){ if(es.some(function(e){ return e.isIntersecting; })){ o.disconnect(); go(); } }, {rootMargin: '100% 0px'});
+    o.observe(el);
+  }
+  /* Still, for reduced motion: the strip stays put and scrolls by hand, its photographs at their own shape. */
+  if(still) document.querySelectorAll('[data-bande]').forEach(function(b){ near(b, function(){ b.querySelectorAll('img').forEach(own); }); });
   if(!still){
-    document.querySelectorAll('[data-bande]').forEach(function(b){
+    document.querySelectorAll('[data-bande]').forEach(function(b){ near(b, function(){
       var row = b.querySelector('[data-bande-row]'), originals = [].slice.call(row.children);
       function ghostOf(f){
         var i = f.querySelector('img'), ghost = document.createElement('span');
@@ -286,7 +344,9 @@
         ghost.setAttribute('aria-hidden', 'true');
         function paint(){
           ghost.style.backgroundImage = 'url("' + (i.currentSrc || i.src) + '")';
-          var w = i.naturalWidth || +i.getAttribute('width'), h = i.naturalHeight || +i.getAttribute('height');
+          /* The copy takes the shape the photograph is drawn at, so the loop meets itself without a jump. */
+          var r = i.getBoundingClientRect(),
+              w = r.width || i.naturalWidth || +i.getAttribute('width'), h = r.height || i.naturalHeight || +i.getAttribute('height');
           if(w && h) ghost.style.aspectRatio = w + ' / ' + h;
         }
         if(i.complete) paint(); else i.addEventListener('load', paint);
@@ -304,12 +364,74 @@
         row.style.setProperty('--bande-s', Math.round(set / 18) + 's');
         b.classList.add('is-drifting');
       }
-      var imgs = originals.map(function(f){ return f.querySelector('img'); });
-      var waiting = imgs.filter(function(i){ return !i.complete; });
+      var imgs = originals.map(function(f){ return f.querySelector('img'); }).filter(Boolean);
       /* The strip's photographs are lazy; ask for them now, they are about to move into view. */
-      imgs.forEach(function(i){ i.loading = 'eager'; });
+      imgs.forEach(own);
+      var waiting = imgs.filter(function(i){ return !i.complete; });
       if(!waiting.length) start();
       else Promise.all(waiting.map(function(i){ return new Promise(function(r){ i.addEventListener('load', r); i.addEventListener('error', r); }); })).then(start);
+    }); });
+
+    /* Collages that change themselves (mosaique(..., more=[...])). Every few seconds one place fades to the next
+       photograph waiting, in turn round the places, and the one it covers joins the back of the queue, so all of
+       them come round again. Only while the collage is on screen and the tab in front; never under the pointer or
+       the keyboard. */
+    /* A photograph's file, whatever size of it was asked for. */
+    function fileOf(i){ return (i.getAttribute('src') || '').split('?')[0].replace(/^.*\//, ''); }
+    document.querySelectorAll('[data-turn]').forEach(function(box){
+      var t = box.querySelector('template[data-turn-more]'),
+          places = [].slice.call(box.querySelectorAll('[data-turn-place]')),
+          queue = t ? [].slice.call(t.content.querySelectorAll('img')).map(function(i){ return document.importNode(i, true); }) : [];
+      /* data-turn="seeall": the rest of the section's photographs, from behind its See all, leaving out any already
+         drawn on the page, so nothing shows twice at once. */
+      if(box.getAttribute('data-turn') === 'seeall'){
+        var sec = box.closest('section') || document, shown = {};
+        [].forEach.call(document.querySelectorAll('img'), function(i){ if(!i.closest('[hidden]')) shown[fileOf(i)] = 1; });
+        [].forEach.call(sec.querySelectorAll('.g-seeall [hidden] img'), function(i){
+          var f = fileOf(i);
+          if(f && !shown[f]){
+            shown[f] = 1;
+            var c = i.cloneNode(true);
+            c.setAttribute('sizes', '(min-width: 64rem) 25vw, 50vw');
+            queue.push(c);
+          }
+        });
+      }
+      if(!places.length || !queue.length) return;
+      var k = -1, seen = false, held = false, busy = false;
+      function turn(){
+        if(!seen || held || busy || document.hidden) return;
+        k = (k + 1) % places.length;
+        var place = places[k], old = place.querySelector('img'), next = queue.shift();
+        if(!old){ queue.push(next); return; }
+        busy = true;
+        next.className = old.className;
+        next.classList.add('g-turn__in');
+        own(next);
+        function done(){
+          next.classList.add('is-on');
+          setTimeout(function(){
+            next.classList.remove('g-turn__in', 'is-on');
+            old.replaceWith(next);
+            queue.push(old);
+            busy = false;
+          }, 1400);
+        }
+        place.appendChild(next);
+        if(next.complete && next.naturalWidth) requestAnimationFrame(function(){ requestAnimationFrame(done); });
+        else {
+          next.addEventListener('load', function(){ requestAnimationFrame(done); }, {once: true});
+          next.addEventListener('error', function(){ next.remove(); busy = false; }, {once: true});
+        }
+      }
+      box.addEventListener('mouseenter', function(){ held = true; });
+      box.addEventListener('mouseleave', function(){ held = false; });
+      box.addEventListener('focusin', function(){ held = true; });
+      box.addEventListener('focusout', function(){ held = false; });
+      if('IntersectionObserver' in window){
+        new IntersectionObserver(function(es){ seen = es[es.length - 1].isIntersecting; }, {threshold: 0.25}).observe(box);
+      } else seen = true;
+      setInterval(turn, 3600);
     });
   }
 

@@ -11705,6 +11705,14 @@ body.at-top.has-hero .g-top .g-nav a.is-here, body.at-top.has-hero .g-top .g-nav
   .g .g-hist__grid--flip > .g-hist__text{ order: 0; }
   .g .g-hist-dates{ grid-template-columns: 1fr; gap: var(--s4); }
 }
+/* 15 Dec 2026 (owner: "those big gaps dont look good its bad design it doesnt make you want to scroll"). Side by
+   side, a postcard or an engraving 200-300px tall was centred beside 500-600px of history, with a band of nothing
+   above it and another below (the fort, the crests, what the walls kept). It sits level with the words now and stays
+   beside them while they are read, as a split's photograph does beside long words. test_split_heights measures it. */
+@media (min-width: 861px){
+  .g .g-hist__grid{ align-items: start; }
+  .g .g-hist__grid > :not(.g-hist__text){ position: sticky; top: 6rem; }
+}
 .g .g-hist-tag--home{ margin-top: var(--s3); }
 .g .g-hist-tag--home a{ color: inherit; text-decoration: none; }
 .g .g-hist-tag--home a:hover, .g .g-hist-tag--home a:focus-visible{ text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 1px; }
@@ -13108,3 +13116,85 @@ html[lang="fr"] .g-top__in, html[lang="es"] .g-top__in{ max-width: max(var(--wra
    cover in five places, one of them four classes deep (a lone card). STAY_OCCASION_WHOLE_PHOTOS in app.py
    names the pictures; test_occasion_map_photo measures them in Chrome. */
 .g img.g-occasion__whole{ object-fit: contain !important; object-position: center !important; background: var(--sand) !important; }
+
+/* THE RESTORATION'S YEARS, ACROSS THE PAGE (15 Dec 2026; owner: "this timeline takes up all of the scroll on the
+   restoration fix it so its not just scrolling scrolling scrolling"). Ten years, a full-width row each, ran to 800px
+   on a desk and further on a phone. Now a timeline: a gilt rule with a mark at each year, the year above its line,
+   five to a row on a desk, two on a tablet, and on a phone one row swiped sideways, the next year showing at the
+   edge. The markup is untouched (test_restoration_page reads it). */
+.g .g-sec .g-time{ display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+  padding: 6px 0 4px; }
+.g .g-sec .g-time::-webkit-scrollbar{ display: none; }
+/* The page's width, not the reading column: .g-wrap--narrow > :not(.g-vignette) holds its children to 46rem. */
+.g .g-sec .g-wrap--narrow > ul.g-time{ max-width: none; }
+.g .g-time li{ position: relative; display: block; flex: 0 0 min(76%, 17rem); scroll-snap-align: start;
+  padding: 20px 0 0; border-top: 1px solid var(--gilt-leaf, #B08D57); }
+.g .g-time li::before{ content: ""; position: absolute; left: 0; top: -5px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--gilt-leaf, #B08D57); }
+.g .g-time b{ display: block; margin-bottom: 4px; font-size: 24px; line-height: 1.2; color: var(--blue-deep); }
+.g .g-time span{ display: block; font-size: 15px; line-height: 1.55; }
+@media (min-width: 40rem){
+  .g .g-sec .g-time{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s5) clamp(18px, 2.2vw, 32px);
+    overflow: visible; padding: 6px 0 0; }
+}
+@media (min-width: 64rem){
+  .g .g-sec .g-time{ grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: var(--s6); }
+}
+
+/* THE HOME PAGE'S BLUE, FRAMED (15 Dec 2026). Under the hero's film the home page ran navy edge to edge three times,
+   La Vie de Château and then the restoration and Ways to Spend the Days back to back, 1,600px of it, where every
+   other page has one navy band at most. The owner: "thats looking very blue too", then "keep the blue but redesign it
+   so its not one big block". So the blue stays, framed: each of the three is a navy panel set on the light page, with
+   a gilt hairline inside its edge and the page's own colour around it. La Vie de Château's words are on parchment
+   beside a navy card of the next dates; the restoration's before and after is a navy panel set in from the page's
+   edges, on parchment; Ways to Spend the Days is on the sand, its words a navy card laid over the photograph's edge.
+   Inside each panel the words keep the colours they always had on navy. test_navy_bands measures it. */
+.g.g-home .g-full{ background: #EFE6D3; color: var(--ink); }
+/* Less of the parchment above and below the card on a desk: it was 205px of empty band under the dates. */
+@media (min-width: 60rem){ .g.g-home .g-full{ padding: clamp(40px, 5vw, 72px) 0; } }
+.g.g-home .g-full .g-full__fr{ color: var(--gilt); }
+.g.g-home .g-full .g-full__fren{ color: var(--ink-2); }
+.g.g-home .g-full .g-full__h, .g.g-home .g-full .g-full__p{ color: var(--ink); }
+/* The two buttons as on any light section: filled navy, and outlined navy. */
+.g.g-home .g-full .g-full__cta{ background: var(--blue-deep); border-color: var(--blue-deep); color: #fff; }
+.g.g-home .g-full .g-full__cta:hover, .g.g-home .g-full .g-full__cta:focus-visible{
+  background: transparent; border-color: var(--blue-deep); color: var(--blue-deep); }
+.g.g-home .g-full .g-full__link{ background: transparent; border-color: var(--blue-deep); color: var(--blue-deep); }
+.g.g-home .g-full .g-full__link:hover, .g.g-home .g-full .g-full__link:focus-visible{
+  background: var(--blue-deep); border-color: var(--blue-deep); color: #fff; }
+
+/* The panel: navy, a gilt hairline 10px in from its edge, a soft shadow under it. */
+.g.g-home .g-full__side, .g.g-home .g-homeresto > .g-wrap, .g.g-home .g-plaisirs__b{
+  background: var(--blue-deep); color: #fff;
+  outline: 1px solid rgba(198,166,110,.6); outline-offset: -10px;
+  box-shadow: 0 30px 50px -32px rgba(20,48,95,.65); }
+.g.g-home .g-full__side{ padding: clamp(22px, 2.2vw, 32px); }
+
+.g.g-home .g-homeresto{ background: #EFE6D3; border-top: 0; padding: clamp(16px, 3vw, 40px) 0; }
+.g.g-home .g-homeresto > .g-wrap{ box-sizing: border-box; width: calc(100% - 2 * clamp(16px, 4vw, 56px));
+  max-width: var(--wrap); padding: clamp(20px, 3vw, 40px); }
+
+.g.g-home .g-plaisirs{ background: var(--sand); color: var(--ink); border-top: 0; border-bottom: 0;
+  padding: clamp(24px, 4.5vw, 72px) 0; }
+.g.g-home .g-plaisirs .g-plaisirs__fr, .g.g-home .g-plaisirs .g-plaisirs__ill{ color: var(--gilt); }
+.g.g-home .g-plaisirs .g-plaisirs__fr span, .g.g-home .g-plaisirs .g-plaisirs__tab{ color: var(--ink-2); }
+.g.g-home .g-plaisirs .g-plaisirs__h, .g.g-home .g-plaisirs .g-plaisirs__tab:hover{ color: var(--ink); }
+.g.g-home .g-plaisirs .g-plaisirs__tab[aria-selected="true"]{ color: var(--ink); border-bottom-color: var(--gilt); }
+.g.g-home .g-plaisirs .g-plaisirs__tab:focus-visible{ outline-color: var(--gilt); }
+.g.g-home .g-plaisirs.is-tabbed .g-plaisirs__tabs{ border-bottom-color: var(--line); }
+.g.g-home .g-plaisirs .g-plaisirs__img{ border-color: var(--line); }
+.g.g-home .g-plaisirs__b{ position: relative; z-index: 1; padding: clamp(20px, 3.4vw, 52px); }
+/* Side by side, the card is laid over the photograph's edge; stacked, over its foot. */
+@media (min-width: 52rem){
+  .g.g-home .g-plaisirs__panel{ gap: 0; align-items: center; }
+  .g.g-home .g-plaisirs__b{ margin-left: calc(-1 * clamp(48px, 6vw, 96px)); }
+}
+@media (max-width: 51.99rem){
+  .g.g-home .g-plaisirs__b{ margin: -36px 14px 0; }
+}
+/* On a phone the panels keep their frame but give their words the width: every pixel of padding there is a
+   line of wrapping, and the home page has a length it may not pass (test_home_on_a_phone). */
+@media (max-width: 47.99rem){
+  .g.g-home .g-full__side, .g.g-home .g-homeresto > .g-wrap, .g.g-home .g-plaisirs__b{ padding: 18px 16px; outline-offset: -6px; }
+  .g.g-home .g-homeresto > .g-wrap{ width: calc(100% - 20px); }
+}

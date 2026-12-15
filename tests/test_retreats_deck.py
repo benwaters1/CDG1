@@ -171,8 +171,9 @@ def run():
     # for the retreats became the Retreats tab, open first, with the next dates in it. The old line only
     # comes back when no date is on sale.
     for line in ["Retreats Three to seven nights, all inclusive",
-                 # 24 Nov 2026 (owner: a retreat is not a list): "and much more".
-                 "Every meal, the wine, the château’s chefs and much more, with nothing to pay at the end.",
+                 # 24 Nov 2026 (owner: a retreat is not a list): "and much more". 15 Dec 2026 (owner: it should say
+                 # the retreat is all inclusive, "not that it includes food and wine it doesnt sound like a workshop").
+                 "Your retreat is all inclusive: your room, the classes, every meal and much more, with nothing to pay at the end.",
                  "For two centuries Gudanes was a château of guests.",
                  "Guests arrive as strangers and leave as friends, and so many of them return.",
                  "Many of our guests return, some year after year, each time for a different retreat.",
