@@ -40,7 +40,9 @@
     <h2 class="g-place">A Family Château</h2>
     <p class="g-p g-lede-first">When the Waters family bought Château de Gudanes in 2013, it was classified as a ruin: floors remained in only three of its rooms, and 500 tonnes of rubble had to be cleared before the work could begin. The restoration began that November as a family undertaking, and it has been followed the world over, room by room, as the château has begun, slowly, to live again. In 2016 the restoration received the Medal of Honour of the Fondation Prince Louis de Polignac, presented by Prince Albert II of Monaco.</p>
     <p class="g-p">Why: because a château this beautiful should not be allowed to fall, and because someone had to.</p>
-    <p class="g-p">A château like this was never meant to stand empty, so it is lived in while it is restored. It is a family château, not a hotel, and the restoration is the family’s own: they lead it and the care of the château, and every decision about the walls, the rooms and the guests who come to stay passes through them.</p>
+    {#- 15 Dec 2026 (owner: "mention with no grants", then "dont make no grants so prominent though"): said once,
+        here, inside the sentence about whose the restoration is, and not in a heading or an intro. -#}
+    <p class="g-p">A château like this was never meant to stand empty, so it is lived in while it is restored. It is a family château, not a hotel, and the restoration is the family’s own, without grants: they lead it and the care of the château, and every decision about the walls, the rooms and the guests who come to stay passes through them.</p>
     <p class="g-p">Guests are welcomed into it as it returns. {{ (house_rooms.count_word if house_rooms and house_rooms.count_word else 'five')|capitalize }} guest rooms are open, and the retreats let people stay long enough to cook, to take part in the château as it comes back, and to become part of its story.</p>
     <p style="margin-top:var(--s6)"><a href="{{ url_for('book_rooms') }}" class="g-btn g-btn--solid">Stay the night</a> <a href="{{ url_for('workshops_public') }}" class="g-btn">Experience the château</a></p>
   </div>
@@ -61,7 +63,11 @@
 <section class="g-sec g-gallery-sec"><div class="g-wrap">
   <p class="g-fr">La maisonnée <span class="g-fr__en">The household</span></p>
   <h2 class="g-place">The People Who Keep It</h2>
-  <p class="g-p g-intro">The family, the kitchen and the people who look after the château and its guests, and Bruce, the French bulldog, who looks after all of them.</p>
+  {#- 15 Dec 2026 (owner, of "the family, the kitchen": "sounds stupid", "its the family as in me and my mum and
+      sister", "say the waters family"). The family by its name and no one by theirs: no line here is to say who
+      is or is not in it. Since 2013, as the story above says. The kitchen and the people who look after the
+      guests went with their photographs. -#}
+  <p class="g-p g-intro">The Waters family, bringing the château back to life since 2013, and Bruce, the French bulldog, who looks after all of them.</p>
   {#- 15 Dec 2026 (owner: "the photos on the family page are shocking" ... "it was meant to be a photo of mum and
       jas, mum and a dog, bruce, the harpers bazaar of me"). Those four, and nothing else: the album of the pastry
       kitchen and two Christmas Bruces, and the slider of nine (the chef and the salon), went. The balcony is the

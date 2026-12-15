@@ -58,14 +58,14 @@ m = _harness.m
 WIDTHS = (1440, 390)
 HOME_SECTIONS = {".g-full": "La Vie de Château", ".g-homeresto": "From Ruin to Restoration",
                  ".g-plaisirs": "Ways to Spend the Days"}
-PANELS = {".g-full__side": "the card of the next dates", ".g-homeresto > .g-wrap": "the before and after",
+PANELS = {".g-full__side": "the card of the next dates", ".g-homeresto__panel": "the before and after",
           ".g-plaisirs__b": "the words of Ways to Spend the Days"}
 
 # The home page's three sections as they were, edge to edge, for the first control.
 OLD_NAVY = ("<style>.g.g-home .g-full, .g.g-home .g-homeresto, .g.g-home .g-plaisirs"
             "{ background: #14305F !important; }</style>")
 # And with the blue taken away, for the second.
-NO_BLUE = ("<style>.g.g-home .g-full__side, .g.g-home .g-homeresto > .g-wrap, .g.g-home .g-plaisirs__b"
+NO_BLUE = ("<style>.g.g-home .g-full__side, .g.g-home .g-homeresto__panel, .g.g-home .g-plaisirs__b"
            "{ background: transparent !important; }</style>")
 
 PROBE = r"""
@@ -162,7 +162,7 @@ PROBE = r"""
       });
       // A panel: navy itself, set in from both edges, with something not navy around it.
       out.panels = {};
-      ['.g-full__side', '.g-homeresto > .g-wrap', '.g-plaisirs__b'].forEach(function (sel) {
+      ['.g-full__side', '.g-homeresto__panel', '.g-plaisirs__b'].forEach(function (sel) {
         var p = document.querySelector('.g-home ' + sel);
         if (!p) { out.panels[sel] = null; return; }
         var r = p.getBoundingClientRect();

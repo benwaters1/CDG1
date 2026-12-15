@@ -13164,15 +13164,15 @@ html[lang="fr"] .g-top__in, html[lang="es"] .g-top__in{ max-width: max(var(--wra
   background: var(--blue-deep); border-color: var(--blue-deep); color: #fff; }
 
 /* The panel: navy, a gilt hairline 10px in from its edge, a soft shadow under it. */
-.g.g-home .g-full__side, .g.g-home .g-homeresto > .g-wrap, .g.g-home .g-plaisirs__b{
+.g.g-home .g-full__side, .g.g-home .g-homeresto__panel, .g.g-home .g-plaisirs__b{
   background: var(--blue-deep); color: #fff;
   outline: 1px solid rgba(198,166,110,.6); outline-offset: -10px;
   box-shadow: 0 30px 50px -32px rgba(20,48,95,.65); }
 .g.g-home .g-full__side{ padding: clamp(22px, 2.2vw, 32px); }
 
 .g.g-home .g-homeresto{ background: #EFE6D3; border-top: 0; padding: clamp(16px, 3vw, 40px) 0; }
-.g.g-home .g-homeresto > .g-wrap{ box-sizing: border-box; width: calc(100% - 2 * clamp(16px, 4vw, 56px));
-  max-width: var(--wrap); padding: clamp(20px, 3vw, 40px); }
+/* The panel sits inside the wrap, which keeps the site's gutter like every page container. */
+.g.g-home .g-homeresto__panel{ padding: clamp(20px, 3vw, 40px); }
 
 .g.g-home .g-plaisirs{ background: var(--sand); color: var(--ink); border-top: 0; border-bottom: 0;
   padding: clamp(24px, 4.5vw, 72px) 0; }
@@ -13195,6 +13195,11 @@ html[lang="fr"] .g-top__in, html[lang="es"] .g-top__in{ max-width: max(var(--wra
 /* On a phone the panels keep their frame but give their words the width: every pixel of padding there is a
    line of wrapping, and the home page has a length it may not pass (test_home_on_a_phone). */
 @media (max-width: 47.99rem){
-  .g.g-home .g-full__side, .g.g-home .g-homeresto > .g-wrap, .g.g-home .g-plaisirs__b{ padding: 18px 16px; outline-offset: -6px; }
-  .g.g-home .g-homeresto > .g-wrap{ width: calc(100% - 20px); }
+  .g.g-home .g-full__side, .g.g-home .g-homeresto__panel, .g.g-home .g-plaisirs__b{ padding: 16px 14px; outline-offset: -6px; }
+  /* Into the gutter by 6px, so the words keep their width and the page its length: the next dates wrap a line
+     less each at 375px. The sections round them are only as deep as the panels need. */
+  .g.g-home .g-homeresto__panel, .g.g-home .g-full__side{ margin-left: -6px; margin-right: -6px; }
+  .g.g-home .g-full{ padding: 20px 0 22px; }
+  .g.g-home .g-plaisirs{ padding: 16px 0; }
+  .g.g-home .g-plaisirs__b{ margin: -36px 6px 0; }
 }

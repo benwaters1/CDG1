@@ -486,6 +486,9 @@
     caption under the slider now, its first sentence ("a restoration, not a renovation") left behind with the word
     the site does not use. -#}
 <section class="g-sec g-sec--dark g-homeresto"><div class="g-wrap">
+{#- 15 Dec 2026 (owner: "keep the blue but redesign it so its not one big block"): the navy is a panel inside the
+    wrap, so the wrap keeps the site's gutter like every other page container (test_public_margins). -#}
+<div class="g-homeresto__panel">
   <p class="g-fr">La restauration <span class="g-fr__en">The restoration</span></p>
   <h2 class="g-place">From Ruin, Room by Room</h2>
   {#- 11 Nov 2026 (owner's site-copy brief, part 3): no slider for this pair. The two photographs face different ways
@@ -507,6 +510,7 @@
     <p class="g-p g-homeresto__p">Bought as a ruin in 2013, the château has been brought back room by room, and the work goes on around you.</p>
     <p class="g-homeresto__cta"><a href="{{ url_for('restoration_page') }}" class="g-btn g-btn--solid">See how it came back</a></p>
   </div>
+</div>
 </div></section>
 
 {% include '_plaisirs.html' %}
