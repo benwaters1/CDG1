@@ -243,10 +243,23 @@
     <label class="field-label" for="rs-mail-since">Read emails from</label>
     <input id="rs-mail-since" type="date" name="receipts_mail_since" value="{{ settings.receipts_mail_since }}">
     <p class="upload-hint">Empty means the same day as the bank lines, so invoices and their payments cover the same months.</p>
-    <label class="field-label" for="rs-mail-folder">Move each email, once it is in Pennylane, to the folder</label>
-    <input id="rs-mail-folder" type="text" name="receipts_mail_folder" value="{{ settings.receipts_mail_folder }}" placeholder="Leave it where it is">
-    <p class="upload-hint">For example Invoices: it is filed as Invoices/2026 in the same mailbox, and the folders are made
-      when they are not there. Empty leaves every email in the inbox, tagged.</p>
+    <label class="checkbox-row" for="rs-mail-sort">
+      <input id="rs-mail-sort" type="checkbox" name="receipts_mail_sort" value="1" {{ 'checked' if settings.receipts_mail_sort == '1' }}>
+      Sort the accounts emails into folders, and keep them sorted
+    </label>
+    <p class="upload-hint">Every hour, each email of the books goes where it stands, and moves on by itself when that
+      changes: <strong>Issues</strong> (something needs you, and it is flagged), <strong>Unreconciled</strong>
+      (in order, waiting for its bank line), <strong>Reconciled</strong>, by financial year, <strong>Set aside</strong>.
+      The app's own letters about a receipt go with that receipt; its morning list goes to <strong>Reports</strong>
+      and its other letters to <strong>From the app</strong>, a day after they came. An email still being read stays
+      in the inbox, and one you move yourself is left where you put it.</p>
+    <label class="field-label" for="rs-fy-start">The financial year starts in</label>
+    {% set fy_months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] %}
+    <select id="rs-fy-start" name="receipts_fy_start">
+      {% for name in fy_months %}<option value="{{ loop.index }}" {{ 'selected' if settings.receipts_fy_start == loop.index|string }}>{{ name }}</option>{% endfor %}
+    </select>
+    <p class="upload-hint">Each reconciled email is filed under the year of the date on its receipt or invoice. With the
+      year starting in July, a receipt of 14 December 2026 is in Reconciled/FY26-27.</p>
     <button type="submit" class="btn-primary">Save</button>
   </form>
 </details>

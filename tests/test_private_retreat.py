@@ -75,7 +75,24 @@ def run():
     heads = _headings(page)
     s.check("the first section says it is the retreats' programme, private",
             "Your Own Retreat" in heads and "The retreats’ programme, for your party alone" in words
-            and "three to seven nights" in words and "up to fifteen of you" in words)
+            and "two nights or more" in words and "up to fifteen of you" in words)
+
+    # 12 Dec 2026 (owner: "say 2 nights or more"). A private retreat is two nights or more, everywhere this page says
+    # how long: the strip, the opening, the finer details and the two descriptions a search engine shows. The sample
+    # stay is still three nights, because it is a sample.
+    figures = re.findall(r'<span class="g-strip__n">([^<]*)</span>\s*<span class="g-strip__l">([^<]*)</span>', page)
+    s.check("the figures say Two, Nights or more", ("Two", "Nights or more") in figures
+            and not any(n == "Three" for n, _ in figures), detail=str(figures))
+    s.check("the finer details say from two nights", "its gardens and grounds, from two nights" in words)
+    for meta in ("description", "og:description"):
+        tag = re.search(r'<meta (?:name|property)="%s" content="([^"]*)"' % meta, page)
+        s.check(f"its {meta} says two nights or more", tag is not None and "two nights or more" in tag.group(1),
+                detail=tag.group(1) if tag else "no such tag")
+    # The page's own content only: the header's Book menu describes the public retreats, which are three to seven.
+    main = re.search(r"<main\b.*?</main>", page, re.S)
+    main = visible_text(main.group(0)).lower() if main else ""
+    s.check("nothing in the page itself says three to seven nights, or from three nights",
+            main and "three to seven nights" not in main and "from three nights" not in main)
 
     s.section("What it includes is what a retreat includes, written once")
     incl = re.search(r'<section class="g-sec g-sec--sand g-wed-us g-priv-incl">(.*?)</section>', page, re.S)

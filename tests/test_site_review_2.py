@@ -110,7 +110,9 @@ FORBIDDEN = re.compile(
 # Proper names that carry the letters, allowed by name and nowhere else.
 # And one sentence the owner wrote on 24 Nov 2026, after the rule ("its the house as it was, full of
 # life"), on the retreats and the home page: their own later words win for those words only.
-ALLOWED = ["House & Garden", "FIN!"]
+# 15 Dec 2026: the owner asked for grants back, once and quietly ("mention with no grants", then "dont make no grants
+# so prominent though"), turning back the 9 Nov brief's "no funding language" for this sentence on /story alone.
+ALLOWED = ["House & Garden", "FIN!", "the restoration is the family’s own, without grants"]
 # A guest's own words are quoted as they wrote them (owner, site review of 24 Nov 2026: "the only
 # ones are inside guests' quotes, which are verbatim and stay"). The rule is for the house's voice.
 GUEST_QUOTE = re.compile(r"(?is)<blockquote\b.*?</blockquote>")

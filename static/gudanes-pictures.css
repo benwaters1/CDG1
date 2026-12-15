@@ -242,18 +242,44 @@
   .g .g-sp__main{ margin-right: calc(-1 * min(var(--s7), max(0px, (100vw - var(--wrap)) / 2))); }
   .g .g-sp--flip .g-sp__main{ margin-right: 0; margin-left: calc(-1 * min(var(--s7), max(0px, (100vw - var(--wrap)) / 2))); }
 }
+/* The photograph is as tall as the words beside it (15 Dec 2026; owner, of the private retreat page: "this looks
+   terrible the design", then "are other pages like that where it looks shit?"). Side by side, a split's photograph
+   was always a 4:5 portrait, 776px tall at full width, whatever stood beside it, and the split centres the two: two
+   short paragraphs floated in the middle of a field of empty sand, a third of the photograph's height above them
+   and a third below. Thirteen sections on eight pages did it. The few-words split (g-sp--few, 9 Nov) fixed it one
+   section at a time, which is how seven more pages still had it; it is gone, and this does its work everywhere. Now
+   the row is as tall as the words, and the photograph fills it: never shorter than 24rem, so one paragraph still
+   has a picture worth the name, and never taller than 44rem, so long words do not get a sliver; beside words longer
+   than that it stays in view while they are read, as the restoration list's photograph does. It fills the box by
+   cropping (object-fit), so the words never move. A framed photograph keeps its frame's own shape, the occasions
+   list sizes its own column, and the list beside a photograph that stays in view (.g-how) keeps its own rule.
+   Stacked on a phone, the portrait stays. test_split_heights measures it on every public page. */
+@media (min-width: 56rem){
+  .g .g-sp:not(.g-sp--framed):not(.g-sp--occ):not(:has(.g-how)){ align-items: stretch; }
+  /* The words start level with the photograph: a list that opens the column (What's On's places) kept the 32px
+     it has under a paragraph. */
+  .g .g-sp:not(.g-sp--framed):not(.g-sp--occ):not(:has(.g-how)) .g-sp__text > :first-child{ margin-top: 0; }
+  .g .g-sp:not(.g-sp--framed):not(.g-sp--occ):not(:has(.g-how)) .g-sp__main{
+    position: sticky; top: 6rem; height: min(100%, 44rem); min-height: 24rem;
+  }
+  .g .g-sp:not(.g-sp--framed):not(.g-sp--occ):not(:has(.g-how)) .g-sp__main img{
+    position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto;
+  }
+  /* A small photograph tucked over the corner of the big one hangs from the big one's foot, not the column's:
+     beside long words the column runs on below the photograph, and the tuck was left 90px adrift under it.
+     So the big one does not follow the reader down (the tuck could not go with it), and the tuck's place is
+     worked from the photograph's height: the column's, to the 44rem ceiling. */
+  .g .g-sp--tuck:not(.g-sp--framed):not(.g-sp--occ):not(:has(.g-how)) .g-sp__main{ position: relative; top: auto; }
+  .g .g-sp--tuck:not(.g-sp--framed):not(.g-sp--occ):not(:has(.g-how)) .g-sp__tuck{
+    bottom: auto; top: calc(min(100%, 44rem) + var(--s6)); transform: translateY(-100%) rotate(-2deg);
+  }
+  .g .g-sp--tuck.g-sp--flip:not(.g-sp--framed):not(.g-sp--occ):not(:has(.g-how)) .g-sp__tuck{
+    transform: translateY(-100%) rotate(2deg);
+  }
+}
 
 /* Framed: the gilt frame keeps its own size and sits in the middle of its column. */
 .g .g-sp--framed .g-sp__media .g-cadre{ margin: 0 auto; }
-
-/* Few words: a split whose words are a short paragraph or two. Side by side,
-   a 4:5 portrait in the wider column stood twice their height, and the words
-   floated in the middle of a blank above and below them (the home page's
-   night at Gudanes, owner, 9 November 2026). Landscape there, so the two read
-   as a pair; stacked on a phone the portrait is fine and stays. */
-@media (min-width: 56rem){
-  .g .g-sp--few .g-sp__main img{ aspect-ratio: 3 / 2; }
-}
 
 /* ==== I. Plein cadre ==================================================== */
 .g .g-plein{
@@ -1841,4 +1867,64 @@ body.has-hero .g-top:not(.is-solid) .g-curtop__s{ color: #fff; }
   font-family: var(--serif); font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--gold-on-warn); }
 @media (max-width: 34rem){
   .g .g-fquote{ margin-top: var(--s6); padding: 34px 20px 22px; }
+}
+
+/* THE FAMILY, IN FOUR (15 Dec 2026; owner: "the photos on the family page are shocking"). The family page's household
+   is four photographs now (story.html says which). Side by side they are two rows across the page, wide beside narrow
+   and then narrow beside wide, every photograph the same height and filling its place, so the rows end level; on a
+   phone they stack, each in its own shape. Not .g-family: that is the booking page's note, with its own rules. */
+.g .g-household{ display: grid; gap: clamp(20px, 2.4vw, 32px); margin: var(--s6) 0 var(--s5); }
+.g .g-household__p{ display: flex; flex-direction: column; min-width: 0; margin: 0; }
+.g .g-household__p img{ display: block; width: 100%; height: auto; object-fit: cover;
+  box-shadow: 0 0 0 1px var(--line), 0 22px 40px -30px rgba(20,48,95,.55); }
+.g .g-household__p .g-album__hand{ margin: 12px 0 0; text-align: left; font-size: 18px; }
+@media (max-width: 47.99rem){
+  /* Each in its own shape, stated: the response gives these images sizes="auto", and Chrome then ignores the
+     picture's own size, so a photograph without a stated shape falls to 150px tall. */
+  .g .g-household__p img{ max-height: 72vh; }
+  .g .g-household__p:nth-child(1) img{ aspect-ratio: 3 / 2; }
+  .g .g-household__p:nth-child(2) img{ aspect-ratio: 527 / 658; }
+  .g .g-household__p:nth-child(3) img{ aspect-ratio: 3 / 4; }
+  .g .g-household__p:nth-child(4) img{ aspect-ratio: 1200 / 829; }
+}
+@media (min-width: 48rem){
+  .g .g-household{ grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .g .g-household__p{ grid-column: span 4; }
+  .g .g-household__p--wide{ grid-column: span 8; }
+  .g .g-household__p img{ height: clamp(20rem, 34vw, 32rem); }
+  /* Four columns, not five: the balcony is a tall photograph, and narrower it keeps her head and the dog's feet both.
+     Bruce keeps his face, and the magazine page its top, where Ben is. */
+  .g .g-household__p:nth-child(2) img{ object-position: center 20%; }
+  .g .g-household__p:nth-child(3) img{ object-position: center 35%; }
+  .g .g-household__p:nth-child(4) img{ object-position: center 15%; }
+}
+
+/* PHOTOGRAPHS THAT MOVE ON THEIR OWN (15 Dec 2026; owner: "on the restoration and gallery they need to change
+   themselves too - not everywhere but they need to auto scroll"). On those two pages the strips drift again
+   (bande(..., moving=True), and the gallery's own strips), slowly, and stop under the pointer or the keyboard; the
+   rule higher up that stills every strip still holds everywhere else. A collage given more photographs
+   (mosaique(..., more=[...])) fades one place at a time to the next. Nothing moves for reduced motion. */
+.g .g-bande--moving.is-drifting{ overflow: hidden; }
+/* Each photograph whole, at its own shape (main img:not([class]) would make the gallery's all 3:2). */
+.g .g-bande--moving .g-bande__i img{ aspect-ratio: auto; }
+.g .g-bande--moving.is-drifting .g-bande__row{ animation: g-bande-drift var(--bande-s, 90s) linear infinite; }
+.g .g-bande--moving.g-bande--back.is-drifting .g-bande__row{ animation-direction: reverse; }
+.g .g-bande--moving.is-drifting:hover .g-bande__row,
+.g .g-bande--moving.is-drifting:focus-within .g-bande__row,
+.g .g-bande--moving.is-drifting:focus .g-bande__row{ animation-play-state: paused; }
+.g [data-turn-place]{ position: relative; overflow: hidden; }
+.g [data-turn-place] > img.g-turn__in{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity 1.2s ease; }
+.g [data-turn-place] > img.g-turn__in.is-on{ opacity: 1; }
+/* The gallery: a strip to each section, in the page's width, alternate ones running the other way. A room's
+   "See the room" sits on its photograph, since a moving photograph has nothing under it to hold a link. */
+.g .g-gal__strip{ margin: 0 0 var(--s4); }
+.g .g-gal__strip .g-bande__i{ position: relative; height: clamp(13rem, 24vw, 21rem); }
+.g .g-gal__strip .g-bande__i img{ object-fit: cover; cursor: zoom-in; }
+.g .g-gal__strip .g-gal__go{ position: absolute; left: 10px; bottom: 10px; margin: 0; padding: 6px 12px;
+  background: rgba(20,48,95,.9); color: #fff; font-size: 14px; line-height: 1.3; text-decoration: none; }
+.g .g-gal__strip .g-gal__go:hover, .g .g-gal__strip .g-gal__go:focus-visible{ background: var(--blue-deep); text-decoration: underline; }
+@media (prefers-reduced-motion: reduce){
+  .g .g-bande--moving .g-bande__row{ animation: none !important; }
+  .g [data-turn-place] > img.g-turn__in{ transition: none; }
 }

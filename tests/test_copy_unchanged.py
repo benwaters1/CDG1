@@ -300,7 +300,10 @@ m = _harness.m
 # file deleted here leaves OneDrive within thirty days. Against 15eaedf that listed /privacy alone. Then
 # moved to 3496f2a, the merge of that with main at 7fa8f16, the first commit holding both it and Cuisine du
 # Terroir above. Was: "6680342"
-COPY_BASE = "3496f2a"
+# 12 Dec 2026: moved to 3b3e72a, the private retreat at two nights or more (owner: "say 2 nights or more"):
+# its figures strip, opening, finer details and descriptions. Against 3496f2a that listed /events/private
+# alone. Was: "3496f2a"
+COPY_BASE = "e434e88"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {

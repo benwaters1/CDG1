@@ -15,7 +15,8 @@ fail quietly if it went:
   - /pic answers with a WebP at the widths pic() asks for and no others, never
     wider than the file, and never anything outside static/img.
   - Never more than four together: the album takes three, the mosaic four.
-  - The sliders are keyboard-driven and never move on their own.
+  - The sliders are keyboard-driven, and move on their own only where a page
+    asks (moving=True, 15 Dec 2026), stopping for good once anyone touches one.
   - Nothing moves for reduced motion.
   - Captions stay hidden on the real pages (owner, 15 Oct); only /design shows
     them, so the labels can be judged.
@@ -202,8 +203,19 @@ def run():
     s.check("the counter is read out as it changes", 'aria-live="polite">1 / 6<' in out)
     src = io.open(os.path.join(TPL, "_pictures.html"), encoding="utf-8").read()
     script = src[src.index("macro pictures_script"):]
-    s.check("nothing in the script moves a slider on a timer",
-            "setInterval" not in script and "autoplay" not in script.lower())
+    # 15 Dec 2026 (owner: "make more of them scroll on their own but not all"): a slider may turn by itself, but only
+    # where the page asks for it, and it is the visitor's the moment they touch it.
+    s.check("a slider does not turn by itself unless the page asks", "data-car-auto" not in out)
+    auto = _render(head + "{{ carrousel(" + six + ", 'Six', moving=True) }}")
+    s.check("and does where it asks (moving=True)", "data-car data-car-auto " in auto)
+    turning = script[script.find("data-car-auto"):script.find("The drifting strip")]
+    s.check("the slider's own timer is behind that ask", "setInterval" in turning
+            and "setInterval" not in script[:script.find("data-car-auto")], detail=turning[:80])
+    s.check("and stops for good at a touch, a wheel or a key",
+            all(e in turning for e in ("'pointerdown'", "'touchstart'", "'wheel'", "'keydown'")) and "stopped = true" in turning)
+    s.check("and not for anyone who asks for reduced motion", "!still" in turning.split("\n")[0])
+    s.check("its count is not read out while it turns itself", "'aria-live', 'off'" in turning
+            and "'aria-live', 'polite'" in turning)
     s.check("the arrow keys move it", "ArrowLeft" in script and "ArrowRight" in script)
 
     s.section("reduced motion")

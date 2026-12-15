@@ -40,7 +40,9 @@
     <h2 class="g-place">A Family Château</h2>
     <p class="g-p g-lede-first">When the Waters family bought Château de Gudanes in 2013, it was classified as a ruin: floors remained in only three of its rooms, and 500 tonnes of rubble had to be cleared before the work could begin. The restoration began that November as a family undertaking, and it has been followed the world over, room by room, as the château has begun, slowly, to live again. In 2016 the restoration received the Medal of Honour of the Fondation Prince Louis de Polignac, presented by Prince Albert II of Monaco.</p>
     <p class="g-p">Why: because a château this beautiful should not be allowed to fall, and because someone had to.</p>
-    <p class="g-p">A château like this was never meant to stand empty, so it is lived in while it is restored. It is a family château, not a hotel, and the restoration is the family’s own: they lead it and the care of the château, and every decision about the walls, the rooms and the guests who come to stay passes through them.</p>
+    {#- 15 Dec 2026 (owner: "mention with no grants", then "dont make no grants so prominent though"): said once,
+        here, inside the sentence about whose the restoration is, and not in a heading or an intro. -#}
+    <p class="g-p">A château like this was never meant to stand empty, so it is lived in while it is restored. It is a family château, not a hotel, and the restoration is the family’s own, without grants: they lead it and the care of the château, and every decision about the walls, the rooms and the guests who come to stay passes through them.</p>
     <p class="g-p">Guests are welcomed into it as it returns. {{ (house_rooms.count_word if house_rooms and house_rooms.count_word else 'five')|capitalize }} guest rooms are open, and the retreats let people stay long enough to cook, to take part in the château as it comes back, and to become part of its story.</p>
     <p style="margin-top:var(--s6)"><a href="{{ url_for('book_rooms') }}" class="g-btn g-btn--solid">Stay the night</a> <a href="{{ url_for('workshops_public') }}" class="g-btn">Experience the château</a></p>
   </div>
@@ -61,11 +63,28 @@
 <section class="g-sec g-gallery-sec"><div class="g-wrap">
   <p class="g-fr">La maisonnée <span class="g-fr__en">The household</span></p>
   <h2 class="g-place">The People Who Keep It</h2>
-  <p class="g-p g-intro">The family, the kitchen and the people who look after the château and its guests, and Bruce, the French bulldog, who looks after all of them.</p>
-  {#- 9 Nov (the brief, 4.6): three in an album, the rest in a slider. -#}
-  {{ album([['https://images.squarespace-cdn.com/content/v1/53c3b576e4b02bad423517b8/1586814184307-PRBEXYIKAU816PYCGTSZ/Me+and+Lari+pastry+kitchen+with+Brucey.jpg?format=1000w', 'Two of the team in aprons in the pastry kitchen, holding Bruce', 'In the pastry kitchen, with Bruce'], ['https://images.squarespace-cdn.com/content/v1/53c3b576e4b02bad423517b8/1587881704710-HV3GWORU8Q339A5RB5Y7/christmas+bruce+2.jpg?format=1000w', 'Bruce in a green winter coat, a Christmas tree lit behind him', 'Bruce, dressed for winter'], ['https://images.squarespace-cdn.com/content/v1/53c3b576e4b02bad423517b8/1587881723318-ZJBZOKH25VMJCIQYNMRI/christmas+bruce+1.jpg?format=1000w', 'Bruce by the Christmas tree', 'Bruce at Christmas']]) }}
-  {#- 26 Nov 2026 (owner, a photograph named "the family"): first in the slider, walking out through the gates. -#}
-  {{ carrousel([[url_for('static', filename='img/family/the-family-at-the-gates.jpg'), 'Two women walking out through the ivy-covered gates, the château behind them', 'At the gates'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/1786539831270-OCIZ2OFNTUC22Z6T9SMI/Screenshot%2B2026-08-12%2Bat%2B8.38.07%2Bpm.png?format=1000w', 'The chef in the candlelit salon', 'The chef, before dinner'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/4a0ae86a-ad32-4b6d-a8d9-45476c3cb734/Screenshot+2026-08-12+at+8.41.31+pm.png?format=1000w', 'By the window, in black and white', 'By the window'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/9df28121-271f-40e4-8b15-131a03f75991/Screenshot+2026-08-12+at+8.39.57+pm.png?format=1000w', 'The chef bringing a tray through the garden', 'From the garden to the table'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/09362d9c-6029-42ff-bda7-e82976ae1e4a/Screenshot+2026-08-12+at+8.42.38+pm.png?format=1000w', 'In the salon', 'In the salon'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/e6528360-4808-4dc3-82ca-28a9d2d22c81/Screenshot+2026-08-12+at+8.38.20+pm.png?format=1000w', 'Lighting the candles in the salon', 'Lighting the candles'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/27199697-d1e3-4a6d-b875-e8c325e1b231/Screenshot+2026-08-12+at+8.39.43+pm.png?format=1000w', 'The chef on the terrace steps', 'On the terrace steps'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/35718cba-ae0d-4d2a-adc1-cace54a9e369/Screenshot+2026-08-12+at+8.40.54+pm.png?format=1000w', 'In the salon, flowers on the table', 'In the salon, flowers on the table'], ['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/9e7fe534-e9e9-498a-a050-53a072fafbe7/Screenshot+2026-08-12+at+9.11.24+pm.png?format=1000w', 'The chef, in black and white', 'The chef']], 'The people who keep it') }}
+  {#- 15 Dec 2026 (owner, of "the family, the kitchen": "sounds stupid", "its the family as in me and my mum and
+      sister", "say the waters family"). The family by its name and no one by theirs: no line here is to say who
+      is or is not in it. Since 2013, as the story above says. The kitchen and the people who look after the
+      guests went with their photographs. -#}
+  <p class="g-p g-intro">The Waters family, bringing the château back to life since 2013, and Bruce, the French bulldog, who looks after all of them.</p>
+  {#- 15 Dec 2026 (owner: "the photos on the family page are shocking" ... "it was meant to be a photo of mum and
+      jas, mum and a dog, bruce, the harpers bazaar of me"). Those four, and nothing else: the album of the pastry
+      kitchen and two Christmas Bruces, and the slider of nine (the chef and the salon), went. The balcony is the
+      photograph on the cover of the Financial Review's Fin!, spring 2023, cut out of the cover so no cover line
+      shows. Harper's Bazaar is its page, September 2014, whole: the photograph of Ben is too small, and under its
+      caption, to cut out. Captioned for what each shows; the names are the ones the magazine's page prints. -#}
+  {%- set FAMILY = [
+    ('the-family-at-the-gates.jpg', 1800, 1200, 'Two women walking out through the ivy-covered gates, the château behind them', 'At the gates', 'g-household__p--wide'),
+    ('on-the-balcony.jpg', 527, 658, 'A woman at an open balcony door, bending to a French bulldog, the valley beyond', 'On the balcony', ''),
+    ('bruce.jpg', 1200, 1600, 'Bruce, the château’s French bulldog, looking up', 'Bruce', ''),
+    ('harpers-bazaar-2014.jpg', 1200, 829, 'A page of Harper’s Bazaar, September 2014: Ben Waters among the wild flowers, the château’s gates and doors, and Jasmine Waters in a floral gown against the gilded panelling', 'In Harper’s Bazaar, 2014', 'g-household__p--wide'),
+  ] %}
+  <div class="g-household g-rv">
+    {%- for file, w, h, alt, cap, cls in FAMILY %}
+    <figure class="g-household__p {{ cls }}"><img src="{{ url_for('static', filename='img/family/' ~ file) }}" width="{{ w }}" height="{{ h }}" alt="{{ alt }}" loading="lazy" decoding="async"><figcaption class="g-album__hand">{{ cap }}</figcaption></figure>
+    {%- endfor %}
+  </div>
   {#- Put back after z22: Bruce is in this gallery, and wherever the animals are named the allergy line goes
       with them (test_animals). -#}
   {{ animals_note() }}
