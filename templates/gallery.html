@@ -319,7 +319,10 @@
          sit over the heading the reader just jumped to. #}
       {%- set _gill = {'inside':'chateau','grounds':'garden','restoration':'restoration','life':'candelabra','views':'mountains'} -%}
       {%- if _gill.get(gal['slug']) %}<span class="g-hill" aria-hidden="true">{{ illus(_gill[gal['slug']]) }}</span>{% endif %}
-      <h2 class="g-h2 g-rule" id="{{ gal['slug'] }}" style="scroll-margin-top:var(--s9);">{{ gal['title'] }}</h2>
+      {#- 15 Dec 2026: g-place, the section heading every other page uses, as the two headings further down this page
+          already do. It was "g-h2 g-rule", and .g-rule is also the gilt dividing line, drawn at 55% opacity: the five
+          headings came out a washed-out grey. -#}
+      <h2 class="g-place" id="{{ gal['slug'] }}" style="scroll-margin-top:var(--s9);">{{ gal['title'] }}</h2>
       {% if gal['blurb'] %}<p class="g-p" style="margin-bottom:var(--s5);">{{ gal['blurb'] }}</p>{% endif %}
       {% set shown = gal['images'] or FALLBACK.get(gal['slug'], []) %}
       {#- 9 Nov, evening (owner's second review, 1): the before-and-afters /restoration no longer shows live here. -#}

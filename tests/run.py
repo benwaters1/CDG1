@@ -723,7 +723,7 @@ SUITES = [
     "test_private_retreat",
     "test_split_heights",
     "test_navy_bands",
-    "test_photos_drawn_tiny",
+    "test_drawn_as_meant",
     # 25 Nov 2026: the RetreatGuru private stay, brought in and holding the château (the same brief, 1b).
     "test_private_stay_held",
     # 23 November 2026: the photographs the owner will not have on the site, by what they show.

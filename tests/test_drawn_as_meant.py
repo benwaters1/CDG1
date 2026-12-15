@@ -1,4 +1,9 @@
-"""No photograph on a public page is drawn as a sliver (15 Dec 2026).
+"""Photographs and headings on the public pages are drawn as they were meant (15 Dec 2026).
+
+Two faults of one kind, found by looking on one evening: a class name that
+meant one thing in one stylesheet and another thing somewhere else.
+
+I. NO PHOTOGRAPH IS DRAWN AS A SLIVER.
 
 WHAT WENT WRONG. Two stylesheets each gave .g-print a meaning. On 26 Nov
 gudanes-pictures.css made it one small print on its own (the bride at the
@@ -24,9 +29,19 @@ meant to be small, named in SMALL_ON_PURPOSE with the reason. The two pages
 that broke are also checked by size, so the fault they had cannot come back
 under a rule that happens to keep the floor.
 
-THE CONTROL. The old clash is put back by a style block: the check must find
-the slivers on /press and /events/weddings, or it cannot see the fault it is
-here for.
+II. NO HEADING IS DRAWN FADED. The gallery's five section headings were
+"g-h2 g-rule". .g-rule began as a heading with a line under it, and was later
+made the gilt dividing line too, drawn at 55% opacity: the five headings came
+out a washed-out grey, the only faded headings on the site. They are now
+g-place, like the two further down the same page. Every h1 and h2 in a public
+page's main part is measured: its opacity, multiplied up through everything
+it sits in, must be at least 0.9. (The fade-in as a section scrolls up is
+switched off for the measuring, as it is in every suite here.)
+
+THE CONTROLS. The old clash is put back by a style block, and the old class
+is put back on the gallery's headings: the check must find the slivers on
+/press and /events/weddings, and the faded headings on /gallery, or it
+cannot see the faults it is here for.
 """
 import os
 import shutil
@@ -42,6 +57,7 @@ m = _harness.m
 
 WIDTHS = (1280, 390)
 MIN_W = 100
+MIN_OPACITY = 0.9
 # Pictures that are small by design, by the selector of something they sit in.
 SMALL_ON_PURPOSE = {
     ".g-car__thumbs": "a slider's row of thumbnails under a room's photographs, each a button for its photograph",
@@ -76,7 +92,7 @@ PROBE = r"""
     return true;
   }
   function go() {
-    var de = document.documentElement, out = {id: q.id, vw: de.clientWidth, imgs: [], lone: null, press: []};
+    var de = document.documentElement, out = {id: q.id, vw: de.clientWidth, imgs: [], lone: null, press: [], heads: []};
     [].forEach.call(document.querySelectorAll('main img'), function (i) {
       if (!shown(i)) return;
       var r = i.getBoundingClientRect();
@@ -97,6 +113,13 @@ PROBE = r"""
     [].forEach.call(document.querySelectorAll('main .g-print .g-print__p'), function (p) {
       out.press.push(Math.round(p.getBoundingClientRect().width));
     });
+    [].forEach.call(document.querySelectorAll('main h1, main h2'), function (h) {
+      if (!shown(h) || h.getBoundingClientRect().height < 1) return;
+      var o = 1;
+      for (var x = h; x && x !== document.documentElement; x = x.parentElement) o *= +getComputedStyle(x).opacity;
+      out.heads.push({text: h.textContent.trim().replace(/\s+/g, ' ').slice(0, 40), o: Math.round(o * 100) / 100,
+                      cls: h.className});
+    });
     parent.postMessage(JSON.stringify(out), '*');
   }
   window.addEventListener('load', function () { setTimeout(go, 0); });
@@ -106,7 +129,7 @@ PROBE = r"""
 
 
 def run():
-    s = Suite("no photograph on a public page is drawn as a sliver")
+    s = Suite("photographs and headings on the public pages are drawn as meant")
 
     s.section("The measuring")
     browser = phone.find_browser()
@@ -129,7 +152,7 @@ def run():
             continue
         pages.append((path, page.replace(phone.PROBE, probe)))
     got_paths = [p for p, _ in pages]
-    for must in ("/press", "/events/weddings"):
+    for must in ("/press", "/events/weddings", "/gallery"):
         s.check(f"{must} is measured", must in got_paths)
     if not pages:
         return s
@@ -141,6 +164,9 @@ def run():
             frames.append({"page": len(files) - 1, "width": w, "path": path, "control": False})
         if path in ("/press", "/events/weddings"):
             files.append(page.replace("</head>", OLD_RULES + "</head>", 1))
+            frames.append({"page": len(files) - 1, "width": 1280, "path": path, "control": True})
+        if path == "/gallery":
+            files.append(page.replace('<h2 class="g-place" id="', '<h2 class="g-h2 g-rule" id="'))
             frames.append({"page": len(files) - 1, "width": 1280, "path": path, "control": True})
 
     workdir = tempfile.mkdtemp(prefix="gudanes_tiny_")
@@ -186,7 +212,15 @@ def run():
             s.check("/press: each page is drawn 150px wide or more", d["press"] and min(d["press"]) >= 150,
                     detail=str(d["press"]))
 
-    s.section("The control: the clash put back")
+    s.section(f"No heading is drawn faded (opacity {MIN_OPACITY} or more)")
+    heads = sum(len(d["heads"]) for _, d in real)
+    s.check(f"headings were measured ({heads})", heads >= 100, detail="too few: the probe is not finding them")
+    for w in WIDTHS:
+        bad = [f"{f['path']} -- {h['text']} ({h['o']}, class {h['cls']})"
+               for f, d in real if f["width"] == w for h in d["heads"] if h["o"] < MIN_OPACITY]
+        s.check(f"at {w}px, every heading is drawn at full strength", not bad, detail="; ".join(bad[:8]))
+
+    s.section("The controls: the faults put back")
     for f, d in got:
         if not f["control"]:
             continue
@@ -197,4 +231,8 @@ def run():
             found = slivers(d) or ([1] if d["press"] and min(d["press"]) < 150 else [])
             s.check("with the clash back, the press pages are found squeezed", bool(found),
                     detail=f"{d['press']}: the check cannot see the fault it is here for")
+        if f["path"] == "/gallery":
+            faded = [h for h in d["heads"] if h["o"] < MIN_OPACITY]
+            s.check(f"with the old class back, the gallery's headings are found faded ({len(faded)})",
+                    len(faded) >= 5, detail="the check cannot see the fault it is here for")
     return s
