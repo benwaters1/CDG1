@@ -11121,8 +11121,6 @@ body.hero--short .g-hero, body.hero--tall .g-hero{ min-height: clamp(560px, 72vh
 .g main form .g-row > .g-field{ margin-bottom: 0 !important; margin-top: 0 !important; }
 .g main form .g-flex__row{ row-gap: 24px; }
 .g main .g-stack .g-row{ margin-bottom: 0; }
-/* the gallery's section headings sat 48px above their text (24px everywhere else) */
-.g main h2.g-h2.g-rule{ margin-bottom: 24px; }
 .g main .g-flex__row{ row-gap: 24px !important; }
 .g main .g-flex__f{ row-gap: 24px !important; }
 /* "Not sure of the dates" (contact page): a wrapping row put the fields in whatever width was left and the button beside
