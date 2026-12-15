@@ -145147,8 +145147,11 @@ AUTOMATION_SWITCHES = [
      "runs": ("run_receipt_mail_job",), "group": "records", "reaches": (),
      "label": "Read invoices from the inboxes",
      "what": "Hourly, the accounts inbox is read for invoices and receipts, which join the "
-             "photographed ones on their way to Pennylane. Leaves the app's own mail alone, "
-             "and tags each email green once its invoice is in Pennylane. Nothing is sent. "
+             "photographed ones on their way to Pennylane. Each email is tagged green once "
+             "its invoice is in Pennylane, and every email of the books is filed in a folder "
+             "by where it stands: Issues (flagged), Unreconciled, Reconciled by financial "
+             "year or Set aside, with the app's own letters beside their receipt. Nothing is "
+             "sent. "
              "Off until it is ticked on the Receipts page."},
     {"key": "automation_receipt_category_report_enabled", "job": "receipt_category_report",
      "runs": ("run_receipt_category_report_job",), "group": "house", "reaches": ("you",),
