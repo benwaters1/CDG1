@@ -1,0 +1,290 @@
+{% extends "public_base.html" %}
+{% from '_payment_safety.html' import payment_safety %}
+{% from '_country.html' import country_field %}
+{% from '_phone.html' import phone_field %}
+{% from '_occupancy.html' import who_fits %}
+{% from '_menu_dialog.html' import menu_link %}
+{#- SEVERAL ROOMS, ONE FORM, ONE PAYMENT (owner, 15 Dec 2026: "they can put in their guests and it does the listing of
+    the rooms with the minimum price available and they can select, 2 twin, 1 king 1 twin, 1 king 1 suite etc").
+    Reached from the Stay page's list of ways to put a party together. The rooms and dates are fixed here (changing
+    them is a new search); who sleeps in which room, the guest's details, dinners and extras are this form's.
+    CONTRACT: method="post" to /book/party. Fields: rooms, arrival, departure, party (hidden, the request);
+    adults_<room id>, under18_<room id>; guest_first, guest_last, guest_email, guest_phone, guest_address, guest_city,
+    guest_postcode, guest_country, estimated_arrival_time; dinner_<date>, dinner_note_<date>; extras[],
+    extra_when_<id>, extra_note_<id>; special_occasion, special_requests, promo_code; agree_terms.
+    book_party and write_party_bookings in app.py. -#}
+{% set crumbs = [('Stay', back_url), ('Your rooms', None)] %}
+{% block title %}Book {{ {2:'two',3:'three',4:'four',5:'five'}.get(rooms|length, rooms|length) }} rooms together{% endblock %}
+{% block title_fr %}Réserver {{ {2:'deux',3:'trois',4:'quatre',5:'cinq'}.get(rooms|length, rooms|length) }} chambres ensemble{% endblock %}
+{% block description %}Book several rooms at Château de Gudanes on one form, with one payment.{% endblock %}
+{#- A form for one search's rooms and dates, never a page to find: kept out of search results, as each
+    booking page is. -#}
+{% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% set sticky_bar = 'none' %}
+{% block content %}
+{%- set _n = figures.rooms|length %}
+{%- set _both = 'both rooms' if _n == 2 else 'all ' ~ ({3:'three',4:'four',5:'five'}.get(_n, _n)) ~ ' rooms' %}
+<div class="g-wrap" style="padding-top:clamp(1.5rem,4vw,2.5rem);">
+  <form id="party-form" method="post" class="g-form-full" action="{{ url_for('book_party') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {{ bot_guard() }}
+    <input type="hidden" name="rooms" value="{{ room_ids }}">
+    <input type="hidden" name="arrival" value="{{ arrival }}">
+    <input type="hidden" name="departure" value="{{ departure }}">
+    <input type="hidden" name="party" value="{{ req.party }}">
+
+    <div class="g-cols">
+      <div>
+        <p class="g-fr">Vos chambres <span class="g-fr__en">Your rooms</span></p>
+        <h1 class="g-display">{{ {2:'Two',3:'Three',4:'Four',5:'Five'}.get(_n, _n) }} rooms, booked together</h1>
+        <p class="g-pform__dates"><b>{{ date_range(arrival, departure) }}</b> · {{ nights }} night{{ '' if nights == 1 else 's' }}<a href="{{ back_url }}">Change the dates or rooms</a></p>
+        <p class="g-p">One form for everybody and one payment. Each room keeps its own reference and its own page, so checking in, adding to a stay or changing one room never touches the other{{ '' if _n == 2 else 's' }}.</p>
+
+        <section class="g-step">
+          <h2 class="g-step__h"><span class="g-num">01</span> Who sleeps where</h2>
+          <ul class="g-pform__rooms">
+            {% for x in lines %}{% set r = x.room %}{% set f = figures.rooms[loop.index0] %}
+            {%- set g = r['max_occupancy'] or 6 %}{% set a_max = r['max_adults'] or g %}{% set c_max = r['max_children'] or 0 %}
+            <li class="g-pform__room" data-proom="{{ r['id'] }}" data-max-guests="{{ g }}" data-max-adults="{{ a_max }}" data-max-children="{{ c_max }}">
+              <h3 class="g-pform__name" translate="no">{{ room_title(r['name']) }}{% if room_plain(r['name']) %}<span class="g-pform__plain">{{ room_plain(r['name']) }}</span>{% endif %}</h3>
+              <p class="g-pform__price"><b data-eur="{{ f.room_total }}">€{{ '{:,.2f}'.format(f.room_total) }}</b> for {{ nights }} night{{ '' if nights == 1 else 's' }}, room and breakfast</p>
+              <div class="g-row">
+                <p class="g-field g-field--narrow">
+                  <label for="adults_{{ r['id'] }}">Adults<span class="g-req" aria-hidden="true">*</span></label>
+                  <input type="number" inputmode="numeric" id="adults_{{ r['id'] }}" name="adults_{{ r['id'] }}" data-padults
+                         min="1" max="{{ [a_max, g]|min }}" value="{{ x.adults }}" required>
+                </p>
+                {%- if c_max > 0 %}
+                <p class="g-field g-field--narrow">
+                  <label for="under18_{{ r['id'] }}">Under 18</label>
+                  <input type="number" inputmode="numeric" id="under18_{{ r['id'] }}" name="under18_{{ r['id'] }}" data-punder
+                         min="0" max="{{ [c_max, g - 1]|min }}" value="{{ x.under_18 }}">
+                </p>
+                {%- else %}
+                <input type="hidden" name="under18_{{ r['id'] }}" value="0" data-punder>
+                {%- endif %}
+              </div>
+              <p class="g-hint g-hint--row">{{ who_fits(r) }}{% if c_max > 0 %} Children are welcome from eight.{% endif %}</p>
+            </li>
+            {% endfor %}
+          </ul>
+          <p class="g-hint">Under-18s pay no taxe de séjour.</p>
+        </section>
+
+<div class="g-wrap"><div class="g-hairs" aria-hidden="true"><i></i></div></div>
+
+        <section class="g-step">
+          <h2 class="g-step__h"><span class="g-num">02</span> Who is booking</h2>
+          {%- set _pn = (prefill_name or '')|trim -%}{%- set _pf = _pn.split(' ', 1)[0] if _pn else '' -%}{%- set _pl = _pn.split(' ', 1)[1] if (_pn and ' ' in _pn) else '' -%}
+          <div class="g-row g-namerow">
+            <p class="g-field">
+              <label for="guest_first">First name<span class="g-req" aria-hidden="true">*</span></label>
+              <input type="text" id="guest_first" name="guest_first" autocomplete="given-name" value="{{ _pf }}" required spellcheck="false" autocapitalize="words">
+            </p>
+            <p class="g-field">
+              <label for="guest_last">Last name<span class="g-req" aria-hidden="true">*</span></label>
+              <input type="text" id="guest_last" name="guest_last" autocomplete="family-name" value="{{ _pl }}" required spellcheck="false" autocapitalize="words">
+            </p>
+          </div>
+          <div class="g-stack">
+            <p class="g-field">
+              <label for="guest_email">Email<span class="g-req" aria-hidden="true">*</span></label>
+              <input type="email" inputmode="email" id="guest_email" name="guest_email" autocomplete="email" value="{{ prefill_email }}" required>
+            </p>
+            {{ country_field(prefill_guest) }}
+            {{ phone_field('guest_phone', 'guest_phone', prefill_phone) }}
+          </div>
+          <div class="g-stack g-stack--arrive">
+            <p class="g-field g-eta">
+              <label for="estimated_arrival_time">Estimated arrival time<span class="g-req" aria-hidden="true">*</span></label>
+              {%- set _eta = (prefill_guest or {}).get('estimated_arrival_time') or '' -%}
+              {%- set _early = 'Before ' ~ check_in_at ~ ' (early check-in requested)' %}
+              <select id="estimated_arrival_time" name="estimated_arrival_time" required>
+                <option value="">Choose a time</option>
+                {%- set _slots = [] %}{% for _h in range(check_in_hour, 22) %}{% set _ = _slots.append(clock_words(_h) ~ '-' ~ clock_words(_h + 1)) %}{% endfor %}
+                <option value="{{ _early }}" {{ 'selected' if _eta == _early }}>Before {{ check_in_at }}: early check-in, on request</option>
+                {%- for _slot in _slots %}
+                <option value="{{ _slot }}" {{ 'selected' if _eta == _slot }}>{{ _slot.split('-')[0] }} &ndash; {{ _slot.split('-')[1] }}</option>
+                {%- endfor %}
+                <option value="After 10pm" {{ 'selected' if _eta == 'After 10pm' }}>After 10pm</option>
+              </select>
+              <span class="g-hint">Check-in from {{ check_in_at }}, check-out by {{ check_out_at }}. Arriving earlier? Early check-in is on request: choose it above and we will do our best.</span>
+            </p>
+          </div>
+        </section>
+
+        {%- set _xstep = extras or dinner_offer %}
+        {% if _xstep %}
+<div class="g-wrap"><div class="g-hairs" aria-hidden="true"><i></i></div></div>
+        <section class="g-step" id="extras_step">
+          <h2 class="g-step__h"><span class="g-num">03</span> Add to your stay</h2>
+          {% if dinner_offer %}
+          <ul class="g-extras g-extras--dinner">
+            {% for n in dinner_offer %}
+            <li class="g-dinnerx" data-dinner="{{ n.date }}" data-price="{{ n.price }}">
+              <label class="g-dinnerx__l" for="dinner_{{ n.date }}">
+                <span class="g-check__t"><b>{{ n.title }}, {{ n.words }}{% if n.time_words %}, {{ n.time_words }}{% endif %}</b> <span>{{ n.price_words }}</span></span>
+              </label>
+              <span class="g-dinnerx__n"><input type="number" inputmode="numeric" id="dinner_{{ n.date }}" name="dinner_{{ n.date }}" min="0" max="{{ n.left }}" value="{{ prefill_dinners.get(n.date, 0) }}" data-dcovers> <span>for dinner</span></span>
+              {% if n.menu %}<span class="g-dinnerx__m">{{ menu_link(n.menu) }}</span>{% endif %}
+              <p class="g-field g-dinnerx__note">
+                <label for="dinner_note_{{ n.date }}">Allergies or anything the kitchen should know <span class="g-opt">optional</span></label>
+                <input type="text" id="dinner_note_{{ n.date }}" name="dinner_note_{{ n.date }}" maxlength="300"
+                       placeholder="e.g. one vegetarian, a nut allergy" value="{{ prefill_dinner_notes.get(n.date, '') }}">
+              </p>
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          {% if extras %}
+          <ul class="g-extras">
+            {% for e in extras %}
+            <li>
+              <label class="g-check">
+                <input type="checkbox" id="extra_{{ e['id'] }}" name="extras" value="{{ e['id'] }}" data-xprice="{{ e['price'] }}"
+                       {{ 'checked' if e['id'] in prefill_extras and e['id'] not in too_soon_ids }}
+                       {{ 'disabled' if e['id'] in too_soon_ids }}>
+                <span class="g-check__t">
+                  <b>{{ e['name'] }}</b>
+                  {% if e['description'] %}<span>{{ e['description'] }}</span>{% endif %}
+                </span>
+                <span class="g-fig">€{{ ('{:,.0f}' if (e['price']|float) == (e['price']|int) else '{:,.2f}').format(e['price']|float) }}</span>
+                {%- if e['lead_time_days'] %}<span class="g-addons__notice">{{ e['lead_time_days'] }} days' notice</span>{% endif %}
+              </label>
+              {%- if e['id'] in too_soon_ids %}
+              <span class="g-hint">Too soon for these dates: it needs {{ e['lead_time_days'] }} days' notice.</span>
+              {%- endif %}
+              {%- if e['ask_when'] %}
+              <div class="g-extra-when">
+                <p class="g-field">
+                  <label for="extra_when_{{ e['id'] }}">When would you like it?</label>
+                  {%- set _picked = prefill_extra_when.get(e['id']|string, '') %}
+                  <select id="extra_when_{{ e['id'] }}" name="extra_when_{{ e['id'] }}">
+                    <option value="arrival">On arrival</option>
+                    {% for iso, words in extra_days %}<option value="{{ iso }}" {{ 'selected' if _picked == iso }}>{{ words }}</option>{% endfor %}
+                  </select>
+                </p>
+                <p class="g-field">
+                  <label for="extra_note_{{ e['id'] }}">A time, or anything we should know <span class="g-opt">optional</span></label>
+                  <input type="text" id="extra_note_{{ e['id'] }}" name="extra_note_{{ e['id'] }}" maxlength="120"
+                         placeholder="e.g. 7pm, on the terrace" value="{{ prefill_extra_note.get(e['id']|string, '') }}">
+                </p>
+              </div>
+              {%- endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          <p class="g-hint">Anything you add here is for the party, and goes on the first room's bill.</p>
+        </section>
+        {% endif %}
+
+<div class="g-wrap"><div class="g-hairs" aria-hidden="true"><i></i></div></div>
+        <section class="g-step">
+          <h2 class="g-step__h"><span class="g-num">{{ '04' if _xstep else '03' }}</span> Anything we should know</h2>
+          {%- set _occ = (prefill_guest or {}).get('special_occasion') or '' -%}
+          <div class="g-field g-occasion">
+            <label for="special_occasion">Celebrating something? <span class="g-opt">optional</span></label>
+            <input type="text" id="special_occasion" name="special_occasion" maxlength="200"
+                   placeholder="A birthday, an anniversary&hellip;" value="{{ _occ }}">
+          </div>
+          <p class="g-field">
+            <label for="special_requests">Your note <span class="g-opt">optional</span></label>
+            <textarea id="special_requests" name="special_requests" rows="4" placeholder="Dietary needs, who is in which room, questions...">{{ prefill_requests }}</textarea>
+            <span class="g-hint">You can add to this later from each room's page.</span>
+          </p>
+          <p class="g-field g-field--narrow">
+            <label for="promo_code">Promo code <span class="g-opt">optional</span></label>
+            <input type="text" id="promo_code" name="promo_code" autocapitalize="characters" value="{{ prefill_promo }}" spellcheck="false">
+            <span class="g-hint">Taken off at the payment page.</span>
+          </p>
+        </section>
+      </div>
+
+      <aside class="g-aside">
+        <div class="g-dossier" id="party_summary" data-nights="{{ nights }}" data-tax="{{ tax_per_adult_night }}" data-deposit="{{ deposit_shown if deposit_shown is not none else '' }}">
+          <p class="g-dossier__k">Your booking</p>
+          <dl class="g-dossier__l">
+            <div><dt>Arrival</dt><dd>{{ arrival|date_short }}</dd></div>
+            <div><dt>Departure</dt><dd>{{ departure|date_short }}</dd></div>
+            <div><dt>Nights</dt><dd>{{ nights }}</dd></div>
+            <div><dt>Guests</dt><dd data-pguests>{{ lines|sum(attribute='guests') }}</dd></div>
+          </dl>
+          <div class="g-quote">
+            <dl class="g-quote__l">
+              {% for f in figures.rooms %}
+              <div><dt translate="no">{{ room_title(f.room['name']) }}</dt><dd class="g-fig" data-proomtotal="{{ f.room_total }}">€{{ '{:,.2f}'.format(f.room_total) }}</dd></div>
+              {% endfor %}
+              <div data-pline="dinner" hidden><dt>{{ 'Dinner at Gudanes' }}</dt><dd class="g-fig" data-pdinner>€0.00</dd></div>
+              <div data-pline="extras" hidden><dt>Added</dt><dd class="g-fig" data-pextras>€0.00</dd></div>
+              <div data-pline="tax"{% if not figures.city_tax %} hidden{% endif %}><dt>Taxe de séjour</dt><dd class="g-fig" data-ptax>€{{ '{:,.2f}'.format(figures.city_tax) }}</dd></div>
+            </dl>
+            <p class="g-quote__total"><span>Total, {{ _both }}</span><span class="g-fig" data-ptotal>€{{ '{:,.2f}'.format(figures.total + figures.city_tax) }}</span></p>
+            {% if figures.balance %}
+            <p class="g-hint" data-pdeposit>To pay now: <span class="g-fig" data-pnow>€{{ '{:,.2f}'.format(figures.charge) }}</span>, the deposit. The rest falls due by {{ figures.balance_due|date_short }}.</p>
+            {% endif %}
+          </div>
+          <input type="hidden" name="agree_terms" value="on">
+          <p class="g-hint g-terms-line" style="margin:0 0 var(--s3)">By booking, you agree to the <a href="{{ url_for('terms_page') }}" target="_blank" rel="noopener">terms and conditions</a>.</p>
+          <p class="g-foot-note g-times-line"><strong>Check-in from {{ check_in_at }}, check-out by {{ check_out_at }}.</strong></p>
+          {% if stripe_enabled and not on_request %}
+          <p class="g-foot-note"><strong>Non-refundable.</strong> Payments are not refunded if you cancel.</p>
+          <button type="submit" class="g-btn g-submit">Pay &amp; book {{ _both }}</button>
+          <p class="g-foot-note">One payment for {{ _both }}. Your booking is confirmed the moment it goes through, with a reference code and a page for each room.</p>
+          {{ payment_safety(compact=true) }}
+          {% else %}
+          {% if on_request %}<p class="g-foot-note">These dates are taken on request: send it, and we confirm by email with payment details. Nothing is taken now.</p>{% endif %}
+          <button type="submit" class="g-btn g-submit">Book {{ _both }}</button>
+          {% endif %}
+        </div>
+      </aside>
+    </div>
+  </form>
+</div>
+<script>
+(function(){
+  /* The figures as they change. Each room's nights are fixed (the server priced them); what moves is the taxe de
+     séjour (adults x nights x rate), dinner (covers x price) and the extras. The server works it all out again when
+     the form is sent, and the card page shows what it charges: this only keeps the total honest as they choose. */
+  var f=document.getElementById('party-form'); if(!f) return;
+  var box=document.getElementById('party_summary');
+  var nights=+box.dataset.nights||0, rate=parseFloat(box.dataset.tax)||0;
+  function n(el){ return Math.max(0, parseInt(el && el.value, 10) || 0); }
+  function eur(v){ return '€' + v.toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+  function show(key, v){ var row=box.querySelector('[data-pline="'+key+'"]'); if(row) row.hidden = !(v > 0); }
+  function sync(){
+    var adults=0, guests=0;
+    f.querySelectorAll('[data-proom]').forEach(function(li){
+      var G=+li.dataset.maxGuests, A=+li.dataset.maxAdults, C=+li.dataset.maxChildren;
+      var a=li.querySelector('[data-padults]'), c=li.querySelector('[data-punder]');
+      var kids=n(c), grown=Math.max(1, n(a));
+      a.max = Math.max(1, Math.min(A, G - kids));
+      if(grown > +a.max){ grown=+a.max; a.value=grown; }
+      if(c && c.type !== 'hidden'){
+        c.max = Math.max(0, Math.min(C, G - grown));
+        if(kids > +c.max){ kids=+c.max; c.value=kids; }
+      }
+      adults += grown; guests += grown + kids;
+    });
+    var rooms=0; box.querySelectorAll('[data-proomtotal]').forEach(function(s){ rooms += parseFloat(s.dataset.proomtotal)||0; });
+    var dinner=0;
+    f.querySelectorAll('[data-dinner]').forEach(function(li){
+      var inp=li.querySelector('[data-dcovers]'); if(!inp) return;
+      inp.max = Math.min(+inp.getAttribute('max') || guests, guests);
+      dinner += n(inp) * (parseFloat(li.dataset.price)||0);
+    });
+    var extras=0; f.querySelectorAll('[data-xprice]:checked').forEach(function(cb){ extras += parseFloat(cb.dataset.xprice)||0; });
+    var tax=Math.round(adults * nights * rate * 100) / 100;
+    box.querySelector('[data-pguests]').textContent = guests;
+    box.querySelector('[data-pdinner]').textContent = eur(dinner); show('dinner', dinner);
+    box.querySelector('[data-pextras]').textContent = eur(extras); show('extras', extras);
+    box.querySelector('[data-ptax]').textContent = eur(tax); show('tax', tax);
+    box.querySelector('[data-ptotal]').textContent = eur(rooms + dinner + extras + tax);
+    /* A deposit, when the house takes one at a single rate: that share of the stay, the tax left for the balance. */
+    var now=box.querySelector('[data-pnow]'), pct=parseFloat(box.dataset.deposit);
+    if(now && pct > 0) now.textContent = eur(Math.round((rooms + dinner + extras) * pct) / 100);
+  }
+  f.addEventListener('input', sync); f.addEventListener('change', sync); sync();
+})();
+</script>
+{% endblock %}

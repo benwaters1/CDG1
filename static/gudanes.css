@@ -2376,6 +2376,106 @@ stroke='%238F8C78' stroke-width='1'>\
   .g-searched ~ .g-onyour .g-onyour__pic{ aspect-ratio: auto; min-height: 100%; }
 }
 
+/* A party bigger than a room (owner, 15 Dec 2026: "you put in 4 and it just directs you to rooms as normal, not 2
+   rooms or anything"). Under /book's search, the rooms that take the party together, cheapest first (book_rooms.html,
+   party_room_plans). Gilt-ruled on paper white, as the atelier offer beside it, because it is an offer too. */
+.g-party{
+  background: var(--white); border: 1px solid var(--gilt);
+  margin: var(--s5) 0 0; padding: var(--s5);
+}
+.g .g-party{ color: var(--ink); }
+.g-party__k{
+  margin: 0 0 var(--s2); font-family: var(--ui); font-size: 12px; font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--gold-deep, var(--stone));
+}
+.g-party__t{ margin: 0 0 var(--s3); font-family: var(--display); font-weight: 400; font-size: 28px; line-height: 1.15; color: var(--blue-deep); }
+.g-party__p{ margin: 0 0 var(--s4); max-width: var(--m-read); }
+.g-party__list{ list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.g-party__plan{
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2) var(--s5); align-items: center;
+  padding: var(--s4) 0; border-top: 1px solid var(--line);
+}
+.g-party__rooms{ margin: 0; line-height: 1.5; }
+.g-party__rooms strong{ font-family: var(--display); font-weight: 400; font-size: 20px; color: var(--blue-deep); }
+.g-party__price{ margin: 0; font-family: var(--ui); font-size: 14px; color: var(--ink-soft); }
+.g-party__price b{ font-weight: 600; color: var(--blue-deep); }
+.g .g-party__go{ margin: var(--s2) 0 0; justify-self: start; }
+.g-party__or{ margin: var(--s3) 0 0; padding-top: var(--s3); border-top: 1px solid var(--line); font-size: 15px; color: var(--ink-soft); }
+.g-party a:not(.g-btn){ color: var(--blue-deep); border-bottom: 1px solid var(--line); }
+.g-party a:not(.g-btn):hover{ border-bottom-color: var(--stone); }
+@media (min-width: 48rem){
+  .g-party__plan{ grid-template-columns: minmax(0, 1fr) auto; }
+  .g-party__rooms, .g-party__price{ grid-column: 1; }
+  .g .g-party__go{ grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+}
+/* On a room's card: free, too small for the party alone, and what it costs with the room(s) it goes with. */
+.g-card__fit{ margin: 0 0 var(--s3); font-size: 15px; line-height: 1.5; color: var(--ink-soft); }
+.g-card__fit strong{ font-weight: 600; color: var(--blue-deep); }
+.g-card__fit b{ font-weight: 600; color: var(--blue-deep); }
+
+.g-party__best{
+  margin: 0; font-family: var(--ui); font-size: 11px; font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--gilt);
+}
+/* Past the first few ways, the rest behind one line, so a party with ten ways to do it is not a page of them. */
+.g-party__more{ border-top: 1px solid var(--line); }
+.g-party__more > summary{
+  cursor: pointer; padding: var(--s3) 0; min-height: 44px; box-sizing: border-box;
+  font-family: var(--ui); font-size: 14px; font-weight: 600; color: var(--blue-deep);
+}
+.g-party__more[open] > summary{ border-bottom: 0; }
+
+/* The rooms of a party on its confirmation (booking_confirmation.html; party_rooms_for_guest in app.py): each room
+   its own reference and page, the figures together. */
+.g-partyplan{
+  display: grid; gap: var(--s3);
+  margin: var(--s5) 0; padding: var(--s4) var(--s5);
+  border-left: 2px solid var(--gilt); background: var(--stone-pale);
+  font-size: var(--t-base); line-height: 1.6; color: var(--ink);
+}
+.g-partyplan__k{
+  margin: 0; font-family: var(--ui); font-size: var(--t-sm); font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--gilt);
+}
+.g-partyplan__p{ margin: 0; max-width: var(--m-read); }
+.g-partyplan__p strong{ font-weight: 600; color: var(--blue-deep); }
+/* main's table rules (a sticky sand header, label-size row headings, zebra rows) are for comparison tables; this
+   is a short list inside a panel, so it says what it is from here, scoped tightly enough to win. The line under each
+   room is a __line: main span:not(...) holds every other span at small text. */
+main .g-partyplan .g-partyrooms{ width: 100%; border-collapse: collapse; }
+main .g-partyplan .g-partyrooms th, main .g-partyplan .g-partyrooms td{
+  padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--line);
+  background: none; text-align: left; vertical-align: baseline; font-weight: 400;
+  font-size: var(--t-base); color: var(--ink);
+}
+main .g-partyplan .g-partyrooms thead th{
+  position: static; border-bottom: 1px solid var(--gilt); white-space: nowrap;
+  font-family: var(--ui); font-size: 12px; font-weight: 600; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--ink-soft);
+}
+main .g-partyplan .g-partyrooms tbody tr{ background: none; }
+main .g-partyplan .g-partyrooms tbody th a{ color: var(--blue-deep); border-bottom: 1px solid var(--line); }
+main .g-partyplan .g-partyrooms tfoot th, main .g-partyplan .g-partyrooms tfoot td{
+  border-bottom: 0; font-weight: 600; color: var(--blue-deep);
+}
+main .g-partyplan .g-partyrooms .g-partyrooms__n{ text-align: right; padding-right: 0; white-space: nowrap; }
+.g-partyrooms__line{ display: block; margin-top: 2px; font-family: var(--ui); font-size: 13px; line-height: 1.5; color: var(--ink-soft); }
+.g-partyrooms__line strong{ font-weight: 600; color: var(--blue-deep); letter-spacing: .02em; white-space: nowrap; }
+/* The table's own white card (.table-wrap) would sit as a box inside the gilt-ruled panel. */
+.g-partyplan .table-wrap{ background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; margin-bottom: 0; }
+
+/* THE PARTY'S FORM (book_party.html): the rooms with who is in each, then the form a room alone has. */
+.g-pform__dates{ margin: 0 0 var(--s4); font-family: var(--ui); font-size: 15px; color: var(--ink-soft); }
+.g-pform__dates b{ font-weight: 600; color: var(--blue-deep); }
+.g-pform__dates a{ margin-left: var(--s2); color: var(--blue-deep); border-bottom: 1px solid var(--line); }
+.g-pform__rooms{ list-style: none; margin: 0; padding: 0; }
+.g-pform__room{ padding: var(--s4) 0; border-top: 1px solid var(--line); }
+.g-pform__room:last-child{ border-bottom: 1px solid var(--line); }
+.g-pform__name{ margin: 0; font-family: var(--display); font-weight: 400; font-size: 22px; line-height: 1.2; color: var(--blue-deep); }
+.g-pform__plain{ display: block; font-family: var(--ui); font-size: 13px; color: var(--ink-soft); }
+.g-pform__price{ margin: var(--s1) 0 var(--s3); font-family: var(--ui); font-size: 14px; color: var(--ink-soft); }
+.g-pform__price b{ font-weight: 600; color: var(--blue-deep); }
+.g-pform__room .g-row{ margin-bottom: 0; }
 
 /* ==========================================================================
    HEADER LEGIBILITY

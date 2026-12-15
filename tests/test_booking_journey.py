@@ -413,9 +413,15 @@ def run():
                    "clash and they go and try other dates")
 
     too_many = search(when[0], when[1], biggest + 1)
-    s.check("a party no room can take is offered nothing",
-            not offers_a_room(too_many),
-            detail="party of %d" % (biggest + 1))
+    # 15 Dec 2026 (owner: "you put in 4 and it just directs you to rooms as
+    # normal, not 2 rooms or anything"): a party no ONE room can take is now
+    # offered rooms together, on one form at /book/party; what it must never
+    # be offered is a single room it does not fit. test_party_rooms holds the
+    # rooms together.
+    single = re.findall(r'href="(/book/\d+\?[^"]*arrival=[^"]*)"',
+                        too_many.get_data(as_text=True))
+    s.check("a party no room can take is offered no room on its own",
+            not single, detail="party of %d: %s" % (biggest + 1, single[:2]))
 
     s.section("The number of nights is the number of nights")
     # Worked out in the template, on the ISO strings, with every month treated

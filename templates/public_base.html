@@ -1,4 +1,4 @@
-{% from '_dining_hours.html' import days_text, when_text, hours_card with context %}{# Endpoints registered in the app, used to guard optional links. The
+{% from '_dining_hours.html' import days_text, when_text, hours_card with context %}{% from '_guests.html' import guests_field %}{# Endpoints registered in the app, used to guard optional links. The
    view can pass url_map; without it the guards fall back safely. #}
 {% set url_map = url_map | default([]) %}
 {# DINING SWITCH. dining_mode: 'open' (default) | 'closed' (seasonally closed:
@@ -292,6 +292,15 @@ window.houseDay = (function () {
                 <span class="g-rp__nights" data-rp-nights></span>
               </button>
             </span>
+          </div>
+          {#- 15 Dec 2026 (owner: "the guest selector doesnt work on the side bar or home page"): the menu's quick dates
+              had no guests box, so every search from it went to Stay as a party of two. The same minus and plus as the
+              home page and Stay (_guests.html); a party bigger than a room is offered rooms together there. -#}
+          <div class="g-qbook__row g-qbook__row--n">
+            <div class="g-qbook__f g-qbook__f--n">
+              <label for="qb_party">{{ t('Guests') }}</label>
+              {{ guests_field('qb_party', 2, 15) }}
+            </div>
           </div>
           <button type="submit" class="g-btn g-btn--solid g-qbook__go">{{ t('Check availability') }}</button>
           <p class="g-qbook__n">{{ t((house_rooms.count_word if house_rooms and house_rooms.count_word else 'five')|capitalize ~ ' rooms · breakfast included') }}</p>

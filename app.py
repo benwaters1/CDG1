@@ -39982,8 +39982,10 @@ def payment_for_intent(conn, intent):
     if not intent:
         return None
     lookups = (
-        ("SELECT id, booking_id AS b FROM booking_payments WHERE stripe_payment_intent_id = ?",
-         "room", "bp"),
+        # The first row: a payment for several rooms (book_party) is a row on
+        # each, and the first is the party's first room.
+        ("SELECT id, booking_id AS b FROM booking_payments WHERE stripe_payment_intent_id = ? "
+         "ORDER BY id", "room", "bp"),
         ("SELECT id, workshop_booking_id AS b FROM workshop_transactions "
          "WHERE stripe_ref = ? AND kind = 'payment'", "workshop", "wt"),
         ("SELECT id, event_id AS b FROM event_payments WHERE stripe_payment_intent_id = ?",
@@ -40171,6 +40173,24 @@ def record_refund_from_stripe(conn, refund_obj):
                                  f"Refund — {SYSTEM_REFUND_REASONS['stripe_dashboard']}",
                                  amount, method="stripe")
     _mark_refunded_if_whole(conn, category, booking_id)
+    # One payment for several rooms (book_party): a refund made in Stripe's
+    # own dashboard cannot say which room it was for, so it is put on the
+    # first and the owner is asked to look. A refund from a booking's refund
+    # page goes against that room's own share and needs none of this.
+    if category == "room" and intent:
+        sharing = [r["reference_code"] for r in conn.execute(
+            """SELECT DISTINCT b.reference_code FROM booking_payments bp
+                 JOIN bookings b ON b.id = bp.booking_id
+                WHERE bp.stripe_payment_intent_id = ? ORDER BY bp.id""", (intent,)).fetchall()]
+        if len(sharing) > 1:
+            _payment_task(
+                conn, f"Check which room a Stripe refund was for ({rid})",
+                f"{money(amount)} was refunded in Stripe's dashboard on one payment that paid "
+                f"for {len(sharing)} rooms together ({', '.join(sharing)}). It is recorded "
+                f"against {_booking_field(booking, 'reference_code')}, the first of them. If it "
+                "was for another room, that room's bill and this one's both read wrong until it "
+                "is put right. Refunds made from a booking's own refund page go against the "
+                "right room by themselves.")
     log_audit(conn, "refund_recorded_from_stripe",
               target=f"{REFUND_AUDIT_WORDS[category]} {_booking_field(booking, 'reference_code')}",
               details=f"{money(amount)} — made in Stripe's dashboard")
@@ -65062,6 +65082,648 @@ def room_offer(conn, room, arrival, departure, party_size):
     return available, None
 
 
+# A PARTY BIGGER THAN A ROOM (owner, 15 December 2026). First: "you put in 4
+# and it just directs you to rooms as normal, not 2 rooms or anything". The
+# search asked each room on its own whether it held the party, so four guests
+# were told "Sleeps up to 2" on every room and offered nothing that put two of
+# them together -- and on winter dates, with the suites resting, "Nothing
+# free" and the waiting list, with four rooms empty.
+#
+# Then, of a party that had booked two rooms one after the other: "it should
+# be they can put in their guests and it does the listing of the rooms with
+# the minimum price available and they can select, 2 twin, 1 king 1 twin, 1
+# king 1 suite etc". So the search lists every way the free rooms take the
+# party, cheapest first (party_room_plans), and the one chosen opens ONE form
+# (book_party): one set of details, the guests shared between the rooms, and
+# one card payment for all of it.
+#
+# Behind that form each room is still its own booking. The calendar, the
+# housekeeping list, the bill, a refund, the balance chase and the channels'
+# feed all work a room at a time, and a party that cancels one room keeps the
+# other. The one payment is written against every room, each carrying its
+# own share of it (party_payment_recorder), so a refund of one room goes back
+# to the card for that room's share and no more. The rooms are tied as a
+# party (booking_parties), the house's own mechanism for one arrival across
+# several rooms, and every page that shows a party already shows them so.
+PARTY_PLANS_OPEN = 4            # ways shown before "more ways to do it"
+
+
+def room_sure_capacity(room):
+    """How many guests this room takes whoever they are: the fewer of its most
+    guests and its most adults. The search has a head count and no ages, so a
+    plan built on max_occupancy would put three adults in the Family Suite,
+    which room_party_problem then refuses on the form."""
+    most = int(room["max_occupancy"] or 0)
+    adults = int(room["max_adults"] or 0) or most
+    return min(most, adults) if most else adults
+
+
+def split_party(party, caps):
+    """The party shared across rooms of these sure capacities, as evenly as
+    they allow -- [2, 2] for four, [2, 1] for three, [2, 2, 1] for five -- or
+    None when they cannot hold it. One guest at a time round the rooms, so no
+    room is filled while another stands empty."""
+    if party < 1 or not caps or sum(caps) < party:
+        return None
+    shares, left = [0] * len(caps), party
+    while left:
+        moved = False
+        for i, cap in enumerate(caps):
+            if left and shares[i] < cap:
+                shares[i] += 1
+                left -= 1
+                moved = True
+        if not moved:
+            return None
+    return shares if all(shares) else None
+
+
+def party_word(n):
+    """'four' for 4; a figure past twelve."""
+    return ROOM_COUNT_WORDS.get(n, str(n))
+
+
+def party_rooms_limit_error(conn, room_ids, arrival, departure):
+    """The sentence when these rooms together would take the house past
+    MAX_ROOMS_LET_PER_NIGHT on any night of the stay, or None.
+
+    claim_range asks it of each room on its own, and each passes: with two let
+    already and a limit of three, either of two rooms fits and the pair does
+    not. Read fresh, so it sees a booking made a moment ago."""
+    picture = _availability_picture(conn, fresh=True)
+    ours = set(room_ids)
+    day = arrival
+    while day < departure:
+        others = rooms_let_on(picture, day) - ours
+        if len(others) + len(ours) > MAX_ROOMS_LET_PER_NIGHT:
+            spare = max(MAX_ROOMS_LET_PER_NIGHT - len(others), 0)
+            return (f"The house lets no more than {party_word(MAX_ROOMS_LET_PER_NIGHT)} rooms "
+                    f"a night, and on {format_date_human(day.isoformat())} only "
+                    f"{party_word(spare)} {'is' if spare == 1 else 'are'} left, so these "
+                    f"{party_word(len(ours))} cannot be booked together.")
+        day += timedelta(days=1)
+    return None
+
+
+def party_room_plans(conn, rooms, arrival, departure, party_size, quotes,
+                     with_dinner=False):
+    """Every way the free rooms take a party no one room is sure to, or None.
+
+    rooms: the rooms the search lists (hidden closures already out).
+    quotes: book_rooms' room_quotes, {room id: {"total": ...}}, so a plan is
+    priced by compute_room_total exactly as each card is.
+
+    Returns {"party", "word", "needed", "needed_word", "plans", "whole",
+    "free_ids", "per_room", "each", "problem"}. "plans" are all the ways, the
+    cheapest first, each opening book_party; "whole" the rooms that take
+    everyone when enough of them are under 18 (the Family Suite); "per_room"
+    the cheapest plan each free room is in, for its card; "problem" the
+    sentence when the house cannot do it online. None when it is not needed:
+    no dates, a party one free room is sure to take, or nothing free at all.
+    """
+    import itertools as _it
+    if not (arrival and departure and departure > arrival) or not party_size or party_size < 2:
+        return None
+    # Every room sure to take them alone (two guests, the usual search): any
+    # free room will do, so there is nothing to put together and nothing more
+    # to ask of the calendar.
+    if rooms and party_size <= min(room_sure_capacity(r) for r in rooms):
+        return None
+    free = [r for r in rooms if room_offer(conn, r, arrival, departure, None)[0]]
+    if not free or party_size <= max(room_sure_capacity(r) for r in free):
+        return None
+    priced = [r for r in free if (quotes.get(r["id"]) or {}).get("total")]
+    out = {"party": party_size, "word": party_word(party_size), "needed": 0,
+           "needed_word": "", "plans": [], "whole": [], "per_room": {}, "each": "",
+           "free_ids": [r["id"] for r in free], "problem": None}
+    # Rooms that hold all of them when enough are children: said, because a
+    # family of four is the commonest party there is.
+    for r in free:
+        most = int(r["max_occupancy"] or 0)
+        adults = int(r["max_adults"] or 0) or most
+        if most >= party_size > adults:
+            under = party_size - adults
+            if under <= int(r["max_children"] or 0):
+                out["whole"].append({"room": r, "under_18": under,
+                                     "under_word": party_word(under)})
+    caps = sorted((room_sure_capacity(r) for r in priced), reverse=True)
+    needed = next((k for k in range(1, len(caps) + 1) if sum(caps[:k]) >= party_size), None)
+    if needed is None:
+        out["problem"] = (f"For {party_word(party_size)} guests we would need more rooms "
+                          "than are free on these dates.")
+        return out
+    out["needed"], out["needed_word"] = needed, party_word(needed)
+    # The house lets no more than MAX_ROOMS_LET_PER_NIGHT rooms a night. Each
+    # room above passed that on its own; two rooms together may not.
+    picture = _availability_picture(conn)
+    busiest = max(len(rooms_let_on(picture, arrival + timedelta(days=i)))
+                  for i in range((departure - arrival).days))
+    spare = MAX_ROOMS_LET_PER_NIGHT - busiest
+    if needed > spare:
+        out["problem"] = (f"For {party_word(party_size)} guests we would need "
+                          f"{party_word(needed)} rooms, and only {party_word(max(spare, 0))} "
+                          f"{'is' if spare == 1 else 'are'} left to let on these dates.")
+        return out
+    over = house_capacity_error(conn, arrival, departure, party_size)
+    if over:
+        out["problem"] = over
+        return out
+
+    def link(order):
+        return url_for("book_party", rooms=",".join(str(r["id"]) for r in order),
+                       arrival=arrival.isoformat(), departure=departure.isoformat(),
+                       party=party_size, dinner=1 if with_dinner else None)
+
+    plans = []
+    for combo in _it.combinations(priced, needed):
+        shares = split_party(party_size, [room_sure_capacity(r) for r in combo])
+        if not shares:
+            continue
+        plans.append({
+            "rooms": [{"room": r, "guests": n, "guests_word": party_word(n),
+                       "total": quotes[r["id"]]["total"]} for r, n in zip(combo, shares)],
+            "total": round(sum(quotes[r["id"]]["total"] for r in combo), 2),
+            "url": link(combo),
+        })
+    plans.sort(key=lambda p: (p["total"], [x["room"]["sort_order"] or 0 for x in p["rooms"]]))
+    # Each free room's card offers the cheapest plan it is in, starting with
+    # that room: it is the one the guest was looking at.
+    for p in plans:
+        for x in p["rooms"]:
+            rid = x["room"]["id"]
+            if rid in out["per_room"]:
+                continue
+            order = [x["room"]] + [y["room"] for y in p["rooms"] if y["room"]["id"] != rid]
+            out["per_room"][rid] = {"with": order[1:], "more_word": party_word(len(order) - 1),
+                                    "total": p["total"], "url": link(order)}
+    sizes = sorted({room_sure_capacity(r) for r in free})
+    out["each"] = (f"Each room takes {party_word(sizes[0])} adult{'' if sizes[0] == 1 else 's'}"
+                   if len(sizes) == 1 else
+                   f"The rooms take {', '.join(party_word(n) for n in sizes[:-1])} or "
+                   f"{party_word(sizes[-1])} adults each")
+    out["plans"] = plans
+    if not plans:
+        out["problem"] = (f"For {party_word(party_size)} guests we would need more rooms "
+                          "than are free on these dates.")
+    return out
+
+
+def party_request(conn, args):
+    """The rooms, dates and party a book_party address asks for, checked:
+    (request, None) or (None, why not).
+
+    rooms=7,6&party=4 with the dates. Every room on sale and different, two of
+    them at least and no more than the house lets in a night, and between them
+    able to take the party. request is {"rooms": [rows], "shares", "party",
+    "arrival", "departure"}, shares being the even split the form starts from.
+    """
+    ids = [int(x) for x in (args.get("rooms", "") or "").split(",") if x.strip().isdigit()]
+    party_raw = (args.get("party", "") or "").strip()
+    arrival = parse_date(args.get("arrival", "") or "")
+    departure = parse_date(args.get("departure", "") or "")
+    if not arrival or not departure or departure <= arrival:
+        return None, "Choose your dates first."
+    if len(set(ids)) != len(ids) or not 2 <= len(ids) <= MAX_ROOMS_LET_PER_NIGHT:
+        return None, "Choose the rooms on the Stay page."
+    if not party_raw.isdigit() or int(party_raw) < 2:
+        return None, "Say how many of you there are."
+    party = int(party_raw)
+    found = {r["id"]: r for r in conn.execute(
+        f"SELECT * FROM rooms WHERE active = 1 AND one_off = 0 "
+        f"AND id IN ({','.join('?' * len(ids))})", tuple(ids)).fetchall()}
+    if len(found) != len(ids):
+        return None, "One of those rooms is not on sale any more."
+    rooms = [found[i] for i in ids]
+    shares = split_party(party, [room_sure_capacity(r) for r in rooms])
+    if not shares:
+        return None, (f"Those rooms do not take {party_word(party)} between them. "
+                      "Here is what does.")
+    return {"rooms": rooms, "shares": shares, "party": party,
+            "arrival": arrival, "departure": departure}, None
+
+
+def party_figures(conn, lines, arrival, departure, chosen_extras=(), chosen_dinners=(),
+                  promo_code=""):
+    """What a party's rooms come to, room by room and together.
+
+    lines: [{"room", "guests", "under_18"}], the first room first. Each room
+    is priced by compute_room_total and taxed, scheduled and charged by the
+    same functions a room booked alone is (compute_city_tax,
+    room_payment_schedule), so a room of a party costs what it costs on its
+    own page. The extras and dinners go on the first room's bill, and a promo
+    code comes off the first room's nights, then the next room's -- one code,
+    one redemption, on the first room.
+
+    Each room carries "total" (its bill before tax), "city_tax", "deposit",
+    "balance", "balance_due" and "charge": what the card is charged for it
+    today -- the whole of it with its tax, or its deposit when the house takes
+    one (the tax then falls into the balance, as it does for a room alone).
+    """
+    nights = (departure - arrival).days
+    rooms = []
+    for x in lines:
+        rooms.append(dict(x, room_total=compute_room_total(conn, x["room"], arrival, departure),
+                          discount=0.0))
+    rooms_total = round(sum(r["room_total"] for r in rooms), 2)
+    promo, discount, promo_error = None, 0.0, None
+    if promo_code:
+        promo, discount, promo_error = validate_promo_code(conn, promo_code, "room", rooms_total)
+        if not promo:
+            discount = 0.0
+    left = round(discount or 0.0, 2)
+    for r in rooms:
+        r["discount"] = round(min(left, r["room_total"]), 2)
+        left = round(left - r["discount"], 2)
+    extras_total = round(sum(e["price"] for e in chosen_extras), 2)
+    dinner_total = round(sum(d["amount"] for d in chosen_dinners), 2)
+    for i, r in enumerate(rooms):
+        r["total"] = round(r["room_total"] - r["discount"]
+                           + (extras_total + dinner_total if i == 0 else 0), 2)
+        r["city_tax"], r["tax_adults"], r["tax_rate"] = compute_city_tax(
+            conn, r["guests"], r["under_18"], nights)
+        r["deposit"], r["balance"], r["balance_due"] = room_payment_schedule(
+            conn, arrival, r["total"], r["guests"])
+        r["charge"] = round(r["deposit"] if r["balance"] else r["total"] + r["city_tax"], 2)
+    dues = sorted(r["balance_due"] for r in rooms if r["balance"] and r["balance_due"])
+    return {
+        "rooms": rooms, "nights": nights, "rooms_total": rooms_total,
+        "discount": round(discount or 0.0, 2), "promo": promo, "promo_error": promo_error,
+        "extras_total": extras_total, "dinner_total": dinner_total,
+        "total": round(sum(r["total"] for r in rooms), 2),
+        "city_tax": round(sum(r["city_tax"] for r in rooms), 2),
+        "tax_adults": sum(r["tax_adults"] for r in rooms),
+        "charge": round(sum(r["charge"] for r in rooms), 2),
+        "balance": round(sum(r["balance"] for r in rooms), 2),
+        "balance_due": dues[0] if dues else None,
+    }
+
+
+def _eur_line(name, amount, quantity=1):
+    return {"price_data": {"currency": "eur", "product_data": {"name": name[:250]},
+                           "unit_amount": int(round(amount * 100))},
+            "quantity": quantity}
+
+
+def party_line_items(figures, chosen_extras, chosen_dinners):
+    """The card page's lines for a party: what each room is charged, then the
+    tax, the extras and the dinners -- adding up to figures["charge"] exactly,
+    as the receipt a guest keeps should. A room taken on a deposit is one
+    deposit line, with its extras inside it, as for a room alone."""
+    n = figures["nights"]
+    nights = f"{n} night{'s' if n != 1 else ''}"
+    items = []
+    for r in figures["rooms"]:
+        name = r["room"]["name"]
+        if r["balance"]:
+            items.append(_eur_line(
+                f"{name} — deposit for {nights} (€{r['balance']:,.2f} due by "
+                f"{format_date_human(r['balance_due'])})", r["deposit"]))
+            continue
+        amount = round(r["room_total"] - r["discount"], 2)
+        if amount > 0:
+            label = f"{name} — {nights}"
+            if r["discount"]:
+                label += f" (promo code applied, -€{r['discount']:,.2f})"
+            items.append(_eur_line(label, amount))
+    taxed = [r for r in figures["rooms"] if not r["balance"] and r["city_tax"]]
+    if taxed:
+        adults = sum(r["tax_adults"] for r in taxed)
+        items.append(_eur_line(
+            f"Taxe de séjour ({adults} adult{'' if adults == 1 else 's'} x {nights})",
+            sum(r["city_tax"] for r in taxed)))
+    if not figures["rooms"][0]["balance"]:
+        for e in chosen_extras:
+            items.append(_eur_line(e["name"], e["price"]))
+        for d in chosen_dinners:
+            items.append(_eur_line(f"{d['title']}, {format_date_human(d['date'])}",
+                                   d["price"], d["covers"]))
+    return items
+
+
+def pack_party_rooms(figures):
+    """'7:GUD-AB12CD:2:0:840.00:0.00:840.00,...' -- room, reference, guests,
+    under 18, bill, discount and today's charge for each room, for the card
+    page's metadata, so the bookings written after payment hold what was
+    charged rather than today's prices worked out again."""
+    return ",".join(
+        f"{r['room']['id']}:{r['reference']}:{int(r['guests'])}:{int(r['under_18'])}:"
+        f"{r['total']:.2f}:{r['discount']:.2f}:{r['charge']:.2f}" for r in figures["rooms"])
+
+
+def unpack_party_rooms(raw):
+    """[{room_id, reference, guests, under_18, total, discount, charge}] from
+    pack_party_rooms; a part that does not read leaves the whole list empty,
+    because a party written with a room missing is worse than one held for a
+    person to look at."""
+    out = []
+    for part in (raw or "").split(","):
+        bits = part.split(":")
+        if len(bits) != 7 or not bits[0].isdigit() or not bits[2].isdigit() or not bits[3].isdigit():
+            return []
+        try:
+            total, discount, charge = (round(float(b), 2) for b in bits[4:7])
+        except ValueError:
+            return []
+        out.append({"room_id": int(bits[0]), "reference": bits[1].strip(),
+                    "guests": int(bits[2]), "under_18": int(bits[3]),
+                    "total": total, "discount": discount, "charge": charge})
+    return out
+
+
+def party_payment_recorder(session, amount, lead):
+    """What create_booking runs to put one room's share of a party's payment
+    on its stay -- card_payment_recorder, for a payment several rooms share.
+
+    Every room gets a booking_payments row for its own share, with the
+    payment's PaymentIntent, so payments_received offers each room's refund
+    back to the card for that room's share and no more. Only the first room's
+    row carries the Checkout Session: the column is unique, and that is what
+    stops the success page and the webhook both recording it. The others are
+    guarded by looking, under the write lock write_party_bookings holds."""
+    intent = _intent_id(session)
+
+    def record_the_share(conn, booking_id):
+        if lead:
+            try:
+                conn.execute(
+                    """INSERT INTO booking_payments (booking_id, amount, method,
+                       stripe_session_id, stripe_payment_intent_id, created_at)
+                       VALUES (?, ?, 'stripe', ?, ?, ?)""",
+                    (booking_id, round(amount, 2), session["id"], intent,
+                     datetime.now(timezone.utc).isoformat()))
+            except sqlite3.IntegrityError:
+                return
+        else:
+            if conn.execute(
+                    "SELECT 1 FROM booking_payments WHERE booking_id = ? AND method = 'stripe' "
+                    "AND stripe_payment_intent_id IS ?", (booking_id, intent)).fetchone():
+                return
+            conn.execute(
+                """INSERT INTO booking_payments (booking_id, amount, method,
+                   stripe_session_id, stripe_payment_intent_id, created_at)
+                   VALUES (?, ?, 'stripe', NULL, ?, ?)""",
+                (booking_id, round(amount, 2), intent, datetime.now(timezone.utc).isoformat()))
+        record_booking_payment(conn, booking_id, amount, reference=intent)
+
+    return record_the_share
+
+
+def _party_stay_lines(conn, booking, room_name):
+    """The lines of the "received" letter for one room of a party that did not
+    confirm itself, as create_booking writes them for a room alone."""
+    nights = (parse_date(booking["departure_date"]) - parse_date(booking["arrival_date"])).days
+    lines = [f"Room: {room_title_and_plain(room_name, conn)}",
+             f"Arrival: {format_date_human(booking['arrival_date'])}, from {CHECK_IN_WORDS}",
+             f"Departure: {format_date_human(booking['departure_date'])}, by {CHECK_OUT_WORDS}",
+             f"Party size: {booking['party_size']}"]
+    if booking["city_tax"]:
+        lines.append(f"Taxe de séjour: €{booking['city_tax']:,.2f} ({nights} night"
+                     f"{'' if nights == 1 else 's'})")
+    if booking["extras_summary"]:
+        lines.append(f"Add-ons: {booking['extras_summary']}")
+    if booking["total_price"]:
+        lines.append(f"Total: €{booking['total_price']:,.2f}")
+    return "\n".join(lines)
+
+
+def write_party_bookings(conn, party, *, stripe_session=None):
+    """Write every room of a party booked on one form, tie them, confirm them.
+
+    party: {"arrival", "departure" (dates), "rooms": [{"room", "guests",
+    "under_18", "reference", "total", "discount", "charge"}] the first room
+    first, "guest_name", "guest_email", "guest_phone", "special_requests",
+    "guest_details", "extras", "extra_details", "dinners", "promo_code",
+    "on_request"}.
+
+    With stripe_session the rooms were paid for together: each is written
+    paid with its own share of the payment, and this can be called again --
+    by the webhook and the success page at once, or by Stripe's retry after a
+    restart cut the first call off. Each room is looked for and written under
+    the one write lock (claim_range takes it), so a room already written is
+    found rather than written twice, and a room the first call never reached
+    is written by the next. A room taken while they were paying is written
+    anyway, the money having gone, and the owner told at once, as for a room
+    alone.
+
+    Letters: each room's own confirmation (confirm_booking_by_id, which sends
+    it once however many callers try), each naming the rooms it travels with;
+    and one notice to the house for the party, from whichever call wrote the
+    first room. Returns the first room's manage token, or None.
+    """
+    arrival, departure = party["arrival"], party["departure"]
+    paid = stripe_session is not None
+    sid = stripe_session["id"] if paid else None
+    intent = _intent_id(stripe_session) if paid else None
+    shares = [line["charge"] for line in party["rooms"]]
+    if paid:
+        # What Stripe took is what is recorded. Any cent between the rooms'
+        # shares and the charge falls to the first room, so the rows add up to
+        # the payment exactly.
+        received = round((sval(stripe_session, "amount_total") or 0) / 100.0, 2)
+        shares[0] = round(shares[0] + received - sum(shares), 2)
+    written, made, conflicts = [], [], []
+    for i, line in enumerate(party["rooms"]):
+        room, lead = line["room"], i == 0
+        available, why = claim_range(conn, room["id"], arrival, departure,
+                                     include_pending=not paid)
+        found = None
+        if paid and lead:
+            found = conn.execute("SELECT * FROM bookings WHERE stripe_session_id = ?",
+                                 (sid,)).fetchone()
+        elif paid:
+            found = conn.execute(
+                "SELECT * FROM bookings WHERE room_id = ? AND arrival_date = ? "
+                "AND (stripe_payment_intent_id = ? OR reference_code = ?)",
+                (room["id"], arrival.isoformat(), intent or "", line["reference"])).fetchone()
+        if found:
+            conn.commit()
+            written.append(found)
+            continue
+        if paid and not available:
+            conflicts.append((room, why))
+        ref, _token = create_booking(
+            conn, room, party["guest_name"], party["guest_email"], party["guest_phone"],
+            arrival, departure, line["guests"], party["special_requests"],
+            party["extras"] if lead else [],
+            payment_status="paid" if paid else "unpaid",
+            stripe_session_id=sid if lead else None, stripe_payment_intent_id=intent,
+            promo_code=(party["promo_code"] or None) if lead else None,
+            total_price_override=line["total"], discount_amount_override=line["discount"],
+            guests_under_18=line["under_18"], confirm_now=False,
+            extra_details=party["extra_details"] if lead else None,
+            reference_code=line["reference"],
+            record_payment=party_payment_recorder(stripe_session, shares[i], lead) if paid else None,
+            quiet=True, dinners=party["dinners"] if lead else None)
+        store_booking_guest_details(conn, "bookings", "reference_code", ref, party["guest_details"])
+        conn.commit()
+        row = conn.execute("SELECT * FROM bookings WHERE reference_code = ?", (ref,)).fetchone()
+        written.append(row)
+        made.append(row)
+    if not written:
+        return None
+    lead_row = written[0]
+    for w in written[1:]:
+        join_booking_party(conn, lead_row["id"], w["id"])
+    if made and made[0]["id"] == lead_row["id"]:
+        log_audit(conn, "bookings_linked", " + ".join(str(w["id"]) for w in written),
+                  f"{', '.join(w['reference_code'] for w in written)} booked together on one "
+                  f"form, for {sum(int(w['party_size'] or 0) for w in written)} guests"
+                  + (", in one card payment" if paid else ""))
+    conn.commit()
+    for row in made:
+        early_checkin_from_form(conn, row["reference_code"])
+    # Booked, not requested -- as for a room alone. Only a still-pending room
+    # is confirmed, and confirming sends its letter, so a second caller sends
+    # nothing twice.
+    refused = []
+    if not party.get("on_request"):
+        for row in made:
+            ok, why = confirm_booking_by_id(
+                conn, row["id"], online="the site, paid for online" if paid else "the site")
+            settle_stay_dinners(conn, row["id"])
+            conn.commit()
+            if not ok:
+                refused.append((row, why))
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM rooms")}
+    # A room that did not confirm itself -- a standing instruction about the
+    # guest, the room gone while they typed, or dates taken on request -- is
+    # told it was received, as create_booking tells a room alone.
+    waiting = [r for r, _why in refused] + (made if party.get("on_request") else [])
+    for row in waiting:
+        fresh = conn.execute("SELECT * FROM bookings WHERE id = ?", (row["id"],)).fetchone()
+        subject, body, letter = render_email_template(
+            conn, "room_paid_awaiting" if paid else "room_request_received", {
+                "guest_name": fresh["guest_name"], "room_name": names.get(fresh["room_id"], ""),
+                "total_price": f"€{(fresh['total_price'] or 0):,.2f}",
+                "stay_lines": _party_stay_lines(conn, fresh, names.get(fresh["room_id"], "")),
+                "reference_code": fresh["reference_code"],
+                "checkin_url": url_for("guest_checkin", manage_token=fresh["manage_token"],
+                                       _external=True)})
+        if subject:
+            send_email(fresh["guest_email"], subject, body, html=letter)
+    for room, why in conflicts:
+        log_audit(conn, "stripe_booking_date_conflict", target=lead_row["reference_code"],
+                  details=f"{room['name']}: {why}")
+        conn.commit()
+        send_email(
+            owner_email(conn),
+            f"URGENT: paid booking conflict — {room['name']}",
+            f"A paid Stripe booking was just created for {room['name']} "
+            f"({format_date_short(arrival.isoformat())} to {format_date_short(departure.isoformat())}), "
+            f"one room of a party booked together ({lead_row['reference_code']}), that conflicts "
+            f"with an existing booking: {why}\n\n"
+            f"Guest: {party['guest_name']} ({party['guest_email']})\n"
+            f"The guest has already paid — this needs manual review (contact the guest, move the "
+            f"other booking, or issue a refund).")
+    owner_to = house_address_for(conn, "rooms") if made and made[0]["id"] == lead_row["id"] else None
+    if owner_to:
+        total_guests = sum(int(w["party_size"] or 0) for w in written)
+        if paid:
+            took = round(sum(shares), 2)
+            pay_words = (f"Paid in full, {money(took)} in one card payment"
+                         if not any(w["balance_amount"] for w in written) else
+                         f"Deposits paid, {money(took)} in one card payment; the balances "
+                         f"fall due before they arrive")
+        else:
+            pay_words = "No payment taken"
+        fields = [
+            ("Name", party["guest_name"]), ("Email", party["guest_email"]),
+            ("Telephone", party["guest_phone"]),
+            ("Rooms", "; ".join(f"{names.get(w['room_id'], '')} for {w['party_size']} "
+                                f"({w['reference_code']})" for w in written)),
+            ("Arriving", format_date_human(arrival.isoformat())),
+            ("Leaving", format_date_human(departure.isoformat())),
+            ("Guests", total_guests), ("Payment", pay_words),
+        ]
+        first_link = url_for("admin_booking", booking_id=lead_row["id"], _external=True)
+        if refused or party.get("on_request"):
+            subject = (f"Needs you — {party_word(len(written))} rooms for a party of "
+                       f"{party_word(total_guests)} ({lead_row['reference_code']})")
+            end = ["Not every room confirmed itself: "
+                   + "; ".join(f"{r['reference_code']}: {why}" for r, why in refused)
+                   if refused else "These dates are taken on request. Review and confirm.",
+                   ["The first room:", first_link]]
+        else:
+            subject = (f"Booked — {party_word(len(written))} rooms for a party of "
+                       f"{party_word(total_guests)} ({lead_row['reference_code']})")
+            end = ["Nothing to do: they have a confirmation for each room, and the rooms are "
+                   "tied as one party.", ["The first room:", first_link]]
+        send_email(owner_to, subject, form_fields_letter(
+            fields, message=party["special_requests"], message_label="Their requests:", end=end))
+    return lead_row["manage_token"]
+
+
+def create_party_from_stripe_session(conn, session):
+    """The rooms of a party paid for in one Checkout Session, written from its
+    metadata (book_party). Called by both the success page and the webhook,
+    and safe to call twice: write_party_bookings finds what is already there.
+    Returns the first room's manage token, or None when the session does not
+    describe a party the house can write."""
+    meta = smeta(session)
+    lines = unpack_party_rooms(meta.get("party_rooms", ""))
+    arrival = parse_date(meta.get("arrival_date", "") or "")
+    departure = parse_date(meta.get("departure_date", "") or "")
+    if not lines or not arrival or not departure or departure <= arrival:
+        log_line(f"[stripe] party session {session['id']} does not read as rooms and dates "
+                 "-- not writing it")
+        return None
+    rooms = {r["id"]: r for r in conn.execute(
+        f"SELECT * FROM rooms WHERE id IN ({','.join('?' * len(lines))})",
+        tuple(x["room_id"] for x in lines)).fetchall()}
+    if len(rooms) != len(lines):
+        log_line(f"[stripe] a room of party session {session['id']} is missing -- not writing it")
+        return None
+    extra_ids = {int(i) for i in (meta.get("extra_ids") or "").split(",") if i.isdigit()}
+    extras = (conn.execute(f"SELECT * FROM extras WHERE id IN ({','.join('?' * len(extra_ids))})",
+                           tuple(extra_ids)).fetchall() if extra_ids else [])
+    party = {
+        "arrival": arrival, "departure": departure,
+        "rooms": [dict(x, room=rooms[x["room_id"]]) for x in lines],
+        "guest_name": meta.get("guest_name", ""), "guest_email": meta.get("guest_email", ""),
+        "guest_phone": meta.get("guest_phone", ""),
+        "special_requests": meta.get("special_requests", ""),
+        "guest_details": read_guest_details(meta, ROOM_GUEST_DETAILS),
+        "extras": extras,
+        "extra_details": unpack_extra_details(meta.get("extra_when", "")),
+        "dinners": [dict(d, note=meta.get(f"dinner_note_{d['date']}", ""))
+                    for d in unpack_dinner_choices(meta.get("dinners", ""))],
+        "promo_code": meta.get("promo_code") or "",
+        "on_request": False,
+    }
+    return write_party_bookings(conn, party, stripe_session=session)
+
+
+def party_rooms_for_guest(conn, booking):
+    """The rooms booked with this one for the same guest, for the confirmation
+    page: [{"name", "reference", "guests", "total", "paid", "owed",
+    "manage_url", "this"}], this booking among them; None for a room alone.
+
+    The same guest only. A party the house tied may join two families, and
+    one family's confirmation must not hand over the other's booking page."""
+    group = booking_group(conn, booking["id"])
+    email = (booking["guest_email"] or "").strip().lower()
+    mine = [g for g in group if (g["guest_email"] or "").strip().lower() == email]
+    if len(mine) < 2:
+        return None
+    # In the order they were booked, the first room (the one with the extras
+    # and the Checkout Session) first; booking_group sorts by room name.
+    mine.sort(key=lambda g: g["id"])
+    out = []
+    for g in mine:
+        bill = booking_bill(conn, g["id"])
+        out.append({"name": g["room_name"], "reference": g["reference_code"],
+                    "guests": g["party_size"], "this": g["id"] == booking["id"],
+                    "total": bill["total"] if bill else 0.0,
+                    "paid": bill["paid"] if bill else 0.0,
+                    "owed": bill["owed"] if bill else 0.0,
+                    "manage_url": url_for("manage_booking", manage_token=g["manage_token"])})
+    return {"rooms": out, "count_word": party_word(len(out)),
+            "guests_word": party_word(sum(int(r["guests"] or 0) for r in out)),
+            "total": round(sum(r["total"] for r in out), 2),
+            "paid": round(sum(r["paid"] for r in out), 2),
+            "owed": round(sum(r["owed"] for r in out), 2)}
+
+
 # Site review 25 Nov 2026 (2.4). A room's "Book this room" link carried
 # name=&email=&phone= in its address, so the day those were filled -- the owner
 # booking a waitlisted guest from Admin, a link in a letter -- a guest's name,
@@ -65218,7 +65880,15 @@ def book_rooms():
                 occasion_nights[room["id"]] = [
                     f"includes {n} night{'' if n == 1 else 's'} of {occasion_short_name(name)}"
                     for name, n in counts.items()]
-    nothing_available = searched and rooms and not any(availability.values())
+    # A party no one room is sure to hold: the rooms that take them together
+    # (owner, 15 Dec 2026). Priced from room_quotes, as every card is.
+    party_rooms = (party_room_plans(conn, rooms, arrival, departure, party_size, room_quotes,
+                                    with_dinner=request.args.get("dinner") == "1")
+                   if searched else None)
+    # Not "nothing free" when two rooms are: four guests on winter dates were
+    # sent to the waiting list with four rooms empty.
+    nothing_available = (searched and rooms and not any(availability.values())
+                         and not (party_rooms and party_rooms["plans"]))
     # A blind "no rooms free" sends somebody away from a house that is free the
     # day after the atelier ends. Only asked when every room said no.
     blocking_atelier = (atelier_holding_the_house(conn, arrival, departure)
@@ -65284,6 +65954,7 @@ def book_rooms():
         wx_nights=[n for d, n in sorted(wx_nights.items()) if d >= house_today()],
         dinner_notes=dinner_notes, dinner_served=dinner_served,
         prefill_party_size=request.args.get("party_size", ""),
+        party_rooms=party_rooms, party_plans_open=PARTY_PLANS_OPEN,
         **grid,
     )
 
@@ -66463,6 +67134,310 @@ def book_room(room_id):
     )
 
 
+def _party_form_lines(rooms, source, shares=None):
+    """[{"room", "guests", "under_18", "adults"}] from a party form's boxes
+    (adults_<room id>, under18_<room id>), or from the even split for a form
+    not yet filled in. Clamped only to whole numbers: the room's own limits
+    are checked, and said, by room_party_problem."""
+    out = []
+    for i, r in enumerate(rooms):
+        a_raw = (source.get(f"adults_{r['id']}", "") or "").strip()
+        u_raw = (source.get(f"under18_{r['id']}", "") or "").strip()
+        if a_raw.isdigit():
+            adults, under = int(a_raw), int(u_raw) if u_raw.isdigit() else 0
+        else:
+            adults, under = (shares[i] if shares else 2), 0
+        out.append({"room": r, "adults": adults, "under_18": under, "guests": adults + under})
+    return out
+
+
+@app.route("/book/party", methods=["GET", "POST"])
+def book_party():
+    """Several rooms for one party: one form, one payment (owner, 15 Dec 2026).
+
+    Reached from the Stay page's list of ways to put a party together
+    (party_room_plans): rooms=7,6&party=4 with the dates. The dates and rooms
+    are fixed here -- changing either is a new search, on the Stay page, which
+    is the only place that can say what else is free. Who is in which room,
+    the guest's details, dinners and extras are this form's. Every room is
+    checked as book_room checks one, then the rooms together against the
+    house's nightly limit and its fifteen guests; one Checkout Session takes
+    the money, and write_party_bookings writes a booking for each room.
+    """
+    if request.method == "GET":
+        tidied = booking_prefill_redirect()
+        if tidied is not None:
+            return tidied
+    source = request.form if request.method == "POST" else request.args
+    conn = get_db()
+    req, why = party_request(conn, source)
+    back_args = {"arrival": source.get("arrival") or None,
+                 "departure": source.get("departure") or None,
+                 "party_size": source.get("party") or None}
+    if not req:
+        conn.close()
+        flash(why, "error")
+        return redirect(url_for("book_rooms", **back_args) + "#party")
+    rooms, arrival, departure = req["rooms"], req["arrival"], req["departure"]
+    nights = (departure - arrival).days
+    if request.method == "GET":
+        # Gone since the search was drawn: back to the search, which says what
+        # is free now, rather than a form for a room that cannot be had.
+        for r in rooms:
+            free, _why = room_offer(conn, r, arrival, departure, None)
+            if not free:
+                conn.close()
+                flash(f"{room_title_and_plain(r['name'])} has been taken on those dates since you "
+                      "looked. Here is what is free now.", "error")
+                return redirect(url_for("book_rooms", **back_args) + "#party")
+    extras = conn.execute(
+        "SELECT * FROM extras WHERE active = 1 AND guest_bookable = 1 "
+        "ORDER BY sort_order, name").fetchall()
+    dinners_offered, dinner_notes = dinner_for_form(conn, arrival, departure)
+    too_soon_ids = {e["id"] for e in extras if extra_too_soon(e, arrival)}
+    rules = [stay_rules(conn, r, arrival, departure) for r in rooms]
+    on_request = any(rl["on_request"] for rl in rules)
+    room_ids = ",".join(str(r["id"]) for r in rooms)
+
+    def page(lines, prefill, figures=None, status=200):
+        figures = figures or party_figures(conn, lines, arrival, departure)
+        html = render_template(
+            "book_party.html", req=req, rooms=rooms, lines=lines, figures=figures,
+            arrival=arrival.isoformat(), departure=departure.isoformat(), nights=nights,
+            room_ids=room_ids, extras=extras, too_soon_ids=too_soon_ids,
+            dinner_offer=dinners_offered, dinner_notes=dinner_notes,
+            extra_days=[(d.isoformat(), format_date_human(d.isoformat()))
+                        for d in stay_days(arrival, departure)],
+            on_request=on_request, stripe_enabled=stripe_enabled(),
+            deposit_shown=deposit_percent_to_show(conn),
+            tax_per_adult_night=tax_rate(conn, "city_tax_per_adult_per_night"),
+            back_url=url_for("book_rooms", arrival=arrival.isoformat(),
+                             departure=departure.isoformat(), party_size=req["party"]) + "#party",
+            **prefill)
+        conn.close()
+        return html, status
+
+    def typed(form):
+        """What they typed, handed back on a refusal."""
+        return {
+            "prefill_name": (form.get("guest_name") or " ".join(
+                x for x in (form.get("guest_first", "").strip(), form.get("guest_last", "").strip())
+                if x)).strip(),
+            "prefill_email": form.get("guest_email", "").strip(),
+            "prefill_phone": form.get("guest_phone", "").strip(),
+            "prefill_guest": read_guest_details(form, ROOM_GUEST_DETAILS),
+            "prefill_requests": form.get("special_requests", ""),
+            "prefill_promo": form.get("promo_code", ""),
+            "prefill_extras": {int(i) for i in form.getlist("extras") if i.isdigit()},
+            "prefill_dinners": read_dinner_choices(form),
+            "prefill_dinner_notes": read_dinner_notes(form),
+            "prefill_extra_when": {str(e["id"]): form.get(f"extra_when_{e['id']}", "")
+                                   for e in extras},
+            "prefill_extra_note": {str(e["id"]): form.get(f"extra_note_{e['id']}", "")
+                                   for e in extras},
+        }
+
+    if request.method == "POST":
+        if rate_limited(conn, "book_room", BOOKING_RATE_LIMIT_PER_HOUR):
+            conn.commit()
+            flash("Too many booking attempts from this connection — please try again in a bit, "
+                  "or contact the château directly.", "error")
+            return page(_party_form_lines(rooms, request.form, req["shares"]), typed(request.form))
+        if refused_as_bot(conn, "book_room", request.form):
+            flash(BOT_REFUSAL_MESSAGE, "error")
+            return page(_party_form_lines(rooms, request.form, req["shares"]), typed(request.form))
+        form = request.form
+        lines = _party_form_lines(rooms, form, req["shares"])
+        guest_name = (form.get("guest_name", "").strip() or " ".join(
+            x for x in (form.get("guest_first", "").strip(), form.get("guest_last", "").strip())
+            if x))[:200]
+        guest_email = form.get("guest_email", "").strip().lower()
+        guest_phone = phone_from_form("guest_phone")
+        special_requests = form.get("special_requests", "").strip()
+        guest_details = read_guest_details(form, ROOM_GUEST_DETAILS)
+        promo_code = form.get("promo_code", "").strip()
+        total_guests = sum(x["guests"] for x in lines)
+        chosen_extras = [e for e in extras
+                         if e["id"] in {int(i) for i in form.getlist("extras") if i.isdigit()}]
+        chosen_dinners, dinner_problems = price_dinner_choices(
+            conn, arrival, departure, total_guests, read_dinner_choices(form))
+        dinner_notes_asked = read_dinner_notes(form)
+        for d in chosen_dinners:
+            d["note"] = dinner_notes_asked.get(d["date"], "")
+        too_soon = [e for e in chosen_extras if extra_too_soon(e, arrival)]
+        extra_details, when_error = {}, None
+        for e in chosen_extras:
+            if not e["ask_when"]:
+                continue
+            on, notes, problem = read_extra_when(
+                form.get(f"extra_when_{e['id']}", ""), form.get(f"extra_note_{e['id']}", ""),
+                arrival, departure, e["name"])
+            if problem:
+                when_error = when_error or problem
+            else:
+                extra_details[e["id"]] = {"on": on, "notes": notes}
+
+        error = None
+        if not guest_name or not guest_email:
+            error = "Name and email are required."
+        elif not EMAIL_RE.match(guest_email):
+            error = "Enter a valid email address."
+        elif arrival < house_today():
+            error = "Choose an arrival date in the future."
+        else:
+            for x, rl in zip(lines, rules):
+                title = room_title_and_plain(x["room"]["name"])
+                if x["adults"] < 1:
+                    error = f"Each room needs an adult in it: {title} has none."
+                elif room_party_problem(x["room"], x["guests"], x["under_18"]):
+                    error = f"{title}: {room_party_problem(x['room'], x['guests'], x['under_18'])}"
+                elif nights < rl["min_nights"]:
+                    error = (f"{title} needs a stay of {rl['min_nights']} night"
+                             f"{'s' if rl['min_nights'] != 1 else ''} on these dates.")
+                if error:
+                    break
+        if not error and too_soon:
+            error = notice_refusal(too_soon)
+        if not error and when_error:
+            error = when_error
+        if not error and dinner_problems:
+            error = next(iter(dinner_problems.values()))
+        if not error and form.get("agree_terms") != "on":
+            error = "Please confirm you agree to the Terms & Conditions."
+        if not error:
+            # Each room as book_room claims one -- under the one write lock,
+            # held until the commit below -- then the rooms together.
+            for r in rooms:
+                ok, reason = claim_range(conn, r["id"], arrival, departure)
+                if not ok:
+                    error = f"{room_title_and_plain(r['name'])}: {for_a_guest(reason)}"
+                    break
+        if not error:
+            error = (party_rooms_limit_error(conn, [r["id"] for r in rooms], arrival, departure)
+                     or house_capacity_error(conn, arrival, departure, total_guests))
+        if not error and missing_guest_details(guest_details, ROOM_GUEST_DETAILS_REQUIRED):
+            error = "Please give your address, town, postcode, country and estimated arrival time."
+        if not error and not guest_phone:
+            error = PHONE_REQUIRED
+        if error:
+            flash(error, "error")
+            conn.commit()        # the rate-limit entry, and the lock released
+            return page(lines, typed(form))
+        # Released before the card page is asked for anything: nothing is
+        # written until they have paid, and the lock held across a call to
+        # Stripe would stop every other save in the house while it answered.
+        conn.commit()
+
+        figures = party_figures(conn, lines, arrival, departure, chosen_extras, chosen_dinners,
+                                promo_code)
+        if promo_code and not figures["promo"]:
+            flash(f"Promo code not applied: {figures['promo_error']}", "error")
+        for r in figures["rooms"]:
+            r["reference"] = make_reference_code()
+        party = {
+            "arrival": arrival, "departure": departure, "rooms": figures["rooms"],
+            "guest_name": guest_name, "guest_email": guest_email, "guest_phone": guest_phone,
+            "special_requests": special_requests, "guest_details": guest_details,
+            "extras": chosen_extras, "extra_details": extra_details, "dinners": chosen_dinners,
+            "promo_code": promo_code if figures["discount"] else "", "on_request": on_request,
+        }
+        if stripe_enabled() and figures["charge"] > 0 and not on_request:
+            lead_ref = figures["rooms"][0]["reference"]
+            names = " + ".join(r["name"] for r in rooms)
+            try:
+                checkout_session = stripe.checkout.Session.create(
+                    mode="payment",
+                    payment_method_types=["card"],
+                    line_items=party_line_items(figures, chosen_extras, chosen_dinners),
+                    customer_email=guest_email,
+                    success_url=url_for("stripe_success", _external=True) + "?session_id={CHECKOUT_SESSION_ID}",
+                    cancel_url=url_for("stripe_cancel", party=1, _external=True),
+                    payment_intent_data=stripe_payment_label(
+                        names, arrival.isoformat(), departure.isoformat(),
+                        reference=lead_ref, kind="room",
+                        part="deposits" if figures["balance"] else None,
+                        room_ids=room_ids,
+                        references=" ".join(r["reference"] for r in figures["rooms"])),
+                    metadata={
+                        "kind": "room_party",
+                        "reference_code": lead_ref,
+                        "party_rooms": pack_party_rooms(figures),
+                        "guest_name": guest_name,
+                        "guest_email": guest_email,
+                        "guest_phone": guest_phone,
+                        "arrival_date": arrival.isoformat(),
+                        "departure_date": departure.isoformat(),
+                        "party_size": str(total_guests),
+                        "special_requests": special_requests[:490],
+                        **{k: v for k, v in guest_details.items() if v},
+                        "extra_ids": ",".join(str(e["id"]) for e in chosen_extras),
+                        **({"dinners": pack_dinner_choices(chosen_dinners)}
+                           if chosen_dinners else {}),
+                        **{f"dinner_note_{d['date']}": d["note"][:490]
+                           for d in chosen_dinners if d.get("note")},
+                        **({"extra_when": pack_extra_details(extra_details)}
+                           if extra_details else {}),
+                        "promo_code": party["promo_code"],
+                        "total_price": f"{figures['total']:.2f}",
+                    },
+                )
+            except Exception as e:
+                flash(f"Payment setup failed ({e}). Please try again.", "error")
+                conn.commit()
+                return page(lines, typed(form))
+            conn.commit()
+            conn.close()
+            # Held in their own session for the walk to Stripe and back, as
+            # book_room holds a room's form, so cancelling at the card page
+            # brings them back to this form filled in -- never in an address.
+            session["abandoned_party"] = {
+                "rooms": [r["id"] for r in rooms], "party": total_guests,
+                "arrival": arrival.isoformat(), "departure": departure.isoformat(),
+                "form": {k: v for k, v in form.items()
+                         if k not in ("csrf_token", "agree_terms") and not k.startswith("_")
+                         and len(v) <= 2000},
+                "extras": [e["id"] for e in chosen_extras],
+            }
+            return redirect(checkout_session.url, code=303)
+
+        lead_token = write_party_bookings(conn, party)
+        conn.close()
+        if not lead_token:
+            flash("We could not write the booking. Please try again, or write to us.", "error")
+            return redirect(url_for("book_rooms", **back_args))
+        return redirect(url_for("booking_confirmation", manage_token=lead_token))
+
+    # The form, as they left it at the card page if they came back from it;
+    # else the even split, and whatever the site already knows about them.
+    held = session.pop("abandoned_party", None)
+    prefill = {"prefill_name": booking_prefill()["name"], "prefill_email": booking_prefill()["email"],
+               "prefill_phone": booking_prefill()["phone"], "prefill_guest": {},
+               "prefill_requests": "", "prefill_promo": "", "prefill_extras": set(),
+               "prefill_dinners": {}, "prefill_dinner_notes": {}, "prefill_extra_when": {},
+               "prefill_extra_note": {}}
+    lines = _party_form_lines(rooms, {}, req["shares"])
+    if (held and held.get("rooms") == [r["id"] for r in rooms]
+            and (held.get("arrival"), held.get("departure")) == (arrival.isoformat(),
+                                                                 departure.isoformat())):
+        from werkzeug.datastructures import MultiDict
+        kept = MultiDict(held.get("form") or {})
+        for i in held.get("extras") or []:
+            kept.add("extras", str(i))
+        prefill.update(typed(kept))
+        lines = _party_form_lines(rooms, kept, req["shares"])
+    elif session.get("guest_email"):
+        known = _profile_prefill_for_booking(conn)
+        for k in ("prefill_name", "prefill_email", "prefill_phone", "prefill_requests"):
+            prefill[k] = prefill[k] or known.get(k, "")
+    # "Book dinner" from an occasion (?dinner=1): dinner for the whole party
+    # on every dinner night of the dates, as book_room does for one room.
+    if request.args.get("dinner") == "1" and not prefill["prefill_dinners"]:
+        everyone = sum(x["guests"] for x in lines)
+        prefill["prefill_dinners"] = {n["date"]: min(everyone, n["left"])
+                                      for n in dinners_offered if n["left"] > 0}
+    return page(lines, prefill)
+
+
 def booking_recap(booking):
     """The stay's arithmetic, shaped for the panel on the confirmation page.
 
@@ -66514,12 +67489,16 @@ def booking_confirmation(manage_token):
            JOIN rooms ON rooms.id = bookings.room_id WHERE manage_token = ?""",
         (manage_token,),
     ).fetchone()
-    conn.close()
     if not booking:
+        conn.close()
         abort(404)
+    # The rooms booked with it in one go (book_party), each with its own
+    # reference, figures and page; None for a stay of one room.
+    together = party_rooms_for_guest(conn, booking)
+    conn.close()
     g._booked = ("bookings", booking["id"])      # attribute_booking_to_visit
     return render_template("booking_confirmation.html", booking=booking,
-                           recap=booking_recap(booking))
+                           recap=booking_recap(booking), together=together)
 
 
 @app.route("/book/stripe-success")
@@ -66533,6 +67512,7 @@ def stripe_success():
     # Stripe's own object, and Flask's session stops being reachable by that
     # name.
     flask_session.pop("abandoned_booking", None)
+    flask_session.pop("abandoned_party", None)
 
     session_id = request.args.get("session_id", "").strip()
     if not stripe_enabled() or not session_id:
@@ -66558,7 +67538,9 @@ def stripe_success():
         return redirect(url_for("book_rooms"))
 
     try:
-        manage_token = create_booking_from_stripe_session(conn, session)
+        manage_token = (create_party_from_stripe_session(conn, session)
+                        if smeta(session).get("kind") == "room_party"
+                        else create_booking_from_stripe_session(conn, session))
     except sqlite3.IntegrityError:
         # The webhook won the race and created it a moment ago. Show the guest
         # their booking rather than an error — they have paid either way.
@@ -66580,6 +67562,13 @@ def stripe_cancel():
     form, so the guest got no word that nothing had been booked and could
     reasonably assume it had. Returns them to the room they were booking."""
     flash("Payment was cancelled — no booking was made.", "error")
+    # Several rooms booked on one form (book_party): back to that form, with
+    # what they typed (held in their session on the way out).
+    held = flask_session.get("abandoned_party") or {}
+    if request.args.get("party") and held.get("rooms"):
+        return redirect(url_for("book_party", rooms=",".join(str(i) for i in held["rooms"]),
+                                arrival=held.get("arrival"), departure=held.get("departure"),
+                                party=held.get("party")))
     room_id = request.args.get("room_id", type=int)
     if room_id:
         return redirect(url_for("book_room", room_id=room_id))
@@ -66712,6 +67701,12 @@ def stripe_webhook():
                 # stay would get a second, duplicate booking out of it.
                 if sval(session, "payment_status") == "paid":
                     mark_booking_payment_paid(conn, session)
+            elif meta.get("kind") == "room_party":
+                # Several rooms in one payment (book_party). Asked every time,
+                # not only when the first room is missing: it writes whatever
+                # the success page, or a call cut off by a restart, did not.
+                if sval(session, "payment_status") == "paid":
+                    create_party_from_stripe_session(conn, session)
             else:
                 existing = conn.execute(
                     "SELECT id FROM bookings WHERE stripe_session_id = ?", (session["id"],)
@@ -70415,6 +71410,8 @@ def room_title_and_plain(name, conn=None):
 
 app.jinja_env.globals["room_title"] = room_title
 app.jinja_env.globals["room_plain"] = room_plain
+# "La Chambre Jeanne d’Arc (The Twin Room)": where rooms are named together, a party's rooms (15 Dec 2026).
+app.jinja_env.globals["room_title_and_plain"] = room_title_and_plain
 
 
 # FIFTEEN TO AN ATELIER (owner, 18 October 2026: "all workshops are 15
@@ -70845,7 +71842,8 @@ def booking_group(conn, booking_id):
     return conn.execute(
         """SELECT bookings.id, bookings.reference_code, bookings.guest_name,
                   bookings.arrival_date, bookings.departure_date,
-                  bookings.party_size, bookings.status, rooms.name AS room_name
+                  bookings.party_size, bookings.status, rooms.name AS room_name,
+                  bookings.guest_email, bookings.manage_token
              FROM bookings
              JOIN rooms ON rooms.id = bookings.room_id
             WHERE bookings.party_id = ?
@@ -120167,6 +121165,16 @@ def room_confirmation_context(conn, booking, room_name, *, portal_url=""):
     details = [f"Arriving: {arrival}", f"Leaving: {departure}",
                f"Room: {room_title_and_plain(room_name, conn)}",
                f"Reference code: {booking['reference_code']}"]
+    # A room of a party (15 Dec 2026): each room has its own letter, so each
+    # says which rooms it travels with -- for the same guest, as the
+    # confirmation page does (party_rooms_for_guest).
+    _email = (booking["guest_email"] or "").strip().lower()
+    _with = [g for g in booking_group(conn, booking["id"])
+             if g["id"] != booking["id"] and (g["guest_email"] or "").strip().lower() == _email]
+    if _with:
+        details.append("Booked together with: " + "; ".join(
+            f"{room_title_and_plain(g['room_name'], conn)} ({g['reference_code']})"
+            for g in _with) + ". Each room has its own reference and its own booking page.")
     if balance_due:
         # 5 October: a stay is settled online before arrival, not at the door.
         # This line sits inside {stay_details}, in the middle of a letter that

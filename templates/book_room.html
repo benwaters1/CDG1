@@ -173,9 +173,10 @@
   <span class="g-second__k">More than one room?</span>
   {# Fifteen is the chambres d'hôtes limit (owner, 24 Sept). 17 Oct: six rooms, and never more than five let on one night
      (also the chambres d'hôtes limit) - the app refuses the sixth, so this line needs no number. #}
-  You can book them together: choose each room for the same dates.
-  {%- set _others = ((house_rooms.count if house_rooms and house_rooms.count else 5) - 1) %}
-  <a href="{{ url_for('book_rooms') }}#rooms">See the other {{ {1:'one',2:'two',3:'three',4:'four',5:'five',6:'six',7:'seven'}.get(_others, _others) }}</a>
+  {#- 15 Dec 2026 (owner): rooms for a party are chosen together, on the Stay page, and booked on one form with one
+      payment (book_party). This said to choose each room for the same dates, one booking after another. -#}
+  Search for the whole party: the Stay page lists the rooms that take you together, the lowest price first, and you book them all at once.
+  <a href="{{ url_for('book_rooms', arrival=arrival or None, departure=departure or None) }}#rooms">Search for everyone</a>
 </p>
         </section>
 

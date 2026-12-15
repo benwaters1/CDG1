@@ -1508,6 +1508,36 @@ body.has-hero .g-top:not(.is-solid) .g-curtop__s{ color: #fff; }
 .g #g-mainnav .g-qbook__go{ margin-top: 10px; min-height: 44px; padding-top: 10px; padding-bottom: 10px; }
 .g #g-mainnav .g-qbook__n{ margin: 8px 0 0; font-size: 14px; }
 
+/* The menu's guests (owner, 15 Dec 2026: "the guest selector doesnt work on the side bar"). There was none, so a party
+   of four searched as two. A second slim row under the dates: the label, then the number between a minus and a plus,
+   as on the home page and Stay (_guests.html). */
+.g #g-mainnav .g-qbook__row--n{ margin-top: 8px; }
+.g #g-mainnav .g-qbook__f--n{ display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 6px 4px 10px; }
+.g #g-mainnav .g-qbook__f--n > label{ margin: 0; }
+.g #g-mainnav .g-guests{ display: flex; align-items: center; gap: 6px; height: 36px; }
+/* .g main input:not(...) holds every input at 16px; the id outranks it. */
+.g #g-mainnav .g-guests .g-guests__n{
+  font-family: var(--serif); font-size: 19px; line-height: 32px; color: #14305F; width: 2em; height: 32px; min-height: 0; min-width: 0; flex: none;
+  text-align: center; -moz-appearance: textfield; appearance: textfield;
+  background: none; border: 0; padding: 0; margin: 0;
+}
+.g #g-mainnav .g-guests .g-guests__n::-webkit-inner-spin-button,
+.g #g-mainnav .g-guests .g-guests__n::-webkit-outer-spin-button{ -webkit-appearance: none; margin: 0; }
+.g #g-mainnav .g-guests__b{
+  flex: none; width: 32px; height: 32px; min-height: 0; min-width: 0; padding: 0;
+  border-radius: 50%; border: 1px solid rgba(20,48,95,.4); background: transparent;
+  color: #14305F; font-size: 17px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.g #g-mainnav .g-guests__b span{ color: inherit; }
+.g #g-mainnav .g-guests__b:hover{ border-color: #14305F; background: rgba(20,48,95,.06); }
+.g #g-mainnav .g-guests__b:focus-visible{ outline: 2px solid #14305F; outline-offset: 2px; }
+.g #g-mainnav .g-guests__b:disabled{ opacity: .3; cursor: default; background: transparent; }
+@media (pointer: coarse){
+  .g #g-mainnav .g-guests{ height: 44px; }
+  .g #g-mainnav .g-guests__b{ width: 44px; height: 44px; }
+}
+
 .g #g-mainnav .g-qmanage{ margin-top: 12px; padding-top: 14px; border-top: 1px solid rgba(176,141,87,.6); }
 .g #g-mainnav .g-qmanage .g-qbook__row{ flex-direction: column; }
 .g #g-mainnav .g-qmanage .g-qbook__f{ width: 100%; }

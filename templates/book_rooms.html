@@ -106,7 +106,7 @@
 
 
 {#- 24 Nov 2026 (booking-flow brief, 4): ONE guest count for the page. The bar shows 2 when /book is opened with dates
-    and no party_size (the menu's quick dates have no guests box), but the room links carried party_size empty, so the
+    and no party_size (the menu's quick dates had no guests box until 15 Dec 2026), but the room links carried party_size empty, so the
     number the guest saw was dropped on the way to the form. The bar and every "Book this room" link read this; the
     results line still names a count only when the search gave one, since that is what the rooms were asked for. -#}
 {%- set _party = prefill_party_size or 2 %}
@@ -177,7 +177,11 @@
       {% if prefill_party_size %} · {{ prefill_party_size }} guest{{ '' if prefill_party_size == 1 else 's' }}{%- endif %}</p>
     <p class="g-searched__count">
       {% set free = availability.values()|select|list|length %}
-      {% if free %}{{ free }} of {{ rooms|length }} room{{ '' if rooms|length == 1 else 's' }} available
+      {#- 15 Dec 2026 (owner: "you put in 4 and it just directs you to rooms as normal"): a party no one room is sure to
+          take counts the rooms free, and says how many it needs; the panel below offers them together. -#}
+      {% if party_rooms and party_rooms.plans %}{{ party_rooms.free_ids|length }} of {{ rooms|length }} rooms free · {{ party_rooms.word }} guests take {{ party_rooms.needed_word }}
+      {% elif party_rooms and party_rooms.problem %}{{ party_rooms.free_ids|length }} of {{ rooms|length }} room{{ '' if rooms|length == 1 else 's' }} free · not enough for {{ party_rooms.word }}
+      {% elif free %}{{ free }} of {{ rooms|length }} room{{ '' if rooms|length == 1 else 's' }} available
       {% elif ateliers %}A retreat has the château on these dates
       {% else %}No rooms free on these dates
         {#- A blind refusal sends a guest away. When the reason is an atelier the
@@ -196,6 +200,49 @@
   {% endif %}
   {#- 23 Nov 2026 (owner): an atelier on these nights is offered, not just given as the reason. -#}
   {% if ateliers %}{% from '_atelier_on_your_dates.html' import atelier_on_your_dates with context %}{{ atelier_on_your_dates(ateliers) }}{% endif %}
+  {#- A PARTY BIGGER THAN A ROOM (owner, 15 Dec 2026). Four guests were told "Sleeps up to 2" on every room and offered
+      nothing that put two together; then (the same day) "they can put in their guests and it does the listing of the
+      rooms with the minimum price available and they can select, 2 twin, 1 king 1 twin, 1 king 1 suite etc".
+      book_rooms() passes party_rooms (party_room_plans): every way the free rooms take the party, cheapest first, a
+      room that takes everyone when some are children, or why the house cannot do it online. A way chosen opens ONE
+      form for all its rooms and one payment (book_party). test_party_rooms holds it. -#}
+  {% if party_rooms %}
+  {%- set _pn = stay_nights|default(0)|int %}
+  {%- macro party_plan(p, first) -%}
+      <li class="g-party__plan">
+        {% if first %}<p class="g-party__best">Lowest price</p>{% endif %}
+        <p class="g-party__rooms">{% for x in p.rooms %}<strong translate="no">{{ room_title_and_plain(x.room['name']) }}</strong> for {{ x.guests_word }}{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}</p>
+        <p class="g-party__price"><b data-eur="{{ p.total }}">€{{ ('{:,.0f}' if p.total == (p.total|int) else '{:,.2f}').format(p.total) }}</b> for {{ _pn }} night{{ '' if _pn == 1 else 's' }}, {{ 'both rooms' if party_rooms.needed == 2 else 'all ' ~ party_rooms.needed_word ~ ' rooms' }} · breakfast included</p>
+        <a class="g-btn{% if first %} g-btn--solid{% endif %} g-party__go" href="{{ p.url }}">Choose these rooms</a>
+      </li>
+  {%- endmacro %}
+  <aside class="g-party" id="party" aria-labelledby="party-h">
+    <p class="g-party__k">{{ party_rooms.word|capitalize }} guests</p>
+    {% if party_rooms.plans %}
+    <h3 class="g-party__t" id="party-h">{{ party_rooms.needed_word|capitalize }} rooms, booked together</h3>
+    <p class="g-party__p">{{ party_rooms.each }}, so the {{ party_rooms.word }} of you need {{ party_rooms.needed_word }} rooms. Here is every way to do it on your dates, the lowest price first. Choose one: you book all the rooms on one form, with one payment.</p>
+    <ul class="g-party__list">
+      {% for p in party_rooms.plans[:party_plans_open] %}{{ party_plan(p, loop.first) }}{% endfor %}
+    </ul>
+    {% if party_rooms.plans|length > party_plans_open %}
+    <details class="g-party__more">
+      <summary>{{ (party_rooms.plans|length - party_plans_open) }} more way{{ '' if (party_rooms.plans|length - party_plans_open) == 1 else 's' }} to do it</summary>
+      <ul class="g-party__list">
+        {% for p in party_rooms.plans[party_plans_open:] %}{{ party_plan(p, false) }}{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% else %}
+    <h3 class="g-party__t" id="party-h">Too many to book online</h3>
+    {% endif %}
+    {% for w in party_rooms.whole %}
+    <p class="g-party__or">Or <a href="#room-{{ w.room['id'] }}" translate="no">{{ room_title_and_plain(w.room['name']) }}</a>, which takes all {{ party_rooms.word }} of you when {{ w.under_word }} {{ 'is' if w.under_18 == 1 else 'are' }} under 18.</p>
+    {% endfor %}
+    {% if party_rooms.problem %}
+    <p class="g-party__p">{{ party_rooms.problem }} <a href="{{ url_for('contact_page') }}">Write to us</a> and we will see what can be done.</p>
+    {% endif %}
+  </aside>
+  {% endif %}
   {% endif %}
 
   {% if not rooms %}
@@ -351,6 +398,12 @@
               {%- set _wo = [] %}{% for _r in rooms if _r['id'] not in _rest %}{% set _ = _wo.append(room_title(_r['name']) if room_plain(_r['name']) else ('the ' ~ (room_name(_r['name'])|trim)[4:] if (room_name(_r['name'])|trim).startswith('The ') else room_name(_r['name'])|trim)) %}{% endfor %}
               <p class="g-winter__p">The suites are open from mid-February to the end of November.{% if _wo %} For winter dates, {{ (_wo[:-1]|join(', ') ~ ' and ' ~ _wo[-1]) if _wo|length > 1 else _wo[0] }} {{ 'are' if _wo|length > 1 else 'is' }} open, each with a space heater and electric blankets.{% endif %}</p>
             </div>
+          {% elif party_rooms and party_rooms.per_room.get(room['id']) %}
+            {#- 15 Dec 2026: free, but too small for the whole party on its own. Not a dead "Sleeps up to 2": the card books
+                it with the room(s) that make the cheapest plan it is in, starting with this one (party_room_plans). -#}
+            {%- set _pp = party_rooms.per_room[room['id']] %}
+            <p class="g-card__fit">{{ unavailable_reason.get(room['id'], '')|trim }}. For {{ party_rooms.word }} of you, with {% for r in _pp.with %}<strong translate="no">{{ room_title_and_plain(r['name']) }}</strong>{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}: <b data-eur="{{ _pp.total }}">€{{ ('{:,.0f}' if _pp.total == (_pp.total|int) else '{:,.2f}').format(_pp.total) }}</b> for {{ 'both rooms' if party_rooms.needed == 2 else 'all ' ~ party_rooms.needed_word ~ ' rooms' }}.</p>
+            <a class="g-btn g-btn--solid g-card__cta" href="{{ _pp.url }}">Book with {{ 'a second room' if party_rooms.needed == 2 else _pp.more_word ~ ' more rooms' }}</a>
           {% else %}
             <span class="g-btn g-btn--off g-card__cta">
               {{ unavailable_reason.get(room['id'], 'Not available these dates') }}

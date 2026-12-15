@@ -28,12 +28,39 @@
   <h1 class="g-display g-display--page" >
     {{ t('Thank you') }}, {{ booking['guest_name'].split(' ')[0] }}
   </h1>
-  <p class="g-p g-lede-first">{%- if (booking['status']|lower) == 'confirmed' %}Your stay in <strong translate="no">{{ room_title(booking['room_name']) }}</strong> is booked
-    and paid in full. There is nothing further to do — we will write again a few days before
+  {%- set _party = together if (together is defined and together) else none %}
+  <p class="g-p g-lede-first">{%- if (booking['status']|lower) == 'confirmed' %}{% if _party %}Your {{ _party.count_word }} rooms, {% for r in _party.rooms %}<strong translate="no">{{ room_title(r.name) }}</strong>{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}, are booked{% if _party.paid > 0.005 %}{% if _party.owed > 0.005 %}, and your deposit is paid{% else %} and paid in full{% endif %}{% endif %}.{% else %}Your stay in <strong translate="no">{{ room_title(booking['room_name']) }}</strong> is booked
+    and paid in full.{% endif %} There is nothing further to do — we will write again a few days before
     you travel, with directions and arrival times.{% else %}Your request for <strong translate="no">{{ room_title(booking['room_name']) }}</strong> has been received.
     We will be in touch shortly.{%- endif %}</p>
   {% if (booking['status']|lower) == 'confirmed' %}<p class="g-p">Every stay helps bring the château back to life. Thank you for being part of it.</p>{% endif %}
 
+  {#- 15 Dec 2026 (owner): several rooms booked on one form, in one payment (book_party). Each room is its own booking,
+      with its own reference and page -- checking in, adding to a stay and settling a balance are a room's -- so the
+      page lists them, with the figures together. party_rooms_for_guest in app.py: the same guest's rooms only. -#}
+  {% if _party %}
+  <div class="g-partyplan" id="your-rooms">
+    <p class="g-partyplan__k">Your rooms · a party of {{ _party.guests_word }}</p>
+    <div class="table-wrap"><table class="g-partyrooms">
+      <thead><tr><th scope="col">Room</th><th scope="col" class="g-partyrooms__n">Total</th></tr></thead>
+      <tbody>
+        {% for r in _party.rooms %}
+        <tr><th scope="row"><a href="{{ r.manage_url }}" translate="no">{{ room_title_and_plain(r.name) }}</a><span class="g-partyrooms__line">For {{ r.guests }} · reference <strong>{{ r.reference }}</strong></span></th><td class="g-partyrooms__n"><span class="g-fig">€{{ '{:,.2f}'.format(r.total) }}</span></td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><th scope="row">{{ 'Both rooms' if _party.rooms|length == 2 else 'All ' ~ _party.count_word ~ ' rooms' }}</th><td class="g-partyrooms__n"><span class="g-fig">€{{ '{:,.2f}'.format(_party.total) }}</span></td></tr>
+        {% if _party.owed > 0.005 %}
+        <tr><th scope="row">{{ t('Paid') }}</th><td class="g-partyrooms__n"><span class="g-fig">€{{ '{:,.2f}'.format(_party.paid) }}</span></td></tr>
+        <tr><th scope="row">{{ t('Still to pay') }}</th><td class="g-partyrooms__n"><span class="g-fig">€{{ '{:,.2f}'.format(_party.owed) }}</span></td></tr>
+        {% endif %}
+      </tfoot>
+    </table></div>
+    <p class="g-partyplan__p">One arrival, and a reference and a page for each room: check in, add to a stay or settle a balance from that room's own page. Each room's confirmation email carries its link.</p>
+  </div>
+  {% endif %}
+
+  {% if not _party %}
   <div class="g-conf g-plate-edge">
     <dl class="g-facts-list">
       <div><dt>{{ t('Reference code') }}</dt><dd><strong>{{ booking['reference_code'] }}</strong></dd></div>
@@ -51,14 +78,17 @@
     <p class="g-hint" style="margin-top:var(--s5)"><strong>{{ t('Add-ons') }}</strong> · {{ booking['extras_summary'] }}</p>
     {% endif %}
   </div>
+  {% endif %}
 
   <div class="g-conf__acts">
+    {% if not _party %}
     <a href="{{ url_for('manage_booking', manage_token=booking['manage_token']) }}" class="g-btn g-btn--solid">
       {{ t('Check in / view my booking') }}
     </a>
     <a href="{{ url_for('booking_statement', manage_token=booking['manage_token']) }}" class="g-btn">
       {{ t('View your bill') }}
     </a>
+    {% endif %}
     <a href="{{ url_for('booking_calendar_ics', manage_token=booking['manage_token']) }}" class="g-btn">
       {{ t('Add to calendar') }}
     </a>
@@ -74,7 +104,7 @@
 
 {# The recap rendered above the thank-you, so the first thing a guest saw after paying was a
    cancellation clause. It now follows the confirmation. #}
-{{ what_it_comes_to(recap, settings) }}
+{% if not _party %}{{ what_it_comes_to(recap, settings) }}{% endif %}
 
 
 <div class="g-band">
