@@ -747,7 +747,8 @@
 .g .g-hist-hero .g-hero__img{ object-position: 50% 80%; }
 /* Its dates were the one line in that hero with nothing behind them, a mid gold straight on the photograph's grey.
    The lighter gilt the dark sections use, and the eyebrow's shadow. */
-.g .g-hero .g-hist-tag{ color: #D9C79B; text-shadow: 0 1px 12px rgba(10,22,40,.85), 0 0 3px rgba(10,22,40,.7); }
+/* 16 Dec 2026: a shade lighter, so the dates still read at 3:1 over the palest photograph (test_hero_words_read). */
+.g .g-hero .g-hist-tag{ color: #E6D8B4; text-shadow: 0 1px 12px rgba(10,22,40,.85), 0 0 3px rgba(10,22,40,.7); }
 /* The currency control takes its colour from the header (2.3 above), which is navy: over a hero photograph, where the
    logo, the menu and the languages turn white, it stayed navy on the picture and could not be seen. It turns with them. */
 body.has-hero .g-top:not(.is-solid) .g-curtop__s{ color: #fff; }
@@ -1320,6 +1321,31 @@ body.has-hero .g-top:not(.is-solid) .g-curtop__s{ color: #fff; }
    work before its two buttons, cut to the gallery's own tile above it. */
 .g .g-work-now{ margin: var(--s5) 0 var(--s5); }
 .g .g-work-now img{ display: block; width: 100%; height: 16rem; object-fit: cover; }
+/* 16 Dec 2026: the open day in the Gold Suite leads the six, an upright print down the left two rows high, its column
+   a little wider than the others so the photograph is barely cut (it is 3:4, the others are cut to 4:3). Seven in a
+   grid of three left the seventh on a row of its own; this is two full rows on a wide screen, four on a phone. */
+.g .g-work-now > .g-work-now__tall{ grid-row: span 2; }
+.g .g-work-now > .g-work-now__tall img{ height: 100% !important; aspect-ratio: auto !important; object-fit: cover; object-position: 50% 40%; }
+@media (min-width: 48rem){ .g .g-grid--gal.g-work-now{ grid-template-columns: 1.125fr repeat(3, minmax(0, 1fr)) !important; } }
+/* 16 Dec 2026: a section with a drawing AND a photograph. A section of words with a drawing puts the drawing in a
+   gilt medallion in the right-hand column (gudanes.css, "A text-only section with a drawing"), but the rule only
+   asked for no lists, forms or tables, so /restoration's Why the Walls Stay, words and then a photograph, got it
+   too: the words and the photograph down the left half, and the medallion alone on the right at the photograph's
+   height, with nothing above it beside the words. Where there is a photograph, the photograph takes that column,
+   beside the words, and the drawing goes back to its own small size above the heading. test_drawn_as_meant.
+   The photograph is as tall as the words beside it, from the first line under the drawing to the last (the rule for a
+   photograph beside words, test_split_heights): it adds no height of its own (contain: size), so the words' lines
+   are never pushed apart to make room for it. */
+@media (min-width: 64rem){
+  .g .g-sec .g-wrap:has(> .g-vignette):has(> figure):not(:has(> ul, > ol, > dl, > form, > table, > div:not(.g-vignette))){ grid-template-columns: minmax(0, 40rem) minmax(0, 1fr); }
+  .g .g-sec .g-wrap:has(> .g-vignette):has(> figure):not(:has(> ul, > ol, > dl, > form, > table, > div:not(.g-vignette))) > figure{
+    grid-column: 2; grid-row: 2 / span 39; align-self: stretch; margin: 0; min-width: 0; contain: size; }
+  .g .g-sec .g-wrap:has(> .g-vignette):has(> figure):not(:has(> ul, > ol, > dl, > form, > table, > div:not(.g-vignette))) > figure img{
+    width: 100%; height: 100% !important; aspect-ratio: auto !important; object-fit: cover; box-sizing: border-box; }
+  .g .g-sec .g-wrap:has(> .g-vignette):has(> figure):not(:has(> ul, > ol, > dl, > form, > table, > div:not(.g-vignette))) > .g-vignette{
+    grid-column: 1; grid-row: auto; justify-self: start; align-self: start; width: 88px; aspect-ratio: auto;
+    padding: 0; margin: 0 0 var(--s4); border: 0; outline: 0; border-radius: 0; background: none; display: block; }
+}
 /* ==== 23 Nov 2026: /workshops, the owner's retreats brief ================
    WHAT YOU'LL DO. The three the owner named (cooking, the brocantes, the restoration) lead, larger, with two photographs
    side by side; the rest follow in a smaller row of one photograph each. One column on a phone, the photographs of a
@@ -1502,9 +1528,8 @@ body.has-hero .g-top:not(.is-solid) .g-curtop__s{ color: #fff; }
 .g .g-album--tall .g-album__p{ grid-column: auto; width: min(22rem, 100%); margin-top: 0; }
 .g .g-album--tall .g-album__p:nth-child(2){ margin-top: var(--s6); }
 
-/* 26 Nov 2026: the Gold Suite on an open day, on /gallery: one upright photograph, centred, with its line. */
-.g .g-open-day{ margin: var(--s7) auto 0; max-width: 26rem; }
-.g .g-open-day img{ width: 100%; height: auto; }
+/* 26 Nov 2026: the Gold Suite on an open day, on /gallery, with its line (hidden, as every description is). Since
+   16 Dec it is the tall print at the head of The Work, As It Happens: see .g-work-now__tall. */
 .g .g-open-day__cap{ margin-top: var(--s3); font-family: var(--serif); font-style: italic; font-size: 16px; line-height: 1.5; color: var(--ink-soft, #5b4a33); text-align: center; }
 
 /* 26 Nov 2026: one small print on its own (the bride at the gates, on /events/weddings), centred, never wider

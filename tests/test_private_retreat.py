@@ -224,15 +224,18 @@ def run():
     work = part("The Work, As It Happens", r"</section>")
     before_buttons = work.split("instagram.com")[0]
     # 26 Nov 2026: the Gold Suite on the open day went in under the six (owner: "put it somewhere, in the
-    # gallery"), a photograph of its own with its own caption, not one of the work. So the six are counted in
-    # their grid, and the open day is checked to be the only other photograph before the buttons.
+    # gallery"), a photograph of its own with its own caption, not one of the work. 16 Dec 2026: it hung alone
+    # under the grid, so it leads the grid now as a tall print (test_drawn_as_meant measures it). So the grid
+    # holds seven -- the open day first, then the six of the work -- and nothing else comes before the buttons.
     grid = re.search(r'<div class="g-grid[^"]*\bg-work-now\b[^"]*">(.*?)</div>', before_buttons, re.S)
     grid = grid.group(1) if grid else ""
-    s.check("The Work, As It Happens shows six photographs before its buttons",
-            len(re.findall(r"<img\b", grid)) == 6, detail=str(len(re.findall(r"<img\b", grid))))
+    imgs = re.findall(r"<img\b[^>]*>", grid)
+    s.check("The Work, As It Happens shows six photographs of the work before its buttons",
+            len(imgs) == 7 and sum("gold-suite-open-day" not in i for i in imgs) == 6, detail=str(len(imgs)))
+    s.check("and the open day in the Gold Suite leads them, as the tall print",
+            bool(imgs) and "gold-suite-open-day" in imgs[0] and 'class="g-work-now__tall"' in grid)
     others = re.findall(r"<img\b", before_buttons.replace(grid, ""))
-    s.check("and the only other one there is the open day in the Gold Suite",
-            len(others) == 1 and "gold-suite-open-day" in before_buttons, detail=str(len(others)))
+    s.check("and no other photograph comes before the buttons", not others, detail=str(len(others)))
     s.check("each described", all(len(a) > 12 for a in re.findall(r'<img\b[^>]*\salt="([^"]*)"', before_buttons)))
 
     # 26 Nov 2026 (owner, of the artwork: "this is for the bottom"): the house's own drawing of its facade replaced

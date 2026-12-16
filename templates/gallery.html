@@ -472,7 +472,12 @@
     ('/static/img/retreats/guest-at-a-fresco.jpg', 'A woman scraping back the plaster from a painted wall, panels of green and pink beneath'),
     ('/static/img/retreats/uncovering-fresco.jpg', 'A man scraping back the plaster of a wall, old colour coming through beneath'),
     ('/static/img/retreats/guests-uncovering-fresco.jpg', 'Two people lifting old layers from a panelled wall, a painted pattern beneath')] %}
+  {#- 16 Dec 2026: the open day joins the six, first, as a tall print down the left two rows high (gudanes-pictures.css).
+      On its own under the grid it hung centred with nothing beside it, cut to a landscape it was never taken as (the
+      canopy and the bed gone), and the two buttons were pressed against its foot. Its line stays in the figure, hidden
+      like every photograph's description since 15 Oct (owner); the alt text says what it shows. -#}
   <div class="g-grid g-grid--3 g-grid--gal g-work-now">
+    <figure class="g-work-now__tall" style="margin:0;">{{ pic('/static/img/visits/gold-suite-open-day-2025.jpg', 'Visitors walking round the four-poster bed in the Gold Suite on an open day', sizes='(min-width: 64rem) 24vw, 50vw', cls='g-work-now__img') }}<figcaption class="g-open-day__cap">The Gold Suite on the open day of August 2025, with some sixty visitors through the château.</figcaption></figure>
     {%- for src, alt in _WORK %}
     <figure style="margin:0;">{{ pic(src, alt, sizes='(min-width: 64rem) 30vw, 50vw', cls='g-work-now__img') }}</figure>
     {%- endfor %}
@@ -480,10 +485,6 @@
   {#- 26 Nov 2026 (owner: "this is the gold suite it shows the size of the room, dont use it as a room photo tho ...
       put it somewhere, in the gallery"): the Gold Suite on the open day of 7 August 2025, about sixty visitors
       through the château. Here for the size of the room with people in it, not on the room's own page. -#}
-  <figure class="g-open-day">
-    {{ pic('/static/img/visits/gold-suite-open-day-2025.jpg', 'Visitors walking round the four-poster bed in the Gold Suite on an open day', sizes='(min-width: 64rem) 26rem, 90vw') }}
-    <figcaption class="g-open-day__cap">The Gold Suite on the open day of August 2025, with some sixty visitors through the château.</figcaption>
-  </figure>
   <p class="g-p">
     <a href="https://www.instagram.com/chateaugudanes/" class="g-btn g-btn--solid" rel="me noopener">Instagram</a>
     <a href="https://www.facebook.com/chateaudegudanes/" class="g-btn" rel="me noopener">Facebook</a>

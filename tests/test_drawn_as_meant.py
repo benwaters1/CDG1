@@ -38,10 +38,44 @@ page's main part is measured: its opacity, multiplied up through everything
 it sits in, must be at least 0.9. (The fade-in as a section scrolls up is
 switched off for the measuring, as it is in every suite here.)
 
+III. NO PHOTOGRAPH IS LEFT ON A ROW OF ITS OWN (16 Dec 2026). /gallery's The
+Work, As It Happens had six photographs in rows of three, and the open day in
+the Gold Suite hung under them on its own, centred, cut to a landscape it was
+never taken as, with the two buttons pressed against its foot. It leads the
+grid now, an upright print two rows high. The grid's last row must hold more
+than one photograph, at both widths, and the open day must be drawn upright.
+
+IV. NO DRAWING IN A MEDALLION BESIDE A PHOTOGRAPH (16 Dec 2026). A section of
+words with a drawing puts the drawing in a gilt medallion in the right-hand
+column. /restoration's Why the Walls Stay has a photograph under its words, and
+got the medallion too: words and photograph down the left half, the medallion
+alone on the right at the photograph's height. Where a section has a
+photograph, the photograph takes that column. At desktop width no drawing is
+drawn as a medallion in a section with a photograph, and on /restoration the
+photograph sits beside the words.
+
+V. ON A PHONE, A LINK IN A SENTENCE STAYS IN THE SENTENCE (16 Dec 2026). The
+5 Oct rule that makes a link on a line of its own 44px tall picked those links
+out as the only element in their paragraph (p > a:only-child), which every
+paragraph with one link in its words also is. So on a phone each such link was
+drawn as a box 44px tall: its line stood apart from the rest, and the full stop
+after it went to the start of the next line (/getting-here: ". Coming from
+London"). At 390px every link inside a sentence is drawn inline, and a link
+alone in its paragraph is still 44px tall.
+
+VI. NO FIGURE IN A STRIP IS SQUEEZED (16 Dec 2026). The strip of figures under
+a hero goes three across on a phone (13 Oct). /events/photoshoots has four: the
+fourth took a wide column of its own and the other three were 39px, their
+words printed over one another. At both widths every figure is at least 80px
+wide and its words fit inside it.
+
 THE CONTROLS. The old clash is put back by a style block, and the old class
 is put back on the gallery's headings: the check must find the slivers on
 /press and /events/weddings, and the faded headings on /gallery, or it
-cannot see the faults it is here for.
+cannot see the faults it is here for. And the gallery's grid is put back to
+three across with the open day in a cell like the rest: the check must find
+a photograph alone on the last row. And /restoration's drawing is put back in
+its medallion with the photograph under the words: the check must find both.
 """
 import os
 import shutil
@@ -68,6 +102,21 @@ SMALL_ON_PURPOSE = {
     "img[src*='Logo']": "the house's mark above a page's last buttons",
 }
 
+# The gallery's work grid as three across, the open day one cell like the rest: seven in threes.
+OLD_WORK = """<style>
+.g .g-work-now > .g-work-now__tall{ grid-row: auto !important; }
+.g .g-grid--gal.g-work-now{ grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+</style>"""
+
+# /restoration's Why the Walls Stay as it was: the drawing in its medallion on the right, the photograph under the words.
+OLD_MEDALLION = """<style>
+@media (min-width: 64rem){
+.g .g-sec .g-wrap > .g-vignette{ grid-column: 2 !important; grid-row: 1 / span 40 !important; width: 220px !important;
+  aspect-ratio: 1 !important; padding: 40px !important; border: 1px solid #c6a66e !important; border-radius: 50% !important; }
+.g .g-sec .g-wrap > figure.g-found__lead{ grid-column: 1 !important; grid-row: auto !important; }
+}
+</style>"""
+
 # The clash of 23 Nov / 26 Nov, put back for the control.
 OLD_RULES = """<style>
 .g .g-loneprint{ display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; }
@@ -92,7 +141,7 @@ PROBE = r"""
     return true;
   }
   function go() {
-    var de = document.documentElement, out = {id: q.id, vw: de.clientWidth, imgs: [], lone: null, press: [], heads: []};
+    var de = document.documentElement, out = {id: q.id, vw: de.clientWidth, imgs: [], lone: null, press: [], heads: [], work: null, medal: [], lead: null, boxed: [], alone: [], lifted: [], strip: []};
     [].forEach.call(document.querySelectorAll('main img'), function (i) {
       if (!shown(i)) return;
       var r = i.getBoundingClientRect();
@@ -110,6 +159,70 @@ PROBE = r"""
     // had gone back to the old one.
     var lone = document.querySelector('main img[src*="bride-at-the-window"]');
     if (lone) out.lone = Math.round(lone.getBoundingClientRect().width);
+    // The strip of figures under a hero: each figure's width, and whether its words fit inside it.
+    [].forEach.call(document.querySelectorAll('main .g-strip__i'), function (i) {
+      if (!shown(i)) return;
+      var r = i.getBoundingClientRect(), over = [].some.call(i.querySelectorAll('.g-strip__n, .g-strip__l'), function (t) {
+        var tr = t.getBoundingClientRect(); return tr.width > 0 && (tr.left < r.left - 1 || tr.right > r.right + 1 || t.scrollWidth > t.clientWidth + 1); });
+      if (r.width < 80 || over)
+        out.strip.push((i.querySelector('.g-strip__n') || i).textContent.trim().slice(0, 20) + ' ' + Math.round(r.width) + 'px' + (over ? ', words outside it' : ''));
+    });
+    // Links in a paragraph's words, and links alone in their paragraph.
+    [].forEach.call(document.querySelectorAll('main p a[href]:not(.g-btn)'), function (a) {
+      if (!shown(a)) return;
+      var p = a.closest('p'), sq = function (t) { return t.replace(/\s+/g, ' ').trim(); };
+      var pt = sq(p.textContent), at = sq(a.textContent);
+      if (!at) return;
+      // Room above and below a link moves whatever is drawn at its edge: a rule for an underline, or a fill.
+      var cs = getComputedStyle(a), padB = parseFloat(cs.paddingBottom);
+      if (padB > 3 && (parseFloat(cs.borderBottomWidth) > 0 || !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor)))
+        out.lifted.push(at.slice(0, 30) + ' (' + Math.round(padB) + 'px under its words)');
+      if (pt === at) {
+        var r = a.getBoundingClientRect();
+        if (r.height < 44) out.alone.push(at.slice(0, 30) + ' ' + Math.round(r.height) + 'px');
+        return;
+      }
+      // Words of the paragraph's own, outside every link and button in it: a row of links is not a sentence.
+      var own = p.cloneNode(true);
+      [].forEach.call(own.querySelectorAll('a, button'), function (x) { x.remove(); });
+      if (!/[A-Za-z\u00C0-\u024F]{2}/.test(own.textContent)) return;
+      // A box set in the line (inline-flex, inline-block): a link given a line of its own (flex, block) is meant.
+      var d = getComputedStyle(a).display;
+      if (/^inline-/.test(d)) out.boxed.push(at.slice(0, 30) + ' (' + d + ')');
+    });
+    // A drawing in a medallion (a round border) in a section that also has a photograph.
+    [].forEach.call(document.querySelectorAll('main .g-vignette'), function (v) {
+      if (!shown(v)) return;
+      var cs = getComputedStyle(v);
+      if (!(parseFloat(cs.borderTopWidth) > 0 && /50%%/.test(cs.borderTopLeftRadius))) return;
+      var wrap = v.closest('.g-wrap') || v.parentElement;
+      var pics = [].filter.call(wrap.querySelectorAll('img'), function (i) {
+        return !v.contains(i) && shown(i) && i.getBoundingClientRect().width > 1; });
+      if (pics.length) {
+        var h = wrap.querySelector('h2, h3');
+        out.medal.push(h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 40) : '(no heading)');
+      }
+    });
+    // /restoration: the photograph under Why the Walls Stay, and the last paragraph of its words.
+    var lead = document.querySelector('main .g-found__lead img');
+    if (lead) {
+      var ps = lead.closest('.g-wrap').querySelectorAll(':scope > p.g-p'), lp = ps[ps.length - 1];
+      var lb = lead.getBoundingClientRect(), pb = lp ? lp.getBoundingClientRect() : null;
+      out.lead = pb ? {beside: lb.left >= pb.right - 2 && lb.top < pb.bottom, img: [Math.round(lb.left), Math.round(lb.top)],
+                       words: [Math.round(pb.right), Math.round(pb.bottom)]} : null;
+    }
+    // The gallery's work grid: how many photographs share its last row, and the open day's shape.
+    var wg = document.querySelector('main .g-work-now');
+    if (wg) {
+      var rows = {}, tall = wg.querySelector('img[src*="gold-suite-open-day"]');
+      [].forEach.call(wg.querySelectorAll('img'), function (i) {
+        var t = Math.round(i.getBoundingClientRect().top); rows[t] = (rows[t] || 0) + 1;
+      });
+      var tops = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; });
+      var tb = tall && tall.getBoundingClientRect();
+      out.work = {last: tops.length ? rows[tops[tops.length - 1]] : 0, rows: tops.length,
+                  tall: tb ? [Math.round(tb.width), Math.round(tb.height)] : null};
+    }
     [].forEach.call(document.querySelectorAll('main .g-print .g-print__p'), function (p) {
       out.press.push(Math.round(p.getBoundingClientRect().width));
     });
@@ -168,6 +281,11 @@ def run():
         if path == "/gallery":
             files.append(page.replace('<h2 class="g-place" id="', '<h2 class="g-h2 g-rule" id="'))
             frames.append({"page": len(files) - 1, "width": 1280, "path": path, "control": True})
+            files.append(page.replace("</head>", OLD_WORK + "</head>", 1))
+            frames.append({"page": len(files) - 1, "width": 1280, "path": path, "control": "work"})
+        if path == "/restoration":
+            files.append(page.replace("</head>", OLD_MEDALLION + "</head>", 1))
+            frames.append({"page": len(files) - 1, "width": 1280, "path": path, "control": "medal"})
 
     workdir = tempfile.mkdtemp(prefix="gudanes_tiny_")
     try:
@@ -220,6 +338,43 @@ def run():
                for f, d in real if f["width"] == w for h in d["heads"] if h["o"] < MIN_OPACITY]
         s.check(f"at {w}px, every heading is drawn at full strength", not bad, detail="; ".join(bad[:8]))
 
+    s.section("No photograph is left on a row of its own")
+    for f, d in real:
+        if f["path"] != "/gallery":
+            continue
+        wk = d["work"] or {}
+        s.check(f"/gallery at {f['width']}px: the work grid's last row holds more than one photograph",
+                (wk.get("last") or 0) >= 2, detail=str(wk))
+        tall = wk.get("tall") or [1, 0]
+        s.check(f"/gallery at {f['width']}px: the open day is drawn upright, as it was taken",
+                tall[1] > tall[0] * 1.1, detail=f"drawn {tall[0]}x{tall[1]}")
+
+    s.section("No drawing in a medallion beside a photograph")
+    bad = [f"{f['path']} -- {h}" for f, d in real if f["width"] == 1280 for h in d["medal"]]
+    s.check("at 1280px, no section draws its drawing as a medallion beside a photograph", not bad,
+            detail="; ".join(bad[:6]))
+    for f, d in real:
+        if f["path"] == "/restoration" and f["width"] == 1280:
+            s.check("/restoration: Why the Walls Stay has its photograph beside the words",
+                    bool(d["lead"] and d["lead"]["beside"]), detail=str(d["lead"]))
+
+    s.section("On a phone, a link in a sentence stays in the sentence")
+    for f, d in real:
+        if f["width"] != 390:
+            continue
+        s.check(f"{f['path']} at 390px: every link inside a sentence is drawn inline", not d["boxed"],
+                detail="; ".join(d["boxed"][:6]))
+        s.check(f"{f['path']} at 390px: a link alone in its paragraph is 44px tall or more", not d["alone"],
+                detail="; ".join(d["alone"][:6]))
+        s.check(f"{f['path']} at 390px: no link's underline or fill is pushed away from its words", not d["lifted"],
+                detail="; ".join(d["lifted"][:6]))
+
+    s.section("No figure in a strip is squeezed")
+    for f, d in real:
+        if f["path"].startswith("/events/"):
+            s.check(f"{f['path']} at {f['width']}px: every figure in the strip is 80px or more, its words inside it",
+                    not d["strip"], detail="; ".join(d["strip"][:6]))
+
     s.section("The controls: the faults put back")
     for f, d in got:
         if not f["control"]:
@@ -231,6 +386,17 @@ def run():
             found = slivers(d) or ([1] if d["press"] and min(d["press"]) < 150 else [])
             s.check("with the clash back, the press pages are found squeezed", bool(found),
                     detail=f"{d['press']}: the check cannot see the fault it is here for")
+        if f["control"] == "medal":
+            s.check("with the medallion back on /restoration, it is found beside a photograph",
+                    bool(d["medal"]), detail="the check cannot see the fault it is here for")
+            s.check("and the photograph is found under the words, not beside them",
+                    bool(d["lead"]) and not d["lead"]["beside"], detail=str(d["lead"]))
+            continue
+        if f["control"] == "work":
+            s.check("with the grid back to threes, a photograph is found alone on its last row",
+                    ((d["work"] or {}).get("last") or 0) == 1,
+                    detail=f"{d['work']}: the check cannot see the fault it is here for")
+            continue
         if f["path"] == "/gallery":
             faded = [h for h in d["heads"] if h["o"] < MIN_OPACITY]
             s.check(f"with the old class back, the gallery's headings are found faded ({len(faded)})",

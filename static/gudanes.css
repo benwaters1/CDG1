@@ -13301,3 +13301,67 @@ html[lang="fr"] .g-top__in, html[lang="es"] .g-top__in{ max-width: max(var(--wra
   .g.g-home .g-plaisirs{ padding: 16px 0; }
   .g.g-home .g-plaisirs__b{ margin: -36px 6px 0; }
 }
+
+
+/* ==========================================================================
+   16 DECEMBER 2026: THE WORDS ON A HERO PHOTOGRAPH CARRY THEIR OWN SHADE
+   ========================================================================== */
+/* The wash over a hero was lightened on 26 Nov (owner: "its so dark"), and the words were left to their text
+   shadow. On a dark photograph that was enough. On a pale one it was not: "Stay the Night" was white on the
+   floral wallpaper and the white beds, its line under it could barely be read, and the same on the weddings
+   table, the photoshoot's plate, the clouds over Getting Here, the private table's cloth and the brocante's.
+   So the shade goes where the words are and nowhere else: a soft oval behind the block of words, deepest at
+   its middle and gone before the photograph's edges, which stay as bright as the owner asked for. On a dark
+   photograph it is barely there. The home page keeps its own arrangement (the booking panel over the film on
+   a wide screen, the band over navy on a phone), and a hero with its words below the photograph has them on
+   navy already. test_hero_words_read measures every hero's lines against a white photograph. */
+.g .g-hero:has(.g-hero__img, .g-hero__video):not(:has(.g-hbook)):not(.g-hero--below) .g-hero__in{ isolation: isolate; }
+.g .g-hero:has(.g-hero__img, .g-hero__video):not(:has(.g-hbook)):not(.g-hero--below) .g-hero__in::before{
+  /* Further above the words than below them: the button at the foot needs no shade, and the kicker at the
+     top, small, needs it most. */
+  content: ""; position: absolute; inset: -14% -12% -2%; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side,
+    rgba(14,28,48,.64) 0%,
+    rgba(14,28,48,.56) 50%,
+    rgba(14,28,48,.34) 75%,
+    rgba(14,28,48,.12) 90%,
+    rgba(14,28,48,0) 100%);
+}
+/* The line under the title and anything else said in the block carry the title's shadow too; the button does not. */
+.g .g-hero:has(.g-hero__img, .g-hero__video):not(:has(.g-hbook)):not(.g-hero--below) .g-hero__in p:not(.g-hero__cta){
+  text-shadow: 0 1px 3px rgba(10,22,40,.5), 0 2px 14px rgba(10,22,40,.5);
+}
+
+/* ==========================================================================
+   16 DECEMBER 2026: ON A PHONE, A LINK IN A SENTENCE STAYS IN THE SENTENCE
+   ========================================================================== */
+/* The 5 Oct rule for phones (above, "anything tapped on its own line at least 44px tall") found a link on a line of
+   its own as the only element in its paragraph: p > a:only-child. Every paragraph with one link in its words is that
+   too, so each such link became a box 44px tall set in the line. The line stood apart from the rest of the paragraph,
+   and whatever followed the link could start the next line on its own: /getting-here read "Tickets for both trains
+   are on SNCF Connect" and then ". Coming from London" -- seventeen pages, in every paragraph with a link. A link is
+   inline again, and it is as easy to touch: the padding above and below it reaches the 44px without moving a line
+   (padding on an inline box takes no room). A link alone in its paragraph is still 44px tall.
+   test_drawn_as_meant. */
+@media (max-width: 48rem){
+  .g main p > a:only-child:not(.g-btn){ display: inline; min-height: 0; padding-top: 15px; padding-bottom: 15px; }
+  /* A note's link draws its underline as a rule along its foot (.g-hint a), which the padding would carry 15px
+     below the words. A note's links are in its sentences, where the words around them are what a finger aims at. */
+  .g main p.g-hint > a:only-child:not(.g-btn){ padding-top: 0; padding-bottom: 0; }
+  /* The home page's address, two lines beside its pin: two lines are 42-44px, so a little more above and below. */
+  .g main .g-where > a.g-addr{ padding-top: 4px; padding-bottom: 4px; }
+}
+
+/* ==========================================================================
+   16 DECEMBER 2026: FOUR FIGURES ON A PHONE, TWO BY TWO
+   ========================================================================== */
+/* The 13 Oct rule for phones puts a strip of figures three side by side, which is what /events/weddings and
+   /events/private have. /events/photoshoots has four, and the strip still flows in columns (grid-auto-flow: column),
+   so the fourth made a column of its own, 14rem wide, and the other three were left 39px each: "About 55", "Class I"
+   and "One" printed over one another, their lines over the next figure's. Four go two by two, with room for their
+   words at 12px. test_drawn_as_meant. */
+@media (max-width: 600px){
+  .g .g-strip:has(> .g-strip__i:nth-child(4):last-child){
+    grid-auto-flow: row !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; row-gap: var(--s5); }
+  .g .g-strip:has(> .g-strip__i:nth-child(4):last-child) .g-strip__l{ font-size: 12px; }
+}
