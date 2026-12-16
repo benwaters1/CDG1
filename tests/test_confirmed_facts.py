@@ -10,9 +10,10 @@ checked by whoever happens to read it.
 So the parts the owner has confirmed are checks, and a handover that brings a
 retired claim back is named by file.
 
-  THE ANIMALS. Bruce, a French bulldog, and four cats. No second dog and no
-  chickens — which the site had printed in three places, one of them the
-  allergy line on the booking form.
+  THE ANIMALS. Bruce, our French bulldog. No second dog and no chickens —
+  which the site had printed in three places, one of them the allergy line on
+  the booking form. And no cats on the site at all (the owner's standing rule,
+  12 Dec 2026): the line had said "and four cats" since October.
 
   THE ESTATE. Ten acres, about four hectares. Not six, not 2.4, and not "six
   hectares" in French either.
@@ -55,7 +56,9 @@ RETIRED = {
     "2.4 hectares": "about four hectares",
     "six hectares": "about four hectares",
     "two dogs": "one dog, Bruce",
-    "six cats": "four cats",
+    "six cats": "no cats on the site: Bruce alone (owner, 12 Dec 2026)",
+    "four cats": "no cats on the site: Bruce alone (owner, 12 Dec 2026)",
+    "cats live": "no cats on the site: Bruce alone (owner, 12 Dec 2026)",
     "chickens": "there are none",
     "put you on the ground floor": "the one room on the ground floor is still reached by stairs",
     "along the corridor": "the bathrooms are downstairs",

@@ -19,7 +19,7 @@
   </div>
   <div style="display:flex; gap:10px; flex-wrap:wrap;">
     <a href="{{ url_for('edit_workshop', workshop_id=workshop['id']) }}" class="btn-primary" style="margin-top:0;">Change the details</a>
-    <a href="{{ workshop_page_url(workshop) }}" class="btn-ghost">{{ 'Its private page' if workshop['private_token'] else 'Its public page' }}</a>
+    <a href="{{ workshop_page_url(workshop) }}" class="btn-ghost">{{ 'Its registration form' if workshop['private_token'] else 'Its public page' }}</a>
     <a href="{{ url_for('admin_workshops') }}" class="btn-ghost">All workshops</a>
   </div>
 </div>
@@ -29,7 +29,7 @@
     organised it. -#}
 <section class="detail-card" id="private-link">
   <h2 class="section-heading">The link to send</h2>
-  <p class="upload-hint" style="margin-top:-6px;">Only people with this link can see this stay and book a place on it. It is on no public page and in nothing the house sends out{% if workshop['organiser_email'] %}; {{ workshop['organiser_name'] or 'the organiser' }} is sent a note at {{ workshop['organiser_email'] }} each time somebody registers{% endif %}.</p>
+  <p class="upload-hint" style="margin-top:-6px;">Only people with this link can see this stay and book a place on it. It opens the registration form itself (a list of dates first, when there is more than one). It is on no public page and in nothing the house sends out{% if workshop['organiser_email'] %}; {{ workshop['organiser_name'] or 'the organiser' }} is sent a note at {{ workshop['organiser_email'] }} each time somebody registers{% endif %}.</p>
   <div class="field-row-2" style="align-items:center;">
     <input type="text" readonly value="{{ private_stay_link(workshop) }}" aria-label="The private link" data-private-link style="font-family:monospace;">
     <button type="button" class="btn-mini" data-private-copy>Copy</button>

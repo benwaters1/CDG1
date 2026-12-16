@@ -6,9 +6,12 @@
 {# The atelier bar's button jumps to a dates section this page does not have; the form ends in its own Pay & register. #}
 {% set sticky_bar = 'none' %}
 {#- A PRIVATE STAY (z30): the route passes private_token, and the form is a 404 without it. Its key rides in a hidden
-    field; the page leads back to the stay's own page and nowhere in the catalogue, and never calls it a workshop. -#}
+    field; the page leads nowhere in the catalogue, and never calls it a workshop. -#}
 {% set _private = private_token is defined and private_token %}
-{% set crumbs = [(session['title'], atelier_page), ('Register', None)] if _private else [('Retreats', url_for('workshops_public')), ('Register', None)] %}
+{# 12 Dec 2026 (owner): a private stay's link IS this form. With one date open there is no page behind it to go back
+   to; with several, the crumb goes back to the list of dates (private_stay). #}
+{% set _dates = (sitting_count or 0) if (sitting_count is defined) else 0 %}
+{% set crumbs = ([(session['title'], atelier_page), ('Register', None)] if _dates > 1 else [(session['title'], None)]) if _private else [('Retreats', url_for('workshops_public')), ('Register', None)] %}
 {% block title %}Register — {{ session['title'] }}{% endblock %}
 {% block content %}
 {%- from '_stay_or_workshop.html' import tx_flag -%}{%- from '_stay_or_workshop.html' import ex_flag -%}{%- set _tx = tx_flag(workshop if (workshop is defined and workshop) else session)|trim == 'yes' -%}{%- set _ex = ex_flag(workshop if (workshop is defined and workshop) else session)|trim == 'yes' -%}
@@ -66,15 +69,17 @@
             {% endif %}
           </div>
 
+          {# 12 Dec 2026 (owner): a private stay says solo guests share only where it is set up to pair them. #}
+          {% set _pairs = (not _private) or session['private_pairs_solo'] %}
           {% if _solo %}
           <p class="g-hint g-hint--block">
-            Coming alone, you share a room with another guest travelling solo, or take a room to yourself for €{{ '{:,.0f}'.format(supplement) }} more.
+            {% if _pairs %}Coming alone, you share a room with another guest travelling solo, or take a room to yourself for €{{ '{:,.0f}'.format(supplement) }} more.{% else %}Coming alone, you can take a room to yourself for €{{ '{:,.0f}'.format(supplement) }} more.{% endif %}
           </p>
           <div class="g-field" id="solo_field">
             <label class="g-check"><input type="checkbox" name="occupancy_type" value="solo" id="occupancy_solo"{% if prefill_occupancy_type is defined and prefill_occupancy_type == 'solo' %} checked{% endif %}>
               A room to myself, +€{{ '{:,.0f}'.format(supplement) }}</label>
           </div>
-          {% else %}
+          {% elif _pairs %}
           <p class="g-hint g-hint--block">
             Coming alone, you share a room with another guest travelling solo.
           </p>
@@ -188,6 +193,9 @@
           </div>
           {% endfor %}
 
+          {# No promo box on a private stay (12 Dec 2026): its price is the organiser's agreed one, and the server takes no
+             code for one either. #}
+          {% if not _private %}
           <div class="g-field">
             <label for="promo_code">Promo code <span class="g-opt">optional</span></label>
             <div class="g-promo">
@@ -196,6 +204,7 @@
             </div>
             <p class="g-hint" id="promo_result"></p>
           </div>
+          {% endif %}
         </section>
 
       </div>
@@ -252,7 +261,9 @@
   var pct0 = {{ session['deposit_percent'] or 0 }}, pct = pct0;
   var balDays = {{ (windows.workshop_balance_days if windows and windows.workshop_balance_days else 30) }};
   var today = '{{ house_today_iso() }}', start = '{{ session['start_date'] }}';
-  var partyEl = document.querySelector('[name="party_size"]');
+  // By its id: the header's quick booking bar has a party_size of its own (2 by default) earlier on the page, and
+  // read by name it was that one -- a guest coming alone was shown "Pay €1,200" for a €600 deposit (16 Dec 2026).
+  var partyEl = document.getElementById('party_size');
   var $ = function(id) { return document.getElementById(id); };
   var dueEl = $('occupancy_due'), btn = $('ws_pay_btn'), note = $('ws_terms_note');
   // The promo preview gives the discount for the party size it was asked about; a new party size asks again.
@@ -322,10 +333,11 @@
   render();
 })();
 
-document.getElementById('promo_apply_btn').addEventListener('click', function() {
+// A private stay's form has no promo box, so nothing to listen to.
+if (document.getElementById('promo_apply_btn')) document.getElementById('promo_apply_btn').addEventListener('click', function() {
   var resultEl = document.getElementById('promo_result');
   var code = document.getElementById('promo_code').value.trim();
-  var partySize = document.querySelector('[name="party_size"]').value;
+  var partySize = document.getElementById('party_size').value;
   if (!code) { resultEl.textContent = 'Enter a code first.'; return; }
   resultEl.textContent = 'Checking...';
   var soloBox = document.getElementById('occupancy_solo');
@@ -412,6 +424,11 @@ document.getElementById('promo_apply_btn').addEventListener('click', function() 
 
 
 <!-- ============ WHAT YOU ARE BOOKING ============ -->
+{# 12 Dec 2026 (owner): on a private stay, only the stay's own wording (set on its workshop form), and with none, no
+   block: the public retreats' list promised classes, a wine tasting and no transfers to a group nobody had agreed it
+   with. Moving dates is offered only when the stay has other dates to move to. #}
+{% set _own_terms = private_stay_terms(session) if _private else [] %}
+{% if _own_terms or not _private %}
 <section class="g-sec g-sec--sand"><div class="g-wrap">
   <p class="g-eyebrow">Before You Send This</p>
   <h2 class="g-place">What You Are Booking</h2>
@@ -419,6 +436,13 @@ document.getElementById('promo_apply_btn').addEventListener('click', function() 
   <div class="g-plate">
     <div class="g-plate__row">
       <dl class="g-plate__l">
+        {% if _private %}
+        {% for label, words in _own_terms %}
+        <div><dt>{{ label }}</dt><dd>{{ words }}</dd></div>
+        {% endfor %}
+        <div><dt>To hold a place</dt><dd>{% if paid_in_full_now(session['start_date'], session['balance_due_on']) %}The full price now: the stay is less than a month away{% else %}A deposit now. The balance closer to the date, or pay it yourself{% endif %}</dd></div>
+        {% if _dates > 1 %}<div><dt>Changing</dt><dd>Move to other dates from your booking link, without emailing anyone</dd></div>{% endif %}
+        {% else %}
         <div><dt>Included</dt><dd>Your room in the château, every meal and every glass, a wine tasting, the classes (all optional), {% if _ex %}the outings, {% endif %}{% if _tx %}the journey from Toulouse, {% endif %}and a last-night banquet in the Salon de Musique: nothing to pay at the end</dd></div>
         <div><dt>Not included</dt><dd>Flights, and whatever you buy at the brocantes</dd></div>
         <div><dt>Transfers</dt><dd>{% if _tx %}From the Grand Hôtel de l’Opéra on Place du Capitole in Toulouse, at midday on the first day, and back on the last{% else %}Not included on these dates. The château is an hour and three quarters from Toulouse-Blagnac by road, and three minutes from Les Cabannes station{% endif %}</dd></div>
@@ -427,10 +451,12 @@ document.getElementById('promo_apply_btn').addEventListener('click', function() 
         <div><dt>Children</dt><dd>Eight and over, and welcome at the table</dd></div>
         <div><dt>Sharing</dt><dd>Rooms are arranged for two{% if _solo %}. A room to yourself is €{{ '{:,.0f}'.format(supplement) }} more{% endif %}</dd></div>
         <div><dt>Changing</dt><dd>Move to other dates from your booking link, without emailing anyone</dd></div>
+        {% endif %}
       </dl>
     </div>
   </div>
 </div></section>
+{% endif %}
 
 <!-- ============ THE CLOSE ============ -->
 <section class="g-sec g-close"><div class="g-wrap">
@@ -438,9 +464,9 @@ document.getElementById('promo_apply_btn').addEventListener('click', function() 
   {% if _private %}
   <h2 class="g-close__h">A question first?</h2>
   <p class="g-close__p">Write to us about anything on this stay before you register.</p>
+  {# No "Back to" (12 Dec 2026): the link is this form, and there is no stay page behind it to go back to. #}
   <div class="g-close__acts">
-      <a href="{{ atelier_page }}" class="g-btn g-btn--solid">Back to {{ session['title'] }}</a>
-      <a href="{{ url_for('contact_page') }}" class="g-btn g-btn">Ask us</a>
+      <a href="{{ url_for('contact_page') }}" class="g-btn g-btn--solid">Ask us</a>
   </div>
   {% else %}
   <h2 class="g-close__h">Still deciding?</h2>

@@ -731,6 +731,9 @@ SUITES = [
     "test_hero_words_read",
     # 25 Nov 2026: the RetreatGuru private stay, brought in and holding the château (the same brief, 1b).
     "test_private_stay_held",
+    # 12 Dec 2026 (owner: "get rid of the marketing page... it's meant to be a registration link"): a private
+    # stay's link opens its form, a list of dates or a page saying none is open; and no cats on the site.
+    "test_private_link_registers",
     # 23 November 2026: the photographs the owner will not have on the site, by what they show.
     "test_photos_refused",
     # 9 November 2026: the address opens the map and sits under the home page's
