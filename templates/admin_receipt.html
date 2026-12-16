@@ -53,9 +53,10 @@
       </div>
     </div>
     {% endif %}
-    {% if snap.stage == 'choose' or (choices and not bank and snap.stage not in ('in_pennylane', 'sent_no_line', 'set_aside')) %}
-    <div class="detail-card">
+    {% if snap.stage == 'choose' or ((choices or nearly) and not bank and snap.stage not in ('in_pennylane', 'sent_no_line', 'set_aside')) %}
+    <div class="detail-card" id="bank-line">
       <h2 class="section-heading">Which bank line is it?</h2>
+      {% if choices %}
       <p class="upload-hint">Lines with exactly this total, from a little before its date to a little after, that
         nothing in Pennylane accounts for yet. Pick the one this receipt paid.</p>
       <div class="table-wrap">
@@ -65,7 +66,7 @@
             {% for c in choices %}
             <tr>
               <th scope="row">{{ c.label }}
-                <div class="upload-hint">{% if c.named %}names the shop · {% endif %}{% if not c.needs %}Pennylane does not ask for a receipt · {% endif %}{{ c.days|abs }} day{{ '' if c.days|abs == 1 else 's' }} {{ 'after' if c.days >= 0 else 'before' }}</div></th>
+                <div class="upload-hint">{% if c.by_register %}names the business, as the company register has it · {% elif c.named %}names the shop · {% endif %}{% if not c.needs %}Pennylane does not ask for a receipt · {% endif %}{{ c.days|abs }} day{{ '' if c.days|abs == 1 else 's' }} {{ 'after' if c.days >= 0 else 'before' }}</div></th>
               <td>{{ c.date|date_short }}</td>
               <td class="num">{{ c.amount|money }}</td>
               <td>
@@ -80,6 +81,44 @@
           </tbody>
         </table>
       </div>
+      {% endif %}
+      {% if nearly %}
+      <h3 class="section-heading" id="nearly">From the same business, nearly fitting</h3>
+      <p class="upload-hint">Nothing has exactly this total near its date, but these lines name the business{% if company %}
+        ({{ company.legal_name }}{% if company.towns %}, {{ company.towns[0]|title }}{% endif %}){% endif %} and nearly fit:
+        the same total on another date, or a total a little different near it. If one is this receipt, its date or total
+        was misread: picking it puts that right as the bank has it, and sends it.</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Bank line</th><th scope="col">Date</th><th scope="col" class="num">Amount</th><th scope="col"></th></tr></thead>
+          <tbody>
+            {% for c in nearly %}
+            <tr>
+              <th scope="row">{{ c.label }}
+                <div class="upload-hint">{% if c.by_register %}names the business, as the company register has it · {% endif %}{% if c.kind == 'date' %}the same total, {{ c.days|abs }} days {{ 'after' if c.days >= 0 else 'before' }} the date read off it{% else %}{{ (c.amount|abs - snap.total)|abs|money }} {{ 'more' if c.amount|abs > snap.total else 'less' }} than the total read off it{% endif %}</div></th>
+              <td>{{ c.date|date_short }}</td>
+              <td class="num">{{ c.amount|money }}</td>
+              <td>
+                <form method="post" action="{{ url_for('admin_receipt_bank', snap_id=snap.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="txn_id" value="{{ c.id }}">
+                  <button type="submit" class="btn-mini">{% if c.fix == 'spent_on' %}This one, dated {{ c.to|date_short }}{% else %}This one, for {{ c.to|money }}{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if company %}
+    <div class="detail-card" id="business">
+      <h2 class="section-heading">The business</h2>
+      <p>In the company register: <strong>{{ company.legal_name }}</strong>{% if company.sigle %} ({{ company.sigle }}){% endif %}{% if company.trade_names %}, trading as {{ company.trade_names|join(', ') }}{% endif %}{% if company.towns %}, {{ company.towns|join(', ')|title }}{% endif %}{% if company.closed %}, since closed{% endif %}.</p>
+      <p class="upload-hint">Found {{ 'by the number printed on it' if company.how == 'number' else 'by its name, the only business round here that answers to it' }},
+        SIREN {{ company.siren }}. A bank line printing that name counts as naming the shop.</p>
     </div>
     {% endif %}
 

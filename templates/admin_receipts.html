@@ -84,7 +84,8 @@
         <td class="num">{% if r.total %}{% if (r.currency or 'EUR') == 'EUR' %}{{ r.total|money }}{% else %}{{ '%.2f'|format(r.total) }} {{ r.currency }}{% endif %}{% else %}—{% endif %}</td>
         <td><span class="mini-status status-{{ 'overdue' if r.needs else ('confirmed' if r.stage in ('in_pennylane', 'sent_no_line') else 'pending') }}">{{ r.stage_words }}</span>
           {% if r.bank_label and r.stage in ('in_pennylane', 'sending') %}<div class="upload-hint">{{ r.bank_label }}</div>{% endif %}
-          {% if r.problem %}<div class="upload-hint">{{ r.problem }}</div>{% endif %}</td>
+          {% if r.problem %}<div class="upload-hint">{{ r.problem }}</div>{% endif %}
+          {% if r.stage == 'no_line' and r.bank_near %}<div class="upload-hint"><a href="{{ url_for('admin_receipt', snap_id=r.id) }}#nearly">{{ r.bank_near }} line{{ '' if r.bank_near == 1 else 's' }} from the same business nearly fit{{ 's' if r.bank_near == 1 }}</a></div>{% endif %}</td>
         <td>{{ local_datetime_str(r.received_at) }}
           {% if r.link_label %}<div class="upload-hint">{{ r.link_label }}</div>
           {% elif r.source == 'mail' %}<div class="upload-hint">{{ r.mail_box }}</div>

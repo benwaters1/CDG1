@@ -9787,6 +9787,23 @@ def init_db():
          "ON receipt_retreat_places(snap_id)"),
         ("workshop_sessions_shopping_budget",
          "ALTER TABLE workshop_sessions ADD COLUMN shopping_budget REAL"),
+        # Who a shop is in the French company register (16 Dec 2026): the
+        # name the bank prints is often the company's, not the shop's --
+        # Maison Beaucoup pays in as "O.M.E. LES CABANNES".
+        ("company_register_table", """CREATE TABLE IF NOT EXISTS company_register (
+            siren TEXT PRIMARY KEY,
+            legal_name TEXT,
+            sigle TEXT,
+            trade_names TEXT,
+            towns TEXT,
+            closed INTEGER NOT NULL DEFAULT 0,
+            fetched_at TEXT NOT NULL)"""),
+        ("receipt_snaps_company_siren", "ALTER TABLE receipt_snaps ADD COLUMN company_siren TEXT"),
+        ("receipt_snaps_company_how", "ALTER TABLE receipt_snaps ADD COLUMN company_how TEXT"),
+        ("receipt_snaps_company_looked_at",
+         "ALTER TABLE receipt_snaps ADD COLUMN company_looked_at TEXT"),
+        ("receipt_snaps_company_asked", "ALTER TABLE receipt_snaps ADD COLUMN company_asked TEXT"),
+        ("receipt_snaps_bank_near", "ALTER TABLE receipt_snaps ADD COLUMN bank_near INTEGER"),
         # Each supplier's account in the chart, as Pennylane's own books have
         # it -- the accountant's choice, read back, never a guess of ours.
         ("receipt_supplier_accounts_table",
@@ -112474,6 +112491,248 @@ def receipt_label_learned(learned, label):
     return any(ws and all(w in words for w in ws) for ws in learned)
 
 
+# --- who a shop is: the French company register -----------------------------
+#
+# The owner, 16 Dec 2026: "there must be more where the date and amount dont
+# line up and it just doesnt recognise the business name ... maybe it should
+# search online and confirm". The bank prints the business as the company
+# register has it, not as its shop sign does: Maison Beaucoup's €400 went
+# through as "O.M.E. LES CABANNES", and no word of the one is in the other.
+# The register (recherche-entreprises.api.gouv.fr) is the state's own, free,
+# and needs no key or account.
+
+COMPANY_REGISTER_URL = "https://recherche-entreprises.api.gouv.fr/search"
+# Where a shop is looked for by its name: the house's département and those
+# its shopping runs to (Toulouse, the Aude, the Pyrénées-Orientales). A
+# number printed on the paper is looked for everywhere.
+COMPANY_REGISTER_AREA = "09,31,11,66"
+COMPANY_REGISTER_KEEP_DAYS = 180
+COMPANY_REGISTER_RETRY_HOURS = 24
+# Needs no key, so nothing else would hold it: the test harness turns it off.
+COMPANY_REGISTER_ON = True
+_company_register_last = [0.0]
+
+# Words a company's name shares with a thousand others: alone they say
+# nothing about which business a bank line is.
+COMPANY_GENERIC_WORDS = {
+    "DISTRIBUTION", "SERVICES", "SERVICE", "BOULANGERIE", "PATISSERIE", "RESTAURANT",
+    "HOTEL", "MAISON", "GROUPE", "HOLDING", "INTERNATIONAL", "ALIMENTATION", "SUPERMARCHE",
+    "BOUCHERIE", "CAFE", "TABAC", "PRESSE", "GARAGE", "PHARMACIE", "MARCHE", "AUTO",
+    "AUTOMOBILES", "BRICOLAGE", "COMPAGNIE", "ENTREPRISE", "ENTREPRISES", "GESTION",
+    "INVEST", "IMMOBILIER", "NORD", "OUEST", "CENTRE", "ARIEGE", "PYRENEES", "TOULOUSE",
+    "NOUVELLE", "FRERES", "FILS", "ASSOCIATION", "COMMERCIALE", "EXPLOITATION", "BOUTIQUE",
+}
+
+
+def _row_value(row, key):
+    """A column of a receipt that an older copy of the row may not carry."""
+    return row[key] if key in row.keys() else None
+
+
+def _company_words(text):
+    """_receipt_words, with initials run together: "O.M.E." is OME, as the
+    bank's "O.M.E. LES CABANNES" and the register's "O.M.E." both say it."""
+    text = re.sub(r"\b(?:[A-Za-z]\.\s?){2,}",
+                  lambda m: re.sub(r"[.\s]", "", m.group(0)) + " ", text or "")
+    return _receipt_words(text)
+
+
+def receipt_siren_of(number):
+    """The company number (SIREN) in what a receipt prints as its supplier's
+    number -- a French VAT number (FR, a key, the SIREN), a SIRET or a
+    SIREN -- or None. Only one that passes its own check digits: a misread
+    figure would look up a stranger."""
+    raw = re.sub(r"[^0-9A-Z]", "", (number or "").upper())
+    vat = re.search(r"FR([0-9A-Z]{2})(\d{9})", raw)
+    if vat:
+        siren = vat.group(2)
+        if vat.group(1).isdigit() and int(vat.group(1)) != (12 + 3 * (int(siren) % 97)) % 97:
+            return None
+        return siren if _luhn_ok(siren) else None
+    digits = re.sub(r"\D", "", number or "")
+    if len(digits) == 14 and _luhn_ok(digits) and _luhn_ok(digits[:9]):
+        return digits[:9]
+    if len(digits) == 9 and _luhn_ok(digits):
+        return digits
+    return None
+
+
+def company_register_fetch(params, timeout=12):
+    """Ask the French company register. Raises on anything unusable.
+
+    urllib, like every outbound call here. Paced to four calls a second,
+    well inside the seven it allows."""
+    wait = 0.25 - (time.monotonic() - _company_register_last[0])
+    if wait > 0:
+        time.sleep(wait)
+    _company_register_last[0] = time.monotonic()
+    req = Request(COMPANY_REGISTER_URL + "?" + urlencode(params),
+                  headers={"User-Agent": "chateau-gudanes", "Accept": "application/json"})
+    with urlopen(req, timeout=timeout) as r:
+        payload = json.loads(r.read().decode("utf-8"))
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("the register's reply has no results in it")
+    return payload
+
+
+def company_register_entry(result, place=None):
+    """What the house keeps of one answer from the register: the names a bank
+    line may print -- its legal name, its initials, its trading names -- and
+    the towns it trades in. `place` is the establishment that answered, for
+    a chain's own shop."""
+    def clean(value):
+        return re.sub(r"\s+", " ", str(value or "")).strip()
+    trade, towns = [], []
+    for e in (place, result.get("siege") or {}):
+        if not e:
+            continue
+        for name in list(e.get("liste_enseignes") or []) + [e.get("nom_commercial")]:
+            if clean(name) and clean(name) not in trade:
+                trade.append(clean(name))
+        if clean(e.get("libelle_commune")) and clean(e.get("libelle_commune")) not in towns:
+            towns.append(clean(e.get("libelle_commune")))
+    return {"siren": clean(result.get("siren")),
+            "legal_name": clean(result.get("nom_raison_sociale")) or clean(result.get("nom_complet")),
+            "sigle": clean(result.get("sigle")), "trade_names": trade, "towns": towns,
+            "closed": result.get("etat_administratif") == "C"}
+
+
+def receipt_company_search(snap):
+    """(entry or None, how): who this receipt's business is, from the
+    register. By the number printed on it when there is one ('number');
+    else by its shop's name in COMPANY_REGISTER_AREA, taken only when
+    exactly one business there answers to it and a word of its own name is
+    in theirs ('name'). 'none' when neither finds it. Raises when the
+    register cannot be asked."""
+    siren = receipt_siren_of(snap["vendor_vat"])
+    if siren:
+        for r in company_register_fetch({"q": siren, "per_page": 1})["results"]:
+            if str(r.get("siren")) == siren:
+                return company_register_entry(r), "number"
+        return None, "none"
+    name = (snap["vendor"] or "").strip()
+    mine = [w for w in _company_words(name) if len(w) >= 4 and w not in COMPANY_GENERIC_WORDS]
+    if not mine or (snap["currency"] or "EUR").upper() != "EUR":
+        return None, "none"
+    payload = company_register_fetch({"q": name, "departement": COMPANY_REGISTER_AREA,
+                                      "per_page": 2})
+    if payload.get("total_results") != 1 or len(payload["results"]) != 1:
+        # A chain answers a dozen times round here: which one is a guess.
+        return None, "none"
+    result = payload["results"][0]
+    places = result.get("matching_etablissements") or []
+    entry = company_register_entry(result, places[0] if len(places) == 1 else None)
+    theirs = set(_company_words(" ".join([entry["legal_name"], entry["sigle"],
+                                          *entry["trade_names"]])))
+    if not any(w in theirs for w in mine):
+        return None, "none"
+    return entry, "name"
+
+
+def receipt_company_asked(snap):
+    """What the register was asked for this receipt: looked up again when the
+    owner corrects the shop or its number."""
+    return f"{(snap['vendor'] or '').strip()}|{(snap['vendor_vat'] or '').strip()}"[:160]
+
+
+def receipt_company_due(snap, now=None):
+    """Whether this receipt's business is still to be looked up: never asked,
+    asked about a shop since corrected, or the register could not be reached
+    a day ago."""
+    looked = _row_value(snap, "company_looked_at")
+    if looked is None or _row_value(snap, "company_asked") != receipt_company_asked(snap):
+        return True
+    if _row_value(snap, "company_how") == "failed":
+        now = now or datetime.now(timezone.utc)
+        return looked < (now - timedelta(hours=COMPANY_REGISTER_RETRY_HOURS)).isoformat()
+    return False
+
+
+def _receipt_company_step(snap_id):
+    """Look the receipt's business up in the register, keep what it says,
+    and have the receipt matched again if it is new. Nothing is held open
+    while the register is asked, and a register that cannot be reached
+    stops nothing: the bank line is looked for as before, and it is asked
+    again a day later."""
+    conn = get_db()
+    snap = conn.execute("SELECT * FROM receipt_snaps WHERE id = ?", (snap_id,)).fetchone()
+    asked = receipt_company_asked(snap)
+    siren = receipt_siren_of(snap["vendor_vat"])
+    kept = (conn.execute(
+        "SELECT siren FROM company_register WHERE siren = ? AND fetched_at > ?",
+        (siren, (datetime.now(timezone.utc)
+                 - timedelta(days=COMPANY_REGISTER_KEEP_DAYS)).isoformat())).fetchone()
+        if siren else None)
+    conn.close()
+    entry, how, found = None, "number", siren
+    if kept is None:
+        try:
+            entry, how = receipt_company_search(snap)
+        except (OSError, ValueError) as e:
+            note_site_error("job", "the company register", e)
+            entry, how = None, "failed"
+        found = entry["siren"] if entry else None
+    now = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    if entry:
+        conn.execute(
+            """INSERT INTO company_register (siren, legal_name, sigle, trade_names, towns,
+                                             closed, fetched_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(siren) DO UPDATE SET legal_name = excluded.legal_name,
+                      sigle = excluded.sigle, trade_names = excluded.trade_names,
+                      towns = excluded.towns, closed = excluded.closed,
+                      fetched_at = excluded.fetched_at""",
+            (entry["siren"], entry["legal_name"], entry["sigle"],
+             json.dumps(entry["trade_names"]), json.dumps(entry["towns"]),
+             1 if entry["closed"] else 0, now))
+    if how == "failed":
+        conn.execute("UPDATE receipt_snaps SET company_how = 'failed', company_looked_at = ?, "
+                     "company_asked = ? WHERE id = ?", (now, asked, snap_id))
+    else:
+        # A business newly known is a bank line newly findable: looked for again.
+        again = ", bank_looked_at = NULL" if found and found != snap["company_siren"] else ""
+        conn.execute(f"UPDATE receipt_snaps SET company_siren = ?, company_how = ?, "
+                     f"company_looked_at = ?, company_asked = ?{again} WHERE id = ?",
+                     (found, how if found else "none", now, asked, snap_id))
+    conn.commit()
+    conn.close()
+
+
+def receipt_company_of(conn, snap):
+    """The register's entry for this receipt's business, or None."""
+    siren = _row_value(snap, "company_siren")
+    row = (conn.execute("SELECT * FROM company_register WHERE siren = ?", (siren,)).fetchone()
+           if siren else None)
+    if row is None:
+        return None
+    return {"siren": row["siren"], "legal_name": row["legal_name"] or "",
+            "sigle": row["sigle"] or "", "trade_names": json.loads(row["trade_names"] or "[]"),
+            "towns": json.loads(row["towns"] or "[]"), "closed": bool(row["closed"]),
+            "how": _row_value(snap, "company_how")}
+
+
+def receipt_label_names_company(company, label):
+    """Whether a bank label prints the business's name as the register has
+    it: a word of four letters or more of its legal, short or trading name
+    that a thousand other companies do not share; or, for a name that is
+    only initials (O.M.E.), the initials as a word of their own beside one
+    of its towns, so ITM in Paris is not ITM in Foix."""
+    if not company or not label:
+        return False
+    theirs = set(_company_words(label))
+    towns = {w for t in company["towns"] for w in _company_words(t) if len(w) >= 4}
+    for name in (company["legal_name"], company["sigle"], *company["trade_names"]):
+        words = [w for w in _company_words(name) if w not in COMPANY_GENERIC_WORDS]
+        long = [w for w in words if len(w) >= 4]
+        if long:
+            if any(w in theirs for w in long):
+                return True
+        elif words and all(w in theirs for w in words) and towns & theirs:
+            return True
+    return False
+
+
 # A sum written in a bank line's words: "232.73 AUD", "1,234.56 USD",
 # "232,73 AUD". Thousands may be grouped by a comma, a stop or a space.
 _RECEIPT_LABEL_SUM = r"(?<![\d.,])(\d+(?:[ ,.]\d{3})*(?:[.,]\d{1,2})?)\s*%s\b"
@@ -112569,14 +112828,20 @@ def receipt_bank_candidates(conn, snap, *, wider=False, covered=False):
                 and any(abs(abs(t[column] or 0) - x) < 0.005 for x in totals))
             or receipt_label_states(t["label"], currency, totals)]
     out = []
-    # Read once: how the owner's picks say this shop appears on the bank.
+    # Read once: how the owner's picks say this shop appears on the bank, and
+    # who the company register says the business is.
     learned = receipt_bank_names_for(conn, snap) if rows else []
+    company = receipt_company_of(conn, snap) if rows else None
     for t in rows:
         t_day = parse_date(t["txn_date"] or "")
+        by_register = (not receipt_name_matches(snap["vendor"], t["label"])
+                       and not receipt_label_learned(learned, t["label"])
+                       and receipt_label_names_company(company, t["label"]))
         out.append({"row": t, "id": t["id"], "date": t["txn_date"], "label": t["label"],
                     "amount": t["amount"], "needs": bool(t["attachment_required"]),
                     "named": (receipt_name_matches(snap["vendor"], t["label"])
-                              or receipt_label_learned(learned, t["label"])),
+                              or receipt_label_learned(learned, t["label"]) or by_register),
+                    "by_register": by_register,
                     "days": (t_day - day).days if t_day else 99,
                     # Money going out is negative on a bank feed. A refund of
                     # the same amount is the commonest look-alike, so it sorts
@@ -112586,6 +112851,88 @@ def receipt_bank_candidates(conn, snap, *, wider=False, covered=False):
     out.sort(key=lambda c: (not c["needs"], not c["named"], not c["outgoing"],
                             abs(c["days"]), c["date"] or ""))
     return out
+
+
+# How far either side of its date a misread date is looked for.
+RECEIPT_NEAR_DAYS = 400
+
+
+def receipt_misread_day(snap_day, line_day):
+    """The day a receipt was most likely bought, when its own date was
+    misread and the bank line's is right: the receipt's day of the month in
+    the line's month when that is the line's day or up to a week before it
+    (a card payment reaches the bank a day or two late), else the line's."""
+    try:
+        same = line_day.replace(day=snap_day.day)
+    except ValueError:
+        return line_day
+    return same if 0 <= (line_day - same).days <= 7 else line_day
+
+
+def receipt_bank_near_misses(conn, snap, exclude=()):
+    """Bank lines from this receipt's business that do not quite fit it, for
+    the owner to look at, best first -- never taken by themselves:
+
+      - 'date': the total to the cent, but further from its date than a
+        line is looked for, as when a month is misread (Le Fournil, read
+        as 26 November 2026, paid 26 September);
+      - 'total': near its date, a total a little different (a figure
+        misread, a discount printed after the VAT summary): within a euro,
+        or five per cent of the total.
+
+    Only a payment out that wants a receipt, that nothing has, and whose
+    words name the business -- the shop's own name, a wording learned from
+    a pick, or the company register's names. A coincidence of figures alone
+    is never offered. Each says what picking it corrects: `fix` is the
+    column and `to` its value."""
+    total, day = snap["total"], parse_date(snap["spent_on"] or "")
+    if not total or not day or (snap["currency"] or "EUR").upper() != "EUR":
+        return []
+    total = abs(float(total))
+    slack = max(1.0, round(total * 0.05, 2))
+    before = _receipt_int_setting(conn, "receipts_days_before", 0, 60) * 2 + 3
+    after = _receipt_int_setting(conn, "receipts_days_after", 0, 90) * 2 + 3
+    rows = conn.execute(
+        f"""SELECT t.* FROM pennylane_transactions t
+             WHERE t.gone_at IS NULL AND t.customer_id IS NULL AND t.amount < 0
+               AND t.attachment_required = 1
+               AND ((ABS(ABS(t.amount) - ?) < 0.005 AND t.txn_date BETWEEN ? AND ?)
+                    OR (ABS(ABS(t.amount) - ?) <= ? AND t.txn_date BETWEEN ? AND ?))
+               AND {_RECEIPT_LINE_OPEN}""",
+        (total, (day - timedelta(days=RECEIPT_NEAR_DAYS)).isoformat(),
+         (day + timedelta(days=RECEIPT_NEAR_DAYS)).isoformat(),
+         total, slack, (day - timedelta(days=before)).isoformat(),
+         (day + timedelta(days=after)).isoformat(), snap["id"])).fetchall()
+    rows = [t for t in rows if t["id"] not in exclude]
+    if not rows:
+        return []
+    learned = receipt_bank_names_for(conn, snap)
+    company = receipt_company_of(conn, snap)
+    out = []
+    for t in rows:
+        t_day = parse_date(t["txn_date"] or "")
+        if not t_day:
+            continue
+        by_register = (not receipt_name_matches(snap["vendor"], t["label"])
+                       and not receipt_label_learned(learned, t["label"])
+                       and receipt_label_names_company(company, t["label"]))
+        if not (by_register or receipt_name_matches(snap["vendor"], t["label"])
+                or receipt_label_learned(learned, t["label"])):
+            continue
+        days = (t_day - day).days
+        if abs(abs(t["amount"]) - total) < 0.005:
+            if -before <= days <= after:
+                continue  # one the owner is offered already, near its date
+            kind, fix, to = "date", "spent_on", receipt_misread_day(day, t_day).isoformat()
+            rank = (0 if t_day.day == day.day else 1, abs(days))
+        else:
+            kind, fix, to = "total", "total", round(abs(t["amount"]), 2)
+            rank = (2, abs(abs(t["amount"]) - total))
+        out.append({"id": t["id"], "date": t["txn_date"], "label": t["label"],
+                    "amount": t["amount"], "days": days, "kind": kind, "fix": fix, "to": to,
+                    "by_register": by_register, "rank": rank})
+    out.sort(key=lambda c: c["rank"])
+    return out[:5]
 
 
 def receipt_covered_line(conn, snap):
@@ -112745,11 +113092,14 @@ def _receipt_match_step(snap_id):
     if choice and not receipts_auto_pennylane(conn):
         # Sending by itself is off: the line is offered, not taken.
         choice, n = None, max(n, 1)
+    # Nothing fits: lines from the same business that nearly do, counted for
+    # the list and the owner's page (16 Dec 2026). Never taken from here.
+    near = 0 if choice or candidates else len(receipt_bank_near_misses(conn, snap))
     if choice:
         try:
             conn.execute(
                 """UPDATE receipt_snaps SET bank_txn_id = ?, bank_how = 'auto',
-                          bank_choices = ?, bank_looked_at = ?, pl_error = NULL
+                          bank_choices = ?, bank_looked_at = ?, pl_error = NULL, bank_near = 0
                     WHERE id = ? AND bank_txn_id IS NULL""",
                 (choice["id"], n, now, snap_id))
         except sqlite3.IntegrityError:
@@ -112757,8 +113107,8 @@ def _receipt_match_step(snap_id):
             conn.execute("UPDATE receipt_snaps SET bank_looked_at = ?, bank_choices = ? "
                          "WHERE id = ?", (now, n, snap_id))
     else:
-        conn.execute("UPDATE receipt_snaps SET bank_looked_at = ?, bank_choices = ? WHERE id = ?",
-                     (now, n, snap_id))
+        conn.execute("UPDATE receipt_snaps SET bank_looked_at = ?, bank_choices = ?, "
+                     "bank_near = ? WHERE id = ?", (now, n, near, snap_id))
     conn.commit()
     conn.close()
 
@@ -113813,7 +114163,7 @@ RECEIPT_EMAIL_WHY = {
                 "No bank line in Pennylane has matched it in the {days} days since its date. "
                 "Paid in cash, on a card Pennylane does not read, or a figure misread? Check the "
                 "total and the date on its page. It is still looked for every hour, and goes on "
-                "its bank line in Pennylane if one comes."),
+                "its bank line in Pennylane if one comes.{near}"),
     "choose": ("pick its bank line", "{choose}"),
     "cash": ("paid in cash",
              "Paid in cash, so there is no bank line to put it on. It stays here and on "
@@ -113944,6 +114294,9 @@ def receipt_email(conn, snap, reason):
     lines = [said.format(off=off, days=(house_today() - day).days if day else "",
                          choices=snap["bank_choices"] or "Several",
                          choose=receipt_choose_words(snap["bank_choices"]),
+                         near=(" A bank line from the same business nearly fits it, with a "
+                               "different date or total: it is on its page to check."
+                               if _row_value(snap, "bank_near") else ""),
                          tries=snap["pl_attempts"] or 0,
                          error=snap["pl_error"] or "nothing useful",
                          doubt=(snap["read_doubt"] or "").rstrip(".")), ""]
@@ -115590,6 +115943,11 @@ def receipt_next_step(conn, snap, *, ctx=None):
         tries_left = (snap["pl_attempts"] or 0) < RECEIPT_PENNYLANE_TRIES
         if snap["bank_txn_id"] and tries_left:
             return "pennylane"
+        # Who the business is, from the company register, before its line is
+        # looked for: the bank prints the company's name, not the shop's.
+        if (COMPANY_REGISTER_ON and not snap["bank_txn_id"] and not snap["paid_cash"]
+                and not snap["pl_no_bank"] and receipt_company_due(snap)):
+            return "company"
         synced = ctx["synced_at"]
         if (not snap["bank_txn_id"] and not snap["paid_cash"] and not snap["pl_no_bank"]
                 and synced and (not snap["bank_looked_at"] or snap["bank_looked_at"] < synced)):
@@ -115615,6 +115973,7 @@ def receipt_next_step(conn, snap, *, ctx=None):
 RECEIPT_STEPS = {"read": _receipt_read_step, "join": _receipt_join_step,
                  "settle": _receipt_settle_step,
                  "pdf": _receipt_pdf_step,
+                 "company": _receipt_company_step,
                  "match": _receipt_match_step, "pennylane": _receipt_pennylane_step,
                  "onedrive": _receipt_onedrive_step, "email": _receipt_email_step,
                  "category": _receipt_category_step, "recheck": _receipt_recheck_step}
@@ -118020,9 +118379,12 @@ def admin_receipt(snap_id):
     snap["stage_words"] = RECEIPT_STAGE_WORDS[snap["stage"]]
     bank = (conn.execute("SELECT * FROM pennylane_transactions WHERE id = ?",
                          (row["bank_txn_id"],)).fetchone() if row["bank_txn_id"] else None)
-    choices = []
+    choices, nearly = [], []
     if not row["pl_sent_at"] and receipt_ready(row):
         choices = receipt_bank_candidates(conn, row, wider=True)
+        if not row["bank_txn_id"]:
+            nearly = receipt_bank_near_misses(conn, row, exclude={c["id"] for c in choices})
+    company = receipt_company_of(conn, row)
     # The next one that needs somebody, so a backlog is worked through
     # without going back to the list each time.
     later = [r for r in receipt_rows_for_owner(conn) if r["needs"] and r["id"] != snap_id]
@@ -118062,6 +118424,7 @@ def admin_receipt(snap_id):
         retreat = None
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
+                           nearly=nearly, company=company,
                            retreat=retreat, retreat_rows=RETREAT_PLACE_ROWS,
                            mail_seen=mail_seen, category=category,
                            joined_from=joined_from, slips=slips, can_join=can_join,
@@ -118203,32 +118566,48 @@ def admin_receipt_save(snap_id):
 @owner_required
 def admin_receipt_bank(snap_id):
     """The owner says which bank line it is. Only one the page offered: the
-    same total, near the date, not justified already, not another receipt's."""
+    same total, near the date, not justified already, not another receipt's
+    -- or one from the same business that nearly fits, whose date or total
+    is then put right as the bank has it, since that is what was misread."""
     conn = get_db()
     row = _receipt_row(conn, snap_id)
     wanted = (request.form.get("txn_id") or "").strip()
     offered = {c["id"]: c for c in receipt_bank_candidates(conn, row, wider=True)}
+    if not row["bank_txn_id"]:
+        offered.update({c["id"]: c for c in receipt_bank_near_misses(conn, row, exclude=offered)})
     if row["pl_sent_at"] or wanted not in offered:
         conn.close()
         flash("That bank line cannot be this receipt's now: it has been matched to something "
               "else, or the receipt is already in Pennylane.", "error")
         return _receipt_back(snap_id)
     user = current_user()
+    line = offered[wanted]
+    now = datetime.now(timezone.utc).isoformat()
+    fixed = {line["fix"]: line["to"]} if line.get("fix") else {}
+    sets = dict(fixed, bank_txn_id=wanted, bank_how="chosen",
+                bank_chosen_by_user_id=user["id"] if user else None, pl_no_bank=0,
+                pl_error=None, pl_attempts=0, next_try_at=None, bank_near=0)
+    if fixed:
+        # As the figures form does: checked by the owner, settled and filed
+        # again under the corrected date or total.
+        sets.update(checked_at=now, checked_by_user_id=user["id"] if user else None,
+                    settled_at=None)
+        if row["onedrive_at"] and receipt_file_name({**dict(row), **fixed}) != receipt_file_name(row):
+            sets.update(onedrive_at=None, onedrive_error=None)
+    cols = ", ".join(f"{k} = ?" for k in sets)
+    if not fixed:
+        cols += ", checked_at = COALESCE(checked_at, ?)"
     try:
-        conn.execute(
-            """UPDATE receipt_snaps SET bank_txn_id = ?, bank_how = 'chosen',
-                      bank_chosen_by_user_id = ?, pl_no_bank = 0, pl_error = NULL,
-                      pl_attempts = 0, next_try_at = NULL, checked_at = COALESCE(checked_at, ?)
-                WHERE id = ?""",
-            (wanted, user["id"] if user else None, datetime.now(timezone.utc).isoformat(),
-             snap_id))
+        conn.execute(f"UPDATE receipt_snaps SET {cols} WHERE id = ?",
+                     (*sets.values(), *(() if fixed else (now,)), snap_id))
     except sqlite3.IntegrityError:
         conn.close()
         flash("Another receipt took that bank line a moment ago.", "error")
         return _receipt_back(snap_id)
-    line = offered[wanted]
     log_audit(conn, "receipt_bank_line_chosen", f"receipt #{snap_id}",
-              f"bank line {wanted}: {line['label']} {line['date']}")
+              f"bank line {wanted}: {line['label']} {line['date']}"
+              + (f"; {line['fix']} corrected from {row[line['fix']]} to {line['to']}"
+                 if fixed else ""))
     learned = receipt_learn_bank_name(conn, row, line["label"] or "",
                                       user["id"] if user else None)
     if learned:
@@ -118237,7 +118616,12 @@ def admin_receipt_bank(snap_id):
     conn.commit()
     conn.close()
     wake_receipt_worker()
-    flash("Chosen. It goes to Pennylane, matched to that line, in a moment."
+    put_right = ""
+    if fixed:
+        put_right = (f" Its date is now {format_date_human(line['to'])}, as the bank has it."
+                     if line["fix"] == "spent_on" else
+                     f" Its total is now {money(line['to'])}, as the bank has it.")
+    flash("Chosen. It goes to Pennylane, matched to that line, in a moment." + put_right
           + (f" From now on a bank line reading “{learned}” is taken as {row['vendor']}’s, "
              "so its next receipt matches by itself." if learned else ""), "success")
     return _receipt_back(snap_id)

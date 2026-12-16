@@ -225,6 +225,15 @@ m.fetch_exchange_rates = _refuse(
     "Frankfurter",
     "the page reads cached rates; stand in for fetch_exchange_rates in the test")
 
+# The French company register (16 Dec 2026), for the same reason again: free,
+# no key, and the receipts' worker would ask it about every test shop. Off,
+# so no other suite takes the step at all; and refused underneath, so a suite
+# that turns it on must stand its own register in.
+m.COMPANY_REGISTER_ON = False
+m.company_register_fetch = _refuse(
+    "the French company register",
+    "set COMPANY_REGISTER_ON and stand in for company_register_fetch in the test")
+
 # Anthropic, for the same reason texting is here and one the file already
 # learned the hard way. Three routes build a real client - reading a supplier
 # invoice, reading a menu, drafting a reply - and each is guarded only by
@@ -383,6 +392,8 @@ assert m.fetch_forecast.__name__ == "_blocked", (
     "the forecast fetch is not blocked under test")
 assert m.webpush.__name__ == "_blocked", (
     "the browser push send is not blocked under test")
+assert m.company_register_fetch.__name__ == "_blocked" and not m.COMPANY_REGISTER_ON, (
+    "the company register can still be reached under test")
 assert m.fetch_one_image.__name__ == "_blocked", (
     "the photograph mirror is not blocked under test — it needs no key, which "
     "is why it is the kind that gets forgotten")
