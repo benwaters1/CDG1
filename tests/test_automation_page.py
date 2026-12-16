@@ -141,7 +141,7 @@ def run():
             not wrong, detail=", ".join(wrong))
     fields = [f for e in entries for f, _l, kind in e.get("fields", ())
               if f not in m.AUTOMATION_SETTING_DEFAULTS
-              or kind not in ("hours", "days", "days_back", "letters")]
+              or kind not in ("hours", "days", "days_back", "letters", "email")]
     s.check("every number on it is a real setting", not fields, detail=str(fields))
 
     s.section("It claims what the code does")
