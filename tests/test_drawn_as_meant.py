@@ -69,6 +69,29 @@ fourth took a wide column of its own and the other three were 39px, their
 words printed over one another. At both widths every figure is at least 80px
 wide and its words fit inside it.
 
+VII. ON A TABLET, NOTHING IS LEFT ALONE OR CUT (16 Dec 2026). The pages were
+reviewed at a desk and on a phone, and the widths between (600px to 1023px)
+were left to fall out of the two. At 768px:
+
+  - the home page's rooms still slid, one card and most of the next, the second
+    room's words cut mid-line at the screen's edge: the fault the owner would not
+    have on a computer (23 Nov, "it looks shit"). Every card is whole now;
+  - Stay's three add-ons, Contact's three links, the press page's five stories
+    and the retreats' five things beyond the kitchen each left one card alone on
+    the left of its row, beside an empty one;
+  - /events/photoshoots's four figures had room for three and the fourth ran past
+    the edge, cut through "On site";
+  - the private retreat's three All Inclusive photographs went one under another
+    at the page's full width, each a portrait about 880px tall, and the three
+    places to stay on the event pages were a full screen each.
+
+Each of those pages is measured at 768px (and the home page, Contact, the press
+page and the retreats at 900px): no slide with words is cut by the edge of its
+row, no card is left alone at one side of a row under a fuller one (a list of
+facts, a mosaic, and a room's facts are read down, and are named in
+LEFT_ALONE_ON_PURPOSE), no figure runs past its strip, the three photographs
+share a row, and each place to stay has its photograph beside its words.
+
 THE CONTROLS. The old clash is put back by a style block, and the old class
 is put back on the gallery's headings: the check must find the slivers on
 /press and /events/weddings, and the faded headings on /gallery, or it
@@ -76,8 +99,13 @@ cannot see the faults it is here for. And the gallery's grid is put back to
 three across with the open day in a cell like the rest: the check must find
 a photograph alone on the last row. And /restoration's drawing is put back in
 its medallion with the photograph under the words: the check must find both.
+And at 768px the home page's rooms are put back to sliding, Contact's three
+links back to two columns, the photoshoot strip back to three columns and an overflow,
+and the private retreat's photographs and places to stay back to one under
+another: the check must find each.
 """
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -101,6 +129,36 @@ SMALL_ON_PURPOSE = {
     ".g-facil__photo": "a facility's tile, three to a row on a phone",
     "img[src*='Logo']": "the house's mark above a page's last buttons",
 }
+
+# Pages measured on a tablet too, and at which widths.
+TABLET = {
+    768: ("/", "/book", "/contact", "/press", "/workshops", "/events/private", "/events/photoshoots",
+          "/events/weddings"),
+    900: ("/", "/contact", "/press", "/workshops"),
+}
+# Grids whose last item may sit alone at one side of its row, by the selector of the grid, with the reason.
+LEFT_ALONE_ON_PURPOSE = {
+    ".g-key": "a list of facts with their drawings, read down its columns like a page",
+    ".g-mos": "a mosaic, its first photograph two rows tall: the last small one only looks alone by its top",
+    ".g-glance": "a room's facts, read down",
+}
+
+# The tablet faults of 16 Dec, put back, each for its own control frame at 768px.
+OLD_TABLET = {
+    "slide": """<style>@media (min-width: 37.5rem) and (max-width: 63.99rem){
+.g .g-car--cards .g-car__track{ grid-auto-flow: column !important; grid-template-columns: none !important;
+  grid-auto-columns: min(25rem, 84%) !important; overflow-x: auto !important; }
+.g .g-car--cards .g-car__s{ grid-column: auto !important; display: flex !important; } }</style>""",
+    # Contact's three links back in two columns. (Stay's add-ons are the same fault, but how many there are is the
+    # catalogue's: four in a test database, three on the site, so they cannot be the control.)
+    "links": """<style>.g .g-contact-links.g-contact-links.g-contact-links{ grid-template-columns: 1fr 1fr !important; }</style>""",
+    # Raised above the fix's own :has() selector, or the fix wins and there is nothing to find.
+    "strip": """<style>.g .g-strip.g-strip.g-strip.g-strip.g-strip{ grid-auto-flow: column !important;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)) !important; }</style>""",
+    "stacked": """<style>.g .g-wedus{ grid-template-columns: minmax(0, 1fr) !important; }
+.g .g-nearby__i{ display: block !important; }</style>""",
+}
+CONTROL_PAGE = {"slide": "/", "links": "/contact", "strip": "/events/photoshoots", "stacked": "/events/private"}
 
 # The gallery's work grid as three across, the open day one cell like the rest: seven in threes.
 OLD_WORK = """<style>
@@ -132,6 +190,7 @@ PROBE = r"""
     var p = kv.split('='); q[p[0]] = decodeURIComponent(p[1] || '');
   });
   var SMALL = %s;
+  var LEFT = %s;
   function shown(el) {
     for (var x = el; x && x !== document.body; x = x.parentElement) {
       var cs = getComputedStyle(x);
@@ -141,7 +200,8 @@ PROBE = r"""
     return true;
   }
   function go() {
-    var de = document.documentElement, out = {id: q.id, vw: de.clientWidth, imgs: [], lone: null, press: [], heads: [], work: null, medal: [], lead: null, boxed: [], alone: [], lifted: [], strip: []};
+    var de = document.documentElement, out = {id: q.id, vw: de.clientWidth, imgs: [], lone: null, press: [], heads: [], work: null, medal: [], lead: null, boxed: [], alone: [], lifted: [], strip: [],
+                                              cut: [], leftalone: [], three: null, stay: []};
     [].forEach.call(document.querySelectorAll('main img'), function (i) {
       if (!shown(i)) return;
       var r = i.getBoundingClientRect();
@@ -164,8 +224,56 @@ PROBE = r"""
       if (!shown(i)) return;
       var r = i.getBoundingClientRect(), over = [].some.call(i.querySelectorAll('.g-strip__n, .g-strip__l'), function (t) {
         var tr = t.getBoundingClientRect(); return tr.width > 0 && (tr.left < r.left - 1 || tr.right > r.right + 1 || t.scrollWidth > t.clientWidth + 1); });
-      if (r.width < 80 || over)
-        out.strip.push((i.querySelector('.g-strip__n') || i).textContent.trim().slice(0, 20) + ' ' + Math.round(r.width) + 'px' + (over ? ', words outside it' : ''));
+      // A figure past the strip's own edge is cut by it, however wide it is (the fourth on a tablet, 16 Dec).
+      var sr = i.parentElement.getBoundingClientRect(), past = r.right > sr.right + 1 || r.left < sr.left - 1;
+      if (r.width < 80 || over || past)
+        out.strip.push((i.querySelector('.g-strip__n') || i).textContent.trim().slice(0, 20) + ' ' + Math.round(r.width) + 'px' + (over ? ', words outside it' : '') + (past ? ', past the edge of the strip' : ''));
+    });
+    // A slide with words cut by the edge of its row: the home page's rooms on a tablet (16 Dec).
+    [].forEach.call(document.querySelectorAll('main [data-car-track]'), function (t) {
+      if (!shown(t) || t.scrollWidth <= t.clientWidth + 2) return;
+      var tb = t.getBoundingClientRect();
+      [].forEach.call(t.children, function (sl) {
+        var b = sl.getBoundingClientRect();
+        if (b.left < tb.right - 2 && b.right > tb.right + 2 && sl.querySelector('p, h3'))
+          out.cut.push((sl.querySelector('h3') || sl).textContent.trim().replace(/\s+/g, ' ').slice(0, 30) + ': ' +
+                       Math.round(tb.right - b.left) + ' of ' + Math.round(b.width) + 'px shown');
+      });
+    });
+    // A card alone at one side of the last row of a grid, under a fuller row. Centred under it is a layout of its
+    // own (the retreats' cards); a grid named in LEFT is read down, not across.
+    [].forEach.call(document.querySelectorAll('main *'), function (c) {
+      var cs = getComputedStyle(c);
+      if (!(cs.display === 'grid' || (cs.display === 'flex' && cs.flexWrap === 'wrap'))) return;
+      if (Object.keys(LEFT).some(function (sel) { return c.matches(sel); })) return;
+      var kids = [].filter.call(c.children, function (k) { var kr = k.getBoundingClientRect(); return shown(k) && kr.width > 2 && kr.height > 60; });
+      if (kids.length < 3) return;
+      var rows = {};
+      kids.forEach(function (k) { var t = Math.round(k.getBoundingClientRect().top / 6); (rows[t] = rows[t] || []).push(k); });
+      var keys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; });
+      if (keys.length < 2) return;
+      var last = rows[keys[keys.length - 1]], prev = rows[keys[keys.length - 2]];
+      if (last.length !== 1 || prev.length < 2) return;
+      var lb = last[0].getBoundingClientRect(), cb = c.getBoundingClientRect();
+      if (lb.width >= cb.width * 0.8) return;
+      var mid = (cb.left + parseFloat(cs.paddingLeft) + cb.right - parseFloat(cs.paddingRight)) / 2;
+      if (Math.abs((lb.left + lb.right) / 2 - mid) < 24) return;
+      var sec = c.closest('section'), h = sec && sec.querySelector('h2, h3');
+      out.leftalone.push((h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 36) : '(no heading)') +
+                         ' (.' + (typeof c.className === 'string' ? c.className.split(' ')[0] : '') + ')');
+    });
+    // The private retreat's three photographs: how many rows they take. Each place to stay: photograph beside words?
+    var wd = document.querySelectorAll('main .g-wedus > .g-wedus__i');
+    if (wd.length) {
+      var wt = {};
+      [].forEach.call(wd, function (f) { wt[Math.round(f.getBoundingClientRect().top)] = 1; });
+      out.three = {n: wd.length, rows: Object.keys(wt).length};
+    }
+    [].forEach.call(document.querySelectorAll('main .g-nearby__i'), function (it) {
+      var im = it.querySelector('.g-nearby__img'), t = it.querySelector('.g-nearby__t');
+      if (!im || !t || !shown(im)) return;
+      var a = im.getBoundingClientRect(), b = t.getBoundingClientRect();
+      out.stay.push({name: t.textContent.trim(), beside: a.right <= b.left + 1 && a.bottom > b.top});
     });
     // Links in a paragraph's words, and links alone in their paragraph.
     [].forEach.call(document.querySelectorAll('main p a[href]:not(.g-btn)'), function (a) {
@@ -252,7 +360,8 @@ def run():
         return s
 
     import json
-    probe = PROBE % json.dumps({k: v for k, v in SMALL_ON_PURPOSE.items()})
+    probe = PROBE % (json.dumps({k: v for k, v in SMALL_ON_PURPOSE.items()}),
+                     json.dumps({k: v for k, v in LEFT_ALONE_ON_PURPOSE.items()}))
     client = m.app.test_client()
     pages = []
     for path in public_paths(client):
@@ -265,7 +374,7 @@ def run():
             continue
         pages.append((path, page.replace(phone.PROBE, probe)))
     got_paths = [p for p, _ in pages]
-    for must in ("/press", "/events/weddings", "/gallery"):
+    for must in ("/press", "/events/weddings", "/gallery") + tuple(p for ps in TABLET.values() for p in ps):
         s.check(f"{must} is measured", must in got_paths)
     if not pages:
         return s
@@ -275,6 +384,22 @@ def run():
         files.append(page)
         for w in WIDTHS:
             frames.append({"page": len(files) - 1, "width": w, "path": path, "control": False})
+        here = len(files) - 1
+        for w, paths in TABLET.items():
+            if path in paths:
+                frames.append({"page": here, "width": w, "path": path, "control": False, "tablet": True})
+        # Contact has a fourth link, the restaurant, only while dinner is offered: four go two by two, and three
+        # (the site as it is) went two and one. The three-link page is made here, and measured as it is drawn now
+        # and with the old two columns.
+        three = re.sub(r'<a href="[^"]*/restaurant"[^>]*class="g-contact-link">.*?</a>', "", page, count=1, flags=re.S)
+        if path == "/contact":
+            files.append(three)
+            frames.append({"page": len(files) - 1, "width": 768, "path": path, "control": "tablet-links-now"})
+        for kind, page_path in CONTROL_PAGE.items():
+            if path == page_path:
+                base = three if kind == "links" else page
+                files.append(base.replace("</head>", OLD_TABLET[kind] + "</head>", 1))
+                frames.append({"page": len(files) - 1, "width": 768, "path": path, "control": "tablet-" + kind})
         if path in ("/press", "/events/weddings"):
             files.append(page.replace("</head>", OLD_RULES + "</head>", 1))
             frames.append({"page": len(files) - 1, "width": 1280, "path": path, "control": True})
@@ -375,9 +500,48 @@ def run():
             s.check(f"{f['path']} at {f['width']}px: every figure in the strip is 80px or more, its words inside it",
                     not d["strip"], detail="; ".join(d["strip"][:6]))
 
+    s.section("On a tablet, nothing is left alone or cut")
+    tab = [(f, d) for f, d in real if f.get("tablet")]
+    s.check(f"the tablet frames were measured ({len(tab)})", len(tab) == sum(len(p) for p in TABLET.values()))
+    for f, d in tab:
+        where = f"{f['path']} at {f['width']}px"
+        s.check(f"{where}: no slide with words is cut by the edge of its row", not d["cut"], detail="; ".join(d["cut"][:4]))
+        s.check(f"{where}: no card is left alone at one side of a row", not d["leftalone"],
+                detail="; ".join(d["leftalone"][:6]))
+        if d["three"]:
+            s.check(f"{where}: the three All Inclusive photographs share a row", d["three"]["rows"] == 1,
+                    detail=f"{d['three']['n']} photographs on {d['three']['rows']} rows")
+        if f["path"] == "/events/private":
+            s.check(f"{where}: the private retreat's photographs were found", bool(d["three"]))
+            s.check(f"{where}: the places to stay were found (3)", len(d["stay"]) == 3, detail=str(d["stay"]))
+        for st in d["stay"]:
+            s.check(f"{where}: {st['name']} has its photograph beside its words", st["beside"])
+
     s.section("The controls: the faults put back")
     for f, d in got:
         if not f["control"]:
+            continue
+        if f["control"] == "tablet-slide":
+            s.check("with the rooms sliding again at 768px, a room's words are found cut at the edge", bool(d["cut"]),
+                    detail="the check cannot see the fault it is here for")
+            continue
+        if f["control"] == "tablet-links-now":
+            s.check("Contact with three links (no dinner) at 768px: none is left alone", not d["leftalone"],
+                    detail="; ".join(d["leftalone"][:4]))
+            continue
+        if f["control"] == "tablet-links":
+            s.check("with Contact's three links back in two columns at 768px, the third is found alone",
+                    any("g-contact-links" in x for x in d["leftalone"]), detail=str(d["leftalone"]))
+            continue
+        if f["control"] == "tablet-strip":
+            s.check("with the photoshoot strip back to three columns at 768px, a figure is found past its edge",
+                    any("past the edge" in x for x in d["strip"]), detail=str(d["strip"]))
+            continue
+        if f["control"] == "tablet-stacked":
+            s.check("with the private retreat's photographs one under another, they are found on three rows",
+                    bool(d["three"]) and d["three"]["rows"] == 3, detail=str(d["three"]))
+            s.check("and its places to stay are found with their photographs over their words",
+                    bool(d["stay"]) and not any(x["beside"] for x in d["stay"]), detail=str(d["stay"]))
             continue
         if f["path"] == "/events/weddings":
             s.check("with the clash back, the bride is found too small", (d["lone"] or 999) < 300,

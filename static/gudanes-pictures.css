@@ -491,6 +491,22 @@
   .g .g-car--cards .g-tags--icons{ display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .g .g-car--cards .g-tags--icons li{ margin: 0; }
 }
+/* 16 Dec 2026: the same on a tablet. Between a phone and a computer (600px to 1023px) the cards still slid, a
+   card and most of the next one, so the second room's words were cut mid-line at the screen's edge: the fault the
+   owner would not have on a computer (23 Nov). Here every card is whole, two to a row with the estate from the air
+   first; an odd one left over takes the whole row, its photograph beside its words. Phones keep the swipe. */
+@media (min-width: 37.5rem) and (max-width: 63.99rem){
+  .g .g-sec .g-wrap > section.g-car.g-car--cards[data-car]{ max-width: 48rem; margin-left: auto; margin-right: auto; }
+  .g .g-car--cards .g-car__track{ grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible; scroll-snap-type: none; gap: var(--s5); }
+  .g .g-car--cards .g-car__s{ grid-column: auto; }
+  .g .g-car--cards .g-car__s:nth-child(odd):last-child{ grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; }
+  .g .g-car--cards .g-car__s:nth-child(odd):last-child .g-homeroom__img{ aspect-ratio: auto; height: 100%; }
+  .g .g-car--cards .g-car__bar{ display: none; }
+  .g .g-car--cards .g-homeroom__img{ aspect-ratio: 3 / 2; }
+  .g .g-car--cards .g-tags--icons{ display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .g .g-car--cards .g-tags--icons li{ margin: 0; }
+}
 .g .g-say__pic .g-med{ float: none; margin: 0; width: clamp(5.5rem, 8vw, 7rem); }
 .g .g-say__pic .g-seal{ width: 34px; height: 34px; margin-bottom: 4px; }
 
