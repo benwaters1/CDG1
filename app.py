@@ -8070,6 +8070,13 @@ def init_db():
         ("workshop_slug", "ALTER TABLE workshops ADD COLUMN slug TEXT"),
         ("workshop_organiser_name", "ALTER TABLE workshops ADD COLUMN organiser_name TEXT"),
         ("workshop_organiser_email", "ALTER TABLE workshops ADD COLUMN organiser_email TEXT"),
+        # A private stay's own "What you are booking" (12 Dec 2026, owner):
+        # JSON of the rows in PRIVATE_STAY_TERMS. NULL shows the guest none of
+        # it, never the public retreats' list. And whether its solo guests are
+        # paired to share; 0 says nothing about sharing on its form.
+        ("workshop_private_terms", "ALTER TABLE workshops ADD COLUMN private_terms TEXT"),
+        ("workshop_private_pairs_solo",
+         "ALTER TABLE workshops ADD COLUMN private_pairs_solo INTEGER NOT NULL DEFAULT 0"),
         # A fixed day the balance is due, where the owner has agreed one (Retreat
         # Guru let her say 16 March 2027). Blank keeps WORKSHOP_BALANCE_DAYS.
         ("session_balance_due_on", "ALTER TABLE workshop_sessions ADD COLUMN balance_due_on TEXT"),
@@ -80686,12 +80693,27 @@ def private_key_matches(token):
     return hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8"))
 
 
-@app.route("/p/<token>")
+@app.route("/p/<token>", methods=["GET", "POST"])
 def private_stay(token):
-    """A private atelier, reached only by the link its organiser was given.
+    """A private stay's link, which IS its registration form.
 
-    The same page as a public atelier, less everything that leads to the
-    public catalogue, and never indexed. A wrong or old link is a plain 404.
+    Owner, 12 Dec 2026: "get rid of the marketing page... it's meant to be a
+    registration link." It was the public retreat page with the catalogue
+    links taken off: a photo banner, the generic write-up, and the form at the
+    bottom behind "Book these dates". But a private stay is somebody else's
+    party, sold to their group already, and whoever opens the link has said
+    yes. So the link opens the form, as RetreatGuru's registration link did:
+
+      one sitting open        -> its form, served at this address (and posted
+                                 back to it), so the key never sits in a
+                                 query string in a history or a forward
+      several, one or more open -> a plain list of the dates to choose from
+                                 (?sitting=<id> then opens that one's form)
+      none, or every one full -> a short page saying so, with "Ask us": the
+                                 link was genuine, so never a 404
+
+    A wrong or retired link is a 404. Every answer is never indexed and never
+    hands the key on in a Referer (private_page).
     """
     conn = get_db()
     workshop = conn.execute(
@@ -80699,13 +80721,74 @@ def private_stay(token):
     if not workshop:
         conn.close()
         abort(404)
-    sessions = public_sittings(conn, workshop["id"], house_today())
     rows = [{"session": s, "remaining": workshop_session_remaining_capacity(conn, s["id"])}
-            for s in sessions]
+            for s in public_sittings(conn, workshop["id"], house_today())]
+    wanted = request.args.get("sitting", "")
+    chosen = next((r for r in rows if wanted.isdigit() and r["session"]["id"] == int(wanted)), None)
+    if chosen is None and len(rows) == 1:
+        chosen = rows[0]
+    # A POST always reaches the form it came from: a place taken by somebody
+    # else in the meantime is the form's to explain (fully booked, and the
+    # waiting list), with what the guest typed still in it.
+    if chosen and (request.method == "POST" or chosen["remaining"] > 0):
+        return register_sitting(conn, sitting_for_registration(conn, chosen["session"]["id"]))
     conn.close()
+    if len(rows) > 1 and any(r["remaining"] > 0 for r in rows):
+        return private_page(render_template(
+            "private_stay_choose.html", workshop=workshop, session_rows=rows,
+            private_token=token))
     return private_page(render_template(
-        "workshop_detail.html", workshop=workshop, session_rows=rows,
-        private_token=workshop["private_token"]))
+        "private_stay_closed.html", workshop=workshop, all_full=bool(rows),
+        private_token=token))
+
+
+# What a private stay's guest is told they are booking (owner, 12 Dec 2026).
+# Its form showed the public retreats' list -- the classes, a wine tasting, no
+# transfers -- to a group nobody had agreed any of that with. A private stay
+# shows the block only where it has its own wording, row by row, set on its
+# workshop form; the rows here are the ones the public list has.
+PRIVATE_STAY_TERMS = (
+    ("included", "Included"),
+    ("not_included", "Not included"),
+    ("transfers", "Transfers"),
+    ("children", "Children"),
+    ("sharing", "Sharing"),
+)
+
+
+def private_stay_terms_saved(workshop):
+    """{key: words} a private stay has set for "What you are booking"."""
+    if not workshop or "private_terms" not in workshop.keys():
+        return {}
+    try:
+        saved = json.loads(workshop["private_terms"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    return {key: str(saved.get(key) or "").strip() for key, _label in PRIVATE_STAY_TERMS
+            if str(saved.get(key) or "").strip()}
+
+
+def private_stay_terms(workshop):
+    """[(label, words)] for the rows a private stay has its own wording for, in
+    order. [] when it has none -- and then the form shows none of the block."""
+    saved = private_stay_terms_saved(workshop)
+    return [(label, saved[key]) for key, label in PRIVATE_STAY_TERMS if key in saved]
+
+
+def private_terms_from_form():
+    """A private stay's "What you are booking" rows from its workshop form, as
+    stored: JSON of the rows filled in, or None for none."""
+    terms = {key: (request.form.get(f"terms_{key}") or "").strip()[:500]
+             for key, _label in PRIVATE_STAY_TERMS}
+    terms = {k: v for k, v in terms.items() if v}
+    return json.dumps(terms, ensure_ascii=False) if terms else None
+
+
+app.jinja_env.globals["private_stay_terms"] = private_stay_terms
+app.jinja_env.globals["private_stay_terms_saved"] = private_stay_terms_saved
+app.jinja_env.globals["PRIVATE_STAY_TERMS"] = PRIVATE_STAY_TERMS
 
 
 # THE RETREATS BY NAME (site review 25 Nov 2026, owner: "both"). The four
@@ -80934,10 +81017,9 @@ def workshop_detail(workshop_id):
                            session_rows=session_rows, rooms=rooms, solo_open=solo_open)
 
 
-@app.route("/workshops/register/<int:session_id>", methods=["GET", "POST"])
-def workshop_register(session_id):
-    conn = get_db()
-    session_row = conn.execute(
+def sitting_for_registration(conn, session_id):
+    """A sitting with what its registration form needs of its atelier."""
+    return conn.execute(
         """SELECT workshop_sessions.*, workshops.title, workshops.price_per_person, workshops.instructor_name,
                workshops.instructor_user_id, workshops.active, workshops.deposit_percent, workshops.inclusions,
                workshops.single_supplement,
@@ -80945,12 +81027,21 @@ def workshop_register(session_id):
                -- these it falls back to guessing from the nights label.
                workshops.transfers_included, workshops.excursions_included,
                workshops.private_token, workshops.organiser_name,
+               -- a private stay's own "What you are booking", and whether it
+               -- pairs its solo guests (12 Dec 2026)
+               workshops.private_terms, workshops.private_pairs_solo,
                -- the form says the organiser is told (tell_the_organiser)
                COALESCE(workshops.organiser_email, '') != '' AS organiser_told
            FROM workshop_sessions JOIN workshops ON workshops.id = workshop_sessions.workshop_id
            WHERE workshop_sessions.id = ?""",
         (session_id,),
     ).fetchone()
+
+
+@app.route("/workshops/register/<int:session_id>", methods=["GET", "POST"])
+def workshop_register(session_id):
+    conn = get_db()
+    session_row = sitting_for_registration(conn, session_id)
     if not session_row or not session_row["active"]:
         conn.close()
         abort(404)
@@ -80958,10 +81049,22 @@ def workshop_register(session_id):
     # key this form is not here at all -- a 404 like any number that is not a
     # sitting, asked before anything else is said about it, so a stranger
     # counting through the numbers learns nothing, called off or otherwise.
+    # With it (?k=, the links already sent), it is the same form /p/<token>
+    # serves.
     private_token = session_row["private_token"]
     if private_token and not private_key_matches(private_token):
         conn.close()
         abort(404)
+    return register_sitting(conn, session_row)
+
+
+def register_sitting(conn, session_row):
+    """A sitting's registration form, shown and taken, for whichever address
+    it was reached by: /workshops/register/<id>, or a private stay's own link
+    (private_stay), which has already checked the key. One function, so the
+    two can never register differently. Closes conn."""
+    session_id = session_row["id"]
+    private_token = session_row["private_token"]
     # Every answer below goes through this, so a private one is never indexed
     # and never hands its key on in a Referer -- Stripe's page included.
     answer = private_page if private_token else (lambda body: body)
@@ -81014,6 +81117,10 @@ def workshop_register(session_id):
         # what tells the page to be the private stay's and nobody else's.
         "private_token": private_token,
         "atelier_page": atelier_page,
+        # How many dates a private stay has open: with one, the form has no
+        # dates to go back to and none to move to (12 Dec 2026).
+        "sitting_count": (len(public_sittings(conn, session_row["workshop_id"], today))
+                          if private_token else None),
     }
 
     if request.method == "POST":
@@ -81069,7 +81176,10 @@ def workshop_register(session_id):
         other_guest_names = [
             line.strip()[:200] for line in request.form.get("other_guest_names", "").splitlines() if line.strip()
         ][:19]  # party_size has no hard cap, but a sane ceiling keeps this from becoming a spam vector
-        promo_code = request.form.get("promo_code", "").strip()
+        # A private stay's form has no promo box (12 Dec 2026): its price is
+        # the organiser's agreed one. Refused here as well as hidden there,
+        # because hiding a box stops nobody posting the field.
+        promo_code = "" if private_token else request.form.get("promo_code", "").strip()
 
         error = None
         fully_booked = False
@@ -95485,8 +95595,8 @@ def new_workshop():
             """INSERT INTO workshops (title, description, instructor_name, instructor_user_id, price_per_person,
                default_capacity, sort_order, deposit_percent, inclusions, itinerary, single_supplement,
                transfers_included, excursions_included, private_token, organiser_name,
-               organiser_email, photo_filename, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               organiser_email, private_terms, private_pairs_solo, photo_filename, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (title, description, instructor_name or None,
              instructor_id,
              float(price_raw) if price_raw else 0,
@@ -95498,7 +95608,8 @@ def new_workshop():
              1 if request.form.get("transfers_included") else 0,
              1 if request.form.get("excursions_included") else 0,
              new_private_token() if request.form.get("private") else None,
-             organiser_name, organiser_email, photo,
+             organiser_name, organiser_email, private_terms_from_form(),
+             1 if request.form.get("private_pairs_solo") else 0, photo,
              datetime.now(timezone.utc).isoformat()),
         )
         new_id = cur.lastrowid
@@ -95626,8 +95737,8 @@ def edit_workshop(workshop_id):
             """UPDATE workshops SET title=?, description=?, instructor_name=?, instructor_user_id=?,
                price_per_person=?, default_capacity=?, deposit_percent=?, inclusions=?, itinerary=?,
                single_supplement=?, transfers_included=?, excursions_included=?,
-               private_token=?, organiser_name=?, organiser_email=?, photo_filename=?,
-               active=? WHERE id=?""",
+               private_token=?, organiser_name=?, organiser_email=?, private_terms=?,
+               private_pairs_solo=?, photo_filename=?, active=? WHERE id=?""",
             (title, description, instructor_name or None,
              int(instructor_user_id) if instructor_user_id.isdigit() else None,
              float(price_raw) if price_raw else 0,
@@ -95638,7 +95749,8 @@ def edit_workshop(workshop_id):
              # Reading it any other way would make a box impossible to untick.
              1 if request.form.get("transfers_included") else 0,
              1 if request.form.get("excursions_included") else 0,
-             private_token, organiser_name, organiser_email, new_photo,
+             private_token, organiser_name, organiser_email, private_terms_from_form(),
+             1 if request.form.get("private_pairs_solo") else 0, new_photo,
              active, workshop_id),
         )
         if bool(private_token) != bool(workshop["private_token"]):

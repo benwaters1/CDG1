@@ -1,0 +1,46 @@
+{% extends "public_base.html" %}
+{% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{#- A PRIVATE STAY with more than one date open (12 Dec 2026, owner: "it's meant to be a registration link").
+    Its link opens this rather than a retreat page: the title, and for each date the price, the places left and
+    a Register button. No banner, no write-up, no photographs: the organiser has sold the stay to their group
+    already, and whoever opens the link has said yes. The route passes private_token, so public_base leaves out
+    everything that leads to the public catalogue. -#}
+{% set sticky_bar = 'none' %}
+{% set crumbs = [(workshop['title'], None)] %}
+{% block title %}{{ workshop['title'] }}{% endblock %}
+{% block content %}
+<div class="g-wrap" style="padding:clamp(1.5rem,4vw,2.5rem) 0 clamp(2.5rem,6vw,4rem)">
+  <p class="g-eyebrow">{% if workshop['organiser_name'] %}Arranged by {{ workshop['organiser_name'] }}{% else %}At the Château de Gudanes{% endif %}</p>
+  <h1 class="g-display">{{ workshop['title'] }}</h1>
+  <p class="g-p">This stay has more than one set of dates. Pick yours to register.</p>
+
+  <div class="g-sittings-grid" style="margin-top:clamp(1.5rem,4vw,2.5rem)">
+    {% for row in session_rows %}
+    {% set s = row.session %}
+    <article class="g-sit{% if row.remaining <= 0 %} g-sit--full{% endif %}" data-sitting="{{ s['id'] }}">
+      {% if row.remaining <= 0 %}
+        <span class="g-sit__flag">Fully booked</span>
+      {% endif %}
+      <div class="g-sit__b">
+        <h2 class="g-sit__when">{{ date_range(s['start_date'], s['end_date']) }}</h2>
+        {% if workshop['price_per_person'] %}
+        <p class="g-sit__rate">
+          <span class="g-fig">€{{ '{:,.0f}'.format(workshop['price_per_person']) }}</span>
+          <span>per person</span>
+        </p>
+        {% endif %}
+        {% if s['balance_due_on'] and workshop['price_per_person'] %}<p class="g-pernight">Balance due by {{ s['balance_due_on']|date_human }}</p>{% endif %}
+        {% if row.remaining > 0 %}
+        <p class="g-sit__meta">{{ row.remaining }} place{{ '' if row.remaining == 1 else 's' }} left</p>
+        <a href="{{ url_for('private_stay', token=private_token, sitting=s['id']) }}" class="g-btn g-btn--solid">Register</a>
+        {% else %}
+        <p class="g-sit__meta">Every place on these dates is taken.</p>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+
+  <p class="g-p" style="margin-top:clamp(1.5rem,4vw,2.5rem)">A question before you register? <a href="{{ url_for('contact_page') }}">Ask us</a>.</p>
+</div>
+{% endblock %}

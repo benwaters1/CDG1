@@ -1,0 +1,21 @@
+{% extends "public_base.html" %}
+{% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{#- A PRIVATE STAY's link with nothing to register on (12 Dec 2026): no dates open, or every place taken. The link
+    was genuine, so it is not a 404; it says so, and gives the way to ask. A wrong or retired link is the 404.
+    The route passes private_token, so public_base leaves out everything that leads to the public catalogue. -#}
+{% set sticky_bar = 'none' %}
+{% set crumbs = [(workshop['title'], None)] %}
+{% block title %}{{ workshop['title'] }}{% endblock %}
+{% block content %}
+<div class="g-wrap g-wrap--narrow" style="padding:clamp(1.5rem,4vw,2.5rem) 0 clamp(2.5rem,6vw,4rem)">
+  <p class="g-eyebrow">{% if workshop['organiser_name'] %}Arranged by {{ workshop['organiser_name'] }}{% else %}At the Château de Gudanes{% endif %}</p>
+  <h1 class="g-display">{{ workshop['title'] }}</h1>
+  {% if all_full %}
+  <p class="g-p" data-closed="full">Every place on this stay is taken, so there is nothing to register on just now.</p>
+  {% else %}
+  <p class="g-p" data-closed="no-dates">No dates are open to register on this stay just now.</p>
+  {% endif %}
+  <p class="g-p">Write to us and we will tell you where things stand.</p>
+  <p style="margin-top:var(--s4)"><a href="{{ url_for('contact_page') }}" class="g-btn g-btn--solid">Ask us</a></p>
+</div>
+{% endblock %}
