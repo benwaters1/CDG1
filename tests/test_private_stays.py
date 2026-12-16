@@ -306,9 +306,11 @@ def run():
             and "Subscribe to our newsletter" not in page)
     s.check("no compare, and no other atelier", "Compare the retreats" not in page
             and f"{TAG} Open Atelier" not in page)
-    register = [h for h in re.findall(r'href="([^"]+)"', page) if "/workshops/register/" in h]
-    s.check("its dates are booked through the form, carrying the key",
-            register and all(f"k={token}" in h for h in register), detail=str(register))
+    # Since 12 Dec 2026 (owner: "it's meant to be a registration link") the link
+    # IS the form for its one sitting -- test_private_link_registers has the rest.
+    s.check("with one date open, the link is the registration form itself, the key riding in it",
+            'id="workshop_register-form"' in page and f'name="k" value="{token}"' in page
+            and "/workshops/register/" not in page, detail=page[:200])
 
     path = f"/workshops/register/{sid}"
     s.check("the form without the key is a 404", anon.get(path).status_code == 404)
@@ -324,8 +326,10 @@ def run():
             and r.headers.get("Referrer-Policy") == "no-referrer")
     s.check("the key rides in the form, so the POST carries it",
             f'name="k" value="{token}"' in form)
-    s.check("the form leads back to the stay, not to the catalogue",
-            f"/p/{token}" in form and "Compare the retreats" not in form
+    # No "Back to" since 12 Dec 2026: with one date open the link is this form,
+    # so there is no stay page behind it to lead back to.
+    s.check("the form leads nowhere in the catalogue, and nowhere back",
+            f"Back to {TITLE}" not in visible_text(form) and "Compare the retreats" not in form
             and not re.search(r'href="(https?://[^/]+)?/workshops(#|"|\?)', form))
     _r, nothing = _register(path, "Stranger")
     s.check("a POST without the key takes no place", nothing is None and _r.status_code == 404,

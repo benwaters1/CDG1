@@ -135,6 +135,30 @@
       Email until you approve its wording on Guest Emails.
     </p>
 
+    {# A PRIVATE STAY's own terms (12 Dec 2026, owner). Its link opens the
+       registration form, and the form showed the public retreats' list --
+       classes, a wine tasting, no transfers -- to a group nobody had agreed
+       that with. Only what is filled in here is shown; none of it, nothing. #}
+    <label class="amenity" style="display:block; margin-top:16px;">
+      <input type="checkbox" name="private_pairs_solo" value="1" {{ 'checked' if workshop and workshop['private_pairs_solo'] }}>
+      Private stay: somebody coming alone shares a room with another guest travelling solo
+    </label>
+    <p class="upload-hint">
+      Ticked, the private stay's form tells a guest coming alone that they share. Unticked, it
+      says nothing about sharing. Public retreats always say it.
+    </p>
+    {% set _terms = private_stay_terms_saved(workshop) if workshop else {} %}
+    <p class="field-label" style="margin-top:16px;">Private stay: what you are booking</p>
+    <p class="upload-hint">
+      Shown on the private stay's registration form, one line for each box filled in. Left
+      empty, the form shows none of it, never the public retreats' list.
+    </p>
+    {% for key, label in PRIVATE_STAY_TERMS %}
+    <label class="field-label" for="workshop_form-terms-{{ key }}">{{ label }}</label>
+    <input id="workshop_form-terms-{{ key }}" type="text" name="terms_{{ key }}" maxlength="500"
+           value="{{ _terms.get(key, '') }}">
+    {% endfor %}
+
     <button type="submit" class="btn-primary">{% if workshop %}Save changes{% else %}Add workshop{% endif %}</button>
   </form>
 </div>

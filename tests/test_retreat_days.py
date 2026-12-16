@@ -180,6 +180,15 @@ def run():
         (f"{TAG} Four Starry French Summer Nights", now, "zzrdprivatekey"))
     conn.execute("INSERT INTO workshop_sessions (workshop_id, start_date, end_date, capacity, created_at) "
                  "VALUES (?, '2027-06-18', '2027-06-22', 10, ?)", (cur.lastrowid, now))
+    # Its days are read on a public twin since 12 Dec 2026: the private stay's link opens its registration form,
+    # with no day-by-day, and these are the only dates here that hold 21 June.
+    cur = conn.execute(
+        "INSERT INTO workshops (title, description, price_per_person, active, created_at, "
+        "transfers_included, excursions_included) VALUES (?, '', 3000, 1, ?, 1, 1)",
+        (f"{TAG} Four Starry French Summer Nights, in public", now))
+    midsummer_id = cur.lastrowid
+    conn.execute("INSERT INTO workshop_sessions (workshop_id, start_date, end_date, capacity, created_at) "
+                 "VALUES (?, '2027-06-18', '2027-06-22', 10, ?)", (midsummer_id, now))
     # A three-night retreat set in January: every plan but Noël's is a summer plan, so this one must not get one.
     # Found 9 Nov: another suite's January sitting of The Long Weekender drew the pool, the terrace and yoga.
     cur = conn.execute("INSERT INTO workshops (title, description, price_per_person, active, created_at, nights_label) "
@@ -200,10 +209,13 @@ def run():
              if not w["title"].startswith(TAG)]
     pages = [(w["title"], m.retreat_path(w["id"]), sittings, m.retreat_week(w, sittings)["nights"])
              for w, sittings in offer]
-    private = conn.execute("SELECT * FROM workshops WHERE title LIKE ?", (f"{TAG} Four%",)).fetchone()
-    private_sittings = m.public_sittings(conn, private["id"], today)
-    pages.append((private["title"], "/p/zzrdprivatekey", private_sittings,
-                  m.retreat_week(private, private_sittings)["nights"]))
+    # The private stay is not read here any more: since 12 Dec 2026 its link
+    # opens the registration form, which has no day-by-day plan (owner: "get
+    # rid of the marketing page"). Its four nights are read on the public twin.
+    midsummer = conn.execute("SELECT * FROM workshops WHERE id = ?", (midsummer_id,)).fetchone()
+    midsummer_sittings = m.public_sittings(conn, midsummer_id, today)
+    pages.append((midsummer["title"], m.retreat_path(midsummer_id), midsummer_sittings,
+                  m.retreat_week(midsummer, midsummer_sittings)["nights"]))
     conn.close()
     s.check("there are retreats on offer to read", len(offer) >= 3, detail=f"{len(offer)} on offer")
 
@@ -356,8 +368,11 @@ def run():
         week = para.lower().startswith("a week")
         s.check(f"{t}: it says 'a week' only if it is one", week == (nights.startswith("7")), detail=para[:60])
     private_page = _say(c.get("/p/zzrdprivatekey").get_data(as_text=True))
-    s.check("the private stay's own page does not call four nights a week", "A week of" not in private_page,
+    s.check("the private stay's link does not call four nights a week", "A week of" not in private_page,
             detail=private_page[private_page.find("A week"):][:80])
+    s.check("and draws no day-by-day plan: it opens the registration form",
+            journey(c.get("/p/zzrdprivatekey").get_data(as_text=True))[0] == []
+            and "Pay &amp; register" in c.get("/p/zzrdprivatekey").get_data(as_text=True))
 
     s.section("Cooking in the Cuisine: time in the kitchen every full day (owner, 25 Nov)")
     # "add in more cooking classes, remove market with the chef ... it's on Sundays? ... there's hardly any cooking

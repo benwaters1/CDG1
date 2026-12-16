@@ -1,4 +1,4 @@
-"""The house has Bruce, a French bulldog, and four cats, and says so.
+"""The house has Bruce, a French bulldog, and says so.
 
 Which means it has to say the other half too. Somebody with an animal allergy
 reading a warm paragraph about Bruce going where he likes needs the sentence
@@ -23,7 +23,10 @@ m = _harness.m
 #
 # THIS MOVES WITH THE FACTS, and the day it did not is the reason it says so.
 # The owner confirmed Bruce and four cats -- not two dogs and six cats -- and
-# the copy was corrected. Left reading "six cats|two dogs", this would have
+# the copy was corrected. Since 12 Dec 2026 the site names no cats at all (the
+# owner's standing rule); the pattern still looks for them, so a page that
+# brings them back without the allergy note is still caught here, and
+# test_private_link_registers fails on the word itself. Left reading "six cats|two dogs", this would have
 # stopped seeing every page that mentions the cats without naming Bruce, and
 # the pairing check below would have gone on passing because it had stopped
 # looking. Any mention of the cats or the dog counts, whatever the number.
@@ -68,7 +71,7 @@ def run():
 
     silent = [p for p in naming if not NOTE.search(rendered[p])]
     s.check("and no page names them without the allergy note", not silent,
-            detail="; ".join(silent) + " — somebody who reacts to cats is "
+            detail="; ".join(silent) + " — somebody with an animal allergy is "
                    "reading the charming half and booking on it")
 
     s.section("It reaches the pages somebody commits on")

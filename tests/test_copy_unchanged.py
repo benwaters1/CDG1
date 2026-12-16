@@ -307,7 +307,11 @@ m = _harness.m
 # listing of the rooms with the minimum price available"). The menu's booking box gained Guests, so against
 # e434e88 every public page differed there and nowhere else, and the room pages' "More than one room?" now
 # points to the whole-party search. Was: "e434e88"
-COPY_BASE = "d126d52"
+# 16 Dec 2026: moved to 0aa4da8, private stays' links opening their registration form, which also took the cats
+# off the site (owner: no cats, the standing rule): "Bruce, our French bulldog, lives here". Against d126d52 that
+# listed /book, /book/1 to /book/5, /workshops, /story, /facilities, /gallery and /contact, each at the Bruce line,
+# and nothing else. Was: "d126d52"
+COPY_BASE = "0aa4da8"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
