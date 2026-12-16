@@ -31831,7 +31831,11 @@ def retreat_place_receipt(r, sittings, *, ahead, shopping, shop_guess, places):
     counts. `places` is the owner's for this receipt, or None."""
     euros = retreat_euros(r)
     if euros is None:
-        return {"euros": None, "kind": "no_euros", "words": "", "lines": []}
+        # Paid in another currency, no bank line yet. Its category still says
+        # whether it was shopping at all: only shopping waits for the euros.
+        _, kind, words = retreat_shopping_in(r, 0.0, shopping, shop_guess)
+        return {"euros": None, "kind": kind if kind in ("other", "unsorted") else "no_euros",
+                "words": words, "lines": []}
     if places:
         given = sum(p["amount"] for p in places)
         # Shares of a total the owner later corrected keep their proportions.
@@ -31909,9 +31913,11 @@ def retreat_spending(conn, start, end):
                 unsorted.append(base)
             continue
         if placed["kind"] == "other":
-            if in_window:
+            # Counted only with its euros, so the note's sum is the sum of
+            # what it counts.
+            if in_window and placed["euros"] is not None:
                 left_out["n"] += 1
-                left_out["amount"] += placed["euros"] or 0
+                left_out["amount"] += placed["euros"]
             continue
         sharing = len(placed["lines"])
         for session_id, amount, how in placed["lines"]:

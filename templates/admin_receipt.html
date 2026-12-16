@@ -297,8 +297,10 @@
     {% if retreat %}
     <div class="detail-card" id="retreat">
       <h2 class="section-heading">Which retreat it was for</h2>
-      {% if retreat.kind == 'no_euros' %}
-      <p class="upload-hint">Paid in {{ snap.currency }}: it is placed once its bank line says what it came to in euros.</p>
+      {% if retreat.euros is none %}
+      <p class="upload-hint">{% if retreat.kind == 'other' %}Not shopping{% if retreat.words %} ({{ retreat.words }}){% endif %}, so it is on no retreat.
+        {% elif retreat.kind == 'unsorted' %}No category yet, so it is on no retreat until it has one.
+        {% endif %}Paid in {{ snap.currency }}: it can be placed once its bank line says what it came to in euros.</p>
       {% else %}
       {% if retreat.lines %}
       <ul class="rc-retreat">

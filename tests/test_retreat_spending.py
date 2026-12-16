@@ -136,6 +136,9 @@ def run():
     r["slip"] = make_receipt(conn, "slip", "2031-03-11", 100.0, vendor="Zz Super U", kind="card_slip")
     r["called_off"] = make_receipt(conn, "calledoff", "2031-03-31", 70.0, category=CAT_GOODS)
     r["aud"] = make_receipt(conn, "aud", "2031-03-11", 150.0, currency="AUD", category=CAT_GOODS)
+    # A software bill in dollars: its category already says it is not shopping.
+    r["aud_bill"] = make_receipt(conn, "audbill", "2031-03-11", 86.0, currency="AUD",
+                                 category=CAT_REPAIRS)
     r["credit"] = make_receipt(conn, "credit", "2031-03-11", 20.0, vendor="Zz Super U",
                                category=CAT_GOODS, credit=True)
     # Read off a faded receipt: the right shape, and no day at all.
@@ -186,6 +189,12 @@ def run():
             unsorted.get(r["unsorted"], {}).get("kind") == "unsorted")
     s.check("one paid in another currency with no bank line yet is listed, not guessed at",
             unsorted.get(r["aud"], {}).get("kind") == "no_euros")
+    bill_page = oc.get(f"/admin/receipts/{r['aud_bill']}")
+    s.check("one in another currency whose category is not shopping is not waiting on its euros",
+            r["aud_bill"] not in unsorted and r["aud_bill"] not in every
+            and bill_page.status_code == 200
+            and "Not shopping" in bill_page.get_data(as_text=True),
+            detail=str(unsorted.get(r["aud_bill"])))
     s.check("a receipt set aside counts nowhere", r["aside"] not in every and r["aside"] not in unsorted)
     s.check("a card slip beside the receipt it paid is left out, and said to be",
             r["slip"] not in every and data["slips_left"] == 1)
