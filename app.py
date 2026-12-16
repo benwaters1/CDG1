@@ -9768,6 +9768,25 @@ def init_db():
         ("receipt_mail_seen_by_internet_id",
          "CREATE INDEX IF NOT EXISTS idx_receipt_mail_seen_internet "
          "ON receipt_mail_seen(internet_id)"),
+        # What each retreat spent (owner, 15 Dec 2026: "clearly shows amounts
+        # spent per workshop / some is prebuying, some is general"). Where the
+        # owner has put a receipt, or a share of it: a sitting, or none for
+        # the house's general spending. A receipt with no rows here is placed
+        # by its date (retreat_spending). And the budget a sitting's shopping
+        # is held against.
+        ("receipt_retreat_places_table",
+         """CREATE TABLE IF NOT EXISTS receipt_retreat_places (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                snap_id INTEGER NOT NULL REFERENCES receipt_snaps(id) ON DELETE CASCADE,
+                session_id INTEGER REFERENCES workshop_sessions(id) ON DELETE SET NULL,
+                amount REAL NOT NULL,
+                set_at TEXT NOT NULL,
+                set_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL)"""),
+        ("receipt_retreat_places_by_snap",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_retreat_places_snap "
+         "ON receipt_retreat_places(snap_id)"),
+        ("workshop_sessions_shopping_budget",
+         "ALTER TABLE workshop_sessions ADD COLUMN shopping_budget REAL"),
         # Each supplier's account in the chart, as Pennylane's own books have
         # it -- the accountant's choice, read back, never a guess of ours.
         ("receipt_supplier_accounts_table",
@@ -11528,6 +11547,8 @@ NAV_AREAS = {
         "management_seasonality", "export_seasonality_csv",
         "management_room_league", "export_room_league_csv",
         "management_workshop_margins", "export_workshop_margins_csv",
+        "management_retreat_spending", "export_retreat_spending_csv",
+        "save_retreat_budget", "save_retreat_shopping_settings",
         "management_breakage_recovery", "export_breakage_recovery_csv",
         "management_pace", "export_pace_csv",
         "management_supplier_prices", "export_supplier_prices_csv",
@@ -11807,7 +11828,8 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipts_mail_again",
                  "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget",
                  "admin_receipt_category", "admin_receipt_category_note",
-                 "admin_receipt_category_split", "admin_receipt_join")
+                 "admin_receipt_category_split", "admin_receipt_join",
+                 "admin_receipt_retreat")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
@@ -31543,6 +31565,9 @@ def workshop_margins(conn, start=None, end=None):
             ORDER BY workshop_sessions.start_date""",
         (start.isoformat(), end.isoformat())).fetchall()
 
+    # What the receipts say each sitting's shopping came to (15 Dec 2026),
+    # placed as the retreat spending page places it.
+    shopping = retreat_spending(conn, start, end)["by_session"]
     out = []
     for sess in sessions:
         booked = conn.execute(
@@ -31566,14 +31591,19 @@ def workshop_margins(conn, start=None, end=None):
             (heads, sess["workshop_id"])).fetchone()
         cost = round(float(materials["cost"] or 0), 2)
         revenue = round(float(booked["revenue"] or 0), 2)
+        bought = round(float(shopping.get(sess["id"], 0.0)), 2)
         out.append({
             "session_id": sess["id"], "title": sess["title"],
             "start": sess["start_date"], "end": sess["end_date"],
             "capacity": sess["capacity"], "heads": heads,
             "bookings": booked["bookings"],
-            "revenue": revenue, "materials": cost,
-            "margin": round(revenue - cost, 2),
-            "per_head": round((revenue - cost) / heads, 2) if heads else None,
+            "revenue": revenue, "materials": cost, "shopping": bought,
+            # Materials come from stock and shopping from receipts: where a
+            # sitting has both, a thing bought for it and also recorded as
+            # its material is in twice, and the page says so.
+            "both": bool(cost and bought),
+            "margin": round(revenue - cost - bought, 2),
+            "per_head": round((revenue - cost - bought) / heads, 2) if heads else None,
             # A material with no cost recorded makes the margin look better
             # than it is, so the page says so rather than quietly rounding it.
             "uncosted": materials["uncosted"] or 0,
@@ -31584,12 +31614,382 @@ def workshop_margins(conn, start=None, end=None):
         "start": start, "end": end, "rows": out,
         "revenue": round(sum(r["revenue"] for r in out), 2),
         "materials": round(sum(r["materials"] for r in out), 2),
+        "shopping": round(sum(r["shopping"] for r in out), 2),
         "margin": round(sum(r["margin"] for r in out), 2),
         "uncosted_sessions": sum(1 for r in out if r["uncosted"]),
+        "both_sessions": sum(1 for r in out if r["both"]),
         "csv": [{"session": r["title"], "start": r["start"], "heads": r["heads"],
                  "revenue": r["revenue"], "materials": r["materials"],
-                 "margin": r["margin"]} for r in out],
+                 "shopping": r["shopping"], "margin": r["margin"]} for r in out],
     }
+
+
+# ---------------------------------------------------------------------------
+# What each retreat spent (owner, 15 Dec 2026)
+# ---------------------------------------------------------------------------
+# "alot of the shopping during workshops is a big amount ... clearly shows
+# amounts spent per workshop / some is prebuying, some is general, you have
+# the workshop dates so you should be able to build something that can
+# apportion costs." The receipts say what was bought and on which day; the
+# sittings say when each retreat ran and for how many. So a receipt of a
+# shopping kind is placed by its date:
+#   - dated while a sitting runs, first day to last, it is that sitting's;
+#   - else dated in the days before one starts, it was bought ahead for it;
+#   - else it is the house's general shopping.
+# Sittings that qualify together share it by their guests. A sitting nobody
+# booked did not run and takes nothing. The owner can put any receipt, or
+# shares of it, anywhere -- a receipt of another kind onto a retreat too --
+# and what they say is never second-guessed by the dates.
+
+RETREAT_SHOPPING_WORDS = ("marchandise", "merchandise", "fournitures hôtellerie",
+                          "hospitality supplies", "repas", "meals", "aliment", "food",
+                          "boisson", "drink")
+
+RETREAT_HOW_WORDS = {"during": "During it", "ahead": "Bought ahead",
+                     "yours": "Put here by you", "general": "General"}
+
+
+def retreat_shopping_categories(conn):
+    """The categories whose spending is shopping for a retreat: {id: label}.
+    The owner's ticks, or until they tick any, those named for goods,
+    supplies or meals."""
+    cats = conn.execute(
+        "SELECT id, label FROM pennylane_categories WHERE gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in' ORDER BY label").fetchall()
+    chosen = receipt_setting(conn, "receipts_retreat_categories").strip()
+    if chosen == "none":
+        return {}
+    if chosen:
+        ids = {x.strip() for x in chosen.split(",") if x.strip()}
+        return {c["id"]: c["label"] for c in cats if c["id"] in ids}
+    return {c["id"]: c["label"] for c in cats
+            if any(w in c["label"].casefold() for w in RETREAT_SHOPPING_WORDS)}
+
+
+def retreat_ahead_days(conn):
+    """How many days before a sitting its shopping starts."""
+    return _receipt_int_setting(conn, "receipts_retreat_ahead_days", 0, 30)
+
+
+def retreat_sittings(conn, since, until):
+    """The live sittings running on any day from `since` to `until` (ISO
+    dates), each with its guests, what it took, and its shopping budget."""
+    rows = conn.execute(
+        f"""SELECT workshop_sessions.id, workshop_sessions.start_date,
+                   workshop_sessions.end_date, workshop_sessions.capacity,
+                   workshop_sessions.shopping_budget, workshops.title,
+                   COALESCE((SELECT SUM(b.party_size) FROM workshop_bookings b
+                              WHERE b.session_id = workshop_sessions.id
+                                AND b.status = 'confirmed'), 0) AS heads,
+                   COALESCE((SELECT SUM(b.total_price) FROM workshop_bookings b
+                              WHERE b.session_id = workshop_sessions.id
+                                AND b.status = 'confirmed'), 0) AS revenue
+              FROM workshop_sessions
+              JOIN workshops ON workshops.id = workshop_sessions.workshop_id
+             WHERE {SESSION_IS_LIVE}
+               AND MAX(workshop_sessions.end_date, workshop_sessions.start_date) >= ?
+               AND workshop_sessions.start_date <= ?
+             ORDER BY workshop_sessions.start_date, workshop_sessions.id""",
+        (since, until)).fetchall()
+    out = []
+    for r in rows:
+        s = dict(r)
+        s["end_date"] = max(s["end_date"] or s["start_date"], s["start_date"])
+        s["heads"] = int(s["heads"] or 0)
+        s["revenue"] = round(float(s["revenue"] or 0), 2)
+        out.append(s)
+    return out
+
+
+# The receipts that are purchases of the house's own, each once: not set
+# aside, not the photograph a split was made from, not a piece of a long
+# receipt (the joined one counts), not a card slip kept with its receipt,
+# not a bill the house issued, and read far enough to have a day and a total.
+RETREAT_RECEIPTS_SQL = """
+    SELECT s.id, s.vendor, s.spent_on, s.total, s.currency, s.credit_note,
+           s.pl_category_id, s.pl_category_label, s.pl_category_split,
+           s.read_json, s.description, t.amount AS bank_amount
+      FROM receipt_snaps s
+      LEFT JOIN pennylane_transactions t ON t.id = s.bank_txn_id
+     WHERE s.set_aside_at IS NULL AND s.split_count IS NULL
+       AND s.joined_into IS NULL AND s.slip_of IS NULL
+       AND COALESCE(s.issued_by_house, 0) = 0
+       AND s.total IS NOT NULL AND s.spent_on IS NOT NULL"""
+
+
+def retreat_euros(r):
+    """What a receipt cost in euros, VAT included as paid -- negative for a
+    credit note -- or None when it was paid in another currency and no bank
+    line yet says what it came to."""
+    cur = (r["currency"] or "EUR").upper()
+    if cur == "EUR":
+        amount = abs(float(r["total"]))
+    elif r["bank_amount"] is not None:
+        amount = abs(float(r["bank_amount"]))
+    else:
+        return None
+    return round(-amount if r["credit_note"] else amount, 2)
+
+
+def retreat_shop_categories(conn):
+    """The category each shop was last given, by receipt_vendor_key: what a
+    receipt with none yet is taken to be until it has its own."""
+    out = {}
+    for r in conn.execute(
+            "SELECT vendor, pl_category_id FROM receipt_snaps "
+            "WHERE pl_category_id IS NOT NULL AND vendor IS NOT NULL "
+            "AND set_aside_at IS NULL "
+            "ORDER BY COALESCE(pl_categorised_at, ''), id").fetchall():
+        key = receipt_vendor_key(r["vendor"])
+        if key:
+            out[key] = r["pl_category_id"]
+    return out
+
+
+def retreat_shopping_in(r, euros, shopping, shop_guess):
+    """How much of a receipt is shopping, by its category: (amount, kind,
+    words). kind is 'category', 'split' (some parts of a split), 'guessed'
+    (no category of its own yet: its shop's last one), 'other' (none of it
+    is shopping) or 'unsorted' (no category, and its shop has never had one)."""
+    parts = receipt_split_of(r)
+    if parts:
+        whole = sum(float(p.get("amount") or 0) for p in parts) or 1.0
+        mine = [p for p in parts if str(p.get("id")) in shopping]
+        if not mine:
+            return 0.0, "other", ""
+        amount = round(euros * sum(float(p.get("amount") or 0) for p in mine) / whole, 2)
+        words = ", ".join(shopping[str(p["id"])] for p in mine)
+        return amount, ("category" if len(mine) == len(parts) else "split"), words
+    if r["pl_category_id"]:
+        cid = str(r["pl_category_id"])
+        if cid in shopping:
+            return euros, "category", shopping[cid]
+        return 0.0, "other", r["pl_category_label"] or ""
+    guess = shop_guess.get(receipt_vendor_key(r["vendor"]))
+    if guess is None:
+        return 0.0, "unsorted", ""
+    if str(guess) in shopping:
+        return euros, "guessed", shopping[str(guess)]
+    return 0.0, "other", ""
+
+
+def retreat_by_date(day, sittings, ahead):
+    """Where a purchase made on `day` goes by its date alone: ([(sitting,
+    weight)], how), how being 'during', 'ahead' or 'general'."""
+    found = [s for s in sittings
+             if s["heads"] > 0 and s["start_date"] <= day <= s["end_date"]]
+    how = "during"
+    if not found and ahead:
+        until = _iso_plus_days(day, ahead)
+        found = [s for s in sittings
+                 if s["heads"] > 0 and day < s["start_date"] <= until]
+        how = "ahead"
+    if not found:
+        return [], "general"
+    return [(s, s["heads"]) for s in found], how
+
+
+def retreat_shares(amount, weights):
+    """`amount` shared by `weights`, to the cent, adding up to it exactly."""
+    whole = sum(weights)
+    if len(weights) == 1 or not whole:
+        weights, whole = [1] * len(weights), len(weights)
+    out = [round(amount * w / whole, 2) for w in weights[:-1]]
+    out.append(round(amount - sum(out), 2))
+    return out
+
+
+def retreat_owner_places(conn, snap_ids=None, session_ids=None):
+    """The owner's placings: {snap_id: [{session_id, amount, set_at, set_by}]}."""
+    sql = """SELECT receipt_retreat_places.snap_id, receipt_retreat_places.session_id,
+                    receipt_retreat_places.amount, receipt_retreat_places.set_at,
+                    users.name AS set_by
+               FROM receipt_retreat_places
+               LEFT JOIN users ON users.id = receipt_retreat_places.set_by_user_id"""
+    args, where = [], []
+    if snap_ids is not None:
+        where.append(f"snap_id IN ({','.join('?' * len(snap_ids)) or 'NULL'})")
+        args += list(snap_ids)
+    if session_ids is not None:
+        where.append(f"snap_id IN (SELECT snap_id FROM receipt_retreat_places "
+                     f"WHERE session_id IN ({','.join('?' * len(session_ids)) or 'NULL'}))")
+        args += list(session_ids)
+    if where:
+        sql += " WHERE " + " OR ".join(where)
+    out = {}
+    for r in conn.execute(sql + " ORDER BY receipt_retreat_places.id", args).fetchall():
+        out.setdefault(r["snap_id"], []).append(
+            {"session_id": r["session_id"], "amount": float(r["amount"]),
+             "set_at": r["set_at"], "set_by": r["set_by"]})
+    return out
+
+
+def retreat_place_receipt(r, sittings, *, ahead, shopping, shop_guess, places):
+    """One receipt's place: {"euros", "kind", "words", "lines": [(sitting id
+    or None for general, amount, how)]} -- the lines adding up to what of it
+    counts. `places` is the owner's for this receipt, or None."""
+    euros = retreat_euros(r)
+    if euros is None:
+        return {"euros": None, "kind": "no_euros", "words": "", "lines": []}
+    if places:
+        given = sum(p["amount"] for p in places)
+        # Shares of a total the owner later corrected keep their proportions.
+        amounts = ([p["amount"] for p in places] if abs(given - euros) < 0.005
+                   else retreat_shares(euros, [p["amount"] for p in places]))
+        return {"euros": euros, "kind": "yours", "words": "",
+                "lines": [(p["session_id"], a, "yours") for p, a in zip(places, amounts)]}
+    amount, kind, words = retreat_shopping_in(r, euros, shopping, shop_guess)
+    if kind in ("other", "unsorted") or not amount:
+        return {"euros": euros, "kind": kind, "words": words, "lines": []}
+    found, how = retreat_by_date(r["spent_on"], sittings, ahead)
+    if not found:
+        return {"euros": euros, "kind": kind, "words": words,
+                "lines": [(None, amount, "general")]}
+    shares = retreat_shares(amount, [w for _, w in found])
+    return {"euros": euros, "kind": kind, "words": words,
+            "lines": [(s["id"], a, how) for (s, _), a in zip(found, shares)]}
+
+
+def retreat_spending(conn, start, end):
+    """What each retreat's shopping came to, from the receipts.
+
+    The sittings starting from `start` to `end` (dates), each with the
+    receipts placed on it -- bought ahead, during, or put there by the owner
+    -- and beside them the house's general shopping dated in the same window,
+    and what cannot be placed yet. Euros, VAT included, as paid. Every figure
+    is the sum of the lines under it.
+    """
+    ahead = retreat_ahead_days(conn)
+    shopping = retreat_shopping_categories(conn)
+    shop_guess = retreat_shop_categories(conn)
+    start_iso, end_iso = start.isoformat(), end.isoformat()
+    shown = [s for s in retreat_sittings(conn, start_iso, end_iso)
+             if start_iso <= s["start_date"] <= end_iso]
+    shown_ids = [s["id"] for s in shown]
+    lo = (start - timedelta(days=ahead)).isoformat()
+    hi = max([end_iso] + [s["end_date"] for s in shown])
+    # Every sitting a purchase in lo..hi could belong to, shown or not: one
+    # just outside the window still takes what was bought for it.
+    sittings = retreat_sittings(conn, lo, _iso_plus_days(hi, ahead))
+    receipts = {r["id"]: r for r in conn.execute(
+        RETREAT_RECEIPTS_SQL + " AND s.spent_on >= ? AND s.spent_on <= ? "
+        "ORDER BY s.spent_on, s.id", (lo, hi)).fetchall()}
+    places = retreat_owner_places(conn, snap_ids=list(receipts), session_ids=shown_ids)
+    missing = [i for i in places if i not in receipts]
+    if missing:
+        receipts.update({r["id"]: r for r in conn.execute(
+            RETREAT_RECEIPTS_SQL + f" AND s.id IN ({','.join('?' * len(missing))})",
+            missing).fetchall()})
+    # A card slip and the receipt it paid, both kept by mistake, are one
+    # purchase: the slip is left out wherever a receipt of the same day and
+    # total is counted.
+    paid = {(r["spent_on"], round(abs(float(r["total"])), 2))
+            for r in receipts.values() if not receipt_is_slip(r)}
+    by_id = {s["id"]: dict(s, lines=[], ahead=0.0, during=0.0, yours=0.0)
+             for s in shown}
+    general, unsorted = [], []
+    left_out = {"n": 0, "amount": 0.0}
+    slips_left = 0
+    for r in sorted(receipts.values(), key=lambda x: (x["spent_on"], x["id"])):
+        if (receipt_is_slip(r) and r["id"] not in places
+                and (r["spent_on"], round(abs(float(r["total"])), 2)) in paid):
+            slips_left += 1
+            continue
+        placed = retreat_place_receipt(r, sittings, ahead=ahead, shopping=shopping,
+                                       shop_guess=shop_guess, places=places.get(r["id"]))
+        in_window = start_iso <= r["spent_on"] <= end_iso
+        base = {"snap_id": r["id"], "day": r["spent_on"], "vendor": r["vendor"] or "",
+                "euros": placed["euros"], "kind": placed["kind"], "words": placed["words"],
+                "currency": (r["currency"] or "EUR").upper(), "total": r["total"]}
+        if placed["kind"] in ("unsorted", "no_euros"):
+            if in_window:
+                unsorted.append(base)
+            continue
+        if placed["kind"] == "other":
+            if in_window:
+                left_out["n"] += 1
+                left_out["amount"] += placed["euros"] or 0
+            continue
+        sharing = len(placed["lines"])
+        for session_id, amount, how in placed["lines"]:
+            line = dict(base, amount=amount, how=how, how_words=RETREAT_HOW_WORDS[how],
+                        shared=sharing > 1)
+            if session_id is None:
+                if in_window:
+                    general.append(line)
+            elif session_id in by_id:
+                s = by_id[session_id]
+                s["lines"].append(line)
+                s[how] = round(s[how] + amount, 2)
+    rows = []
+    for s in shown:
+        s = by_id[s["id"]]
+        spent = round(sum(line["amount"] for line in s["lines"]), 2)
+        budget = s["shopping_budget"]
+        s.update({
+            "spent": spent,
+            "per_head": round(spent / s["heads"], 2) if s["heads"] else None,
+            "left": round(s["revenue"] - spent, 2),
+            "budget": round(float(budget), 2) if budget is not None else None,
+            "against": round(float(budget) - spent, 2) if budget is not None else None,
+            "budget_per_head": (round(float(budget) / s["heads"], 2)
+                                if budget is not None and s["heads"] else None),
+        })
+        s["over"] = s["against"] is not None and s["against"] < 0
+        rows.append(s)
+    total = lambda lines: round(sum(x["amount"] for x in lines), 2)
+    return {
+        "start": start, "end": end, "ahead_days": ahead, "rows": rows,
+        "shopping": shopping,
+        "spent": round(sum(s["spent"] for s in rows), 2),
+        "ahead": round(sum(s["ahead"] for s in rows), 2),
+        "during": round(sum(s["during"] for s in rows), 2),
+        "yours": round(sum(s["yours"] for s in rows), 2),
+        "revenue": round(sum(s["revenue"] for s in rows), 2),
+        "general": general, "general_total": total(general),
+        "unsorted": unsorted,
+        "unsorted_total": round(sum(x["euros"] or 0 for x in unsorted), 2),
+        "left_out": {"n": left_out["n"], "amount": round(left_out["amount"], 2)},
+        "slips_left": slips_left,
+        "by_session": {s["id"]: s["spent"] for s in rows},
+    }
+
+
+def retreat_receipt_place(conn, row):
+    """Where one receipt's shopping goes, for its own page: the owner's
+    placing or the house's by date, each line said in words, and the
+    sittings it could be put on."""
+    ahead = retreat_ahead_days(conn)
+    day = row["spent_on"]
+    r = conn.execute(RETREAT_RECEIPTS_SQL + " AND s.id = ?", (row["id"],)).fetchone()
+    if r is None or not day:
+        return None
+    places = retreat_owner_places(conn, snap_ids=[row["id"]]).get(row["id"])
+    sittings = retreat_sittings(conn, day, _iso_plus_days(day, ahead))
+    placed = retreat_place_receipt(r, sittings, ahead=ahead,
+                                   shopping=retreat_shopping_categories(conn),
+                                   shop_guess=retreat_shop_categories(conn), places=places)
+    near = retreat_sittings(conn, _iso_plus_days(day, -90), _iso_plus_days(day, 90))
+    named = {s["id"]: s for s in near}
+    wanted = [i for i, _, _ in placed["lines"] if i is not None and i not in named]
+    if wanted:
+        for s in conn.execute(
+                f"""SELECT workshop_sessions.id, workshop_sessions.start_date,
+                           workshop_sessions.end_date, workshops.title, 0 AS heads
+                      FROM workshop_sessions
+                      JOIN workshops ON workshops.id = workshop_sessions.workshop_id
+                     WHERE workshop_sessions.id IN ({','.join('?' * len(wanted))})""",
+                wanted).fetchall():
+            named[s["id"]] = dict(s)
+    lines = [{"session_id": i, "amount": a, "how": how, "how_words": RETREAT_HOW_WORDS[how],
+              "title": named[i]["title"] if i in named else ("General" if i is None else "A sitting since deleted"),
+              "start": named[i]["start_date"] if i in named else None}
+             for i, a, how in placed["lines"]]
+    return {"euros": placed["euros"], "kind": placed["kind"], "words": placed["words"],
+            "lines": lines, "yours": bool(places), "ahead_days": ahead,
+            "set_by": places[0]["set_by"] if places else None,
+            "set_at": places[0]["set_at"] if places else None,
+            "choices": sorted(named.values(), key=lambda s: s["start_date"])}
 
 
 def retention_status(conn, today=None):
@@ -43772,6 +44172,23 @@ def owner_home_warnings(conn, today):
             add("warn", f"“{r['subject']}”, set for later, did not reach everybody",
                 r["result"] or "", 1, page[0], **page[1])
 
+    # A RETREAT'S SHOPPING OVER ITS BUDGET (15 Dec 2026): a sitting running,
+    # starting within the fortnight or over within it, whose receipts come to
+    # more than the budget the owner set. It closes itself: the budget raised
+    # or a receipt moved off, and it is gone. No budget, no warning.
+    try:
+        spend = retreat_spending(conn, today - timedelta(days=90), horizon)
+    except sqlite3.Error:
+        spend = {"rows": []}
+    since = (today - timedelta(days=14)).isoformat()
+    for s in spend["rows"]:
+        if s["over"] and s["end_date"] >= since:
+            add("warn", f"{s['title']}: shopping over its budget",
+                f"{money(s['spent'])} of receipts against a budget of {money(s['budget'])}, "
+                f"{money(-s['against'])} over. Each receipt is listed under it.",
+                1, "management_retreat_spending",
+                **{"from": s["start_date"], "to": s["start_date"]})
+
     # THE POLICE REGISTER, for guests already here: nobody recorded for some
     # of a party, or a foreign guest's fiche not yet signed (R. 814-1 wants it
     # signed on arrival). It closes itself: a fiche filled in or signed takes
@@ -51273,6 +51690,9 @@ PALETTE_PAGES = [
      "room league revpar occupancy adr best worst room performance"),
     ("Atelier margins", "management_workshop_margins",
      "workshop atelier margin materials cost profit session"),
+    ("What each retreat spent", "management_retreat_spending",
+     "retreat workshop atelier shopping spent spending receipts budget per guest "
+     "bought ahead groceries food apportion"),
     ("Deposits held", "management_deposits_held",
      "deposit damage held return refund owed guest money outstanding"),
     ("Breakage recovery", "management_breakage_recovery",
@@ -99369,6 +99789,8 @@ SETTINGS_PLACES = [
     ]),
     ("Events and ateliers", "calendar", [
         ("admin_events", "Events", "The kinds of event the house takes, and their terms"),
+        ("management_retreat_spending", "Retreat shopping",
+         "What counts as shopping for a retreat, how far ahead it starts, and each one's budget"),
     ]),
     ("Money", "financial", [
         ("admin_tax", "Tax", "VAT rates and the tourist tax"),
@@ -101424,8 +101846,136 @@ def export_workshop_margins_csv():
     start, end = _window_from_request()
     data = workshop_margins(conn, start, end)
     conn.close()
-    return csv_response(["session", "start", "heads", "revenue", "materials", "margin"],
-                        data["csv"], "workshop-margins.csv")
+    return csv_response(["session", "start", "heads", "revenue", "materials", "shopping",
+                         "margin"], data["csv"], "workshop-margins.csv")
+
+
+def _retreat_window():
+    """?from=&to= for the retreat spending page. By default the sittings of
+    the last year and the month ahead, so what is bought ahead for the next
+    one is in view."""
+    today = house_today()
+    end = parse_date(request.values.get("to", "")) or (today + timedelta(days=31))
+    start = parse_date(request.values.get("from", "")) or (today - timedelta(days=365))
+    if start > end:
+        start, end = end, start
+    return start, end
+
+
+def _retreat_spending_back(anchor=None):
+    start, end = _retreat_window()
+    return redirect(url_for("management_retreat_spending", **{
+        "from": start.isoformat(), "to": end.isoformat()}) + (f"#{anchor}" if anchor else ""))
+
+
+def _expense_categories(conn):
+    return conn.execute(
+        "SELECT id, label FROM pennylane_categories WHERE gone_at IS NULL "
+        "AND COALESCE(direction, 'cash_out') != 'cash_in' ORDER BY label").fetchall()
+
+
+@app.route("/management/retreat-spending")
+@owner_required
+def management_retreat_spending():
+    """What each retreat spent on shopping, from the receipts, against its budget.
+
+    A receipt of a shopping kind is placed by its date: during a sitting it is
+    that sitting's, in the days before one it was bought ahead for it, and
+    otherwise it is the house's general shopping. Any receipt, or a share of
+    it, can be moved by hand, and a moved one stays where it was put.
+    """
+    conn = get_db()
+    start, end = _retreat_window()
+    data = retreat_spending(conn, start, end)
+    categories = [{"id": c["id"], "label": c["label"], "on": c["id"] in data["shopping"]}
+                  for c in _expense_categories(conn)]
+    chosen = (conn.execute("SELECT value FROM app_settings WHERE key = ?",
+                           ("receipts_retreat_categories",)).fetchone() or {"value": ""})["value"]
+    conn.close()
+    return render_template("management_retreat_spending.html", data=data,
+                           categories=categories, ticked=bool((chosen or "").strip()))
+
+
+@app.route("/management/retreat-spending.csv")
+@owner_required
+def export_retreat_spending_csv():
+    conn = get_db()
+    start, end = _retreat_window()
+    data = retreat_spending(conn, start, end)
+    conn.close()
+    out = []
+    for s in data["rows"]:
+        for line in s["lines"]:
+            out.append({"retreat": s["title"], "starts": s["start_date"], "receipt": line["snap_id"],
+                        "date": line["day"], "shop": line["vendor"], "how": line["how_words"],
+                        "euros_vat_included": line["amount"]})
+    for line in data["general"]:
+        out.append({"retreat": "", "starts": "", "receipt": line["snap_id"], "date": line["day"],
+                    "shop": line["vendor"], "how": line["how_words"],
+                    "euros_vat_included": line["amount"]})
+    return csv_response(["retreat", "starts", "receipt", "date", "shop", "how",
+                         "euros_vat_included"], out, "retreat-spending.csv")
+
+
+@app.route("/management/retreat-spending/budget/<int:session_id>", methods=["POST"])
+@owner_required
+def save_retreat_budget(session_id):
+    """A sitting's shopping budget, in euros, VAT included. Left empty it is
+    not set -- never a budget of nothing, which would be over at once."""
+    conn = get_db()
+    row = conn.execute(
+        """SELECT workshop_sessions.id, workshop_sessions.start_date, workshops.title
+             FROM workshop_sessions JOIN workshops ON workshops.id = workshop_sessions.workshop_id
+            WHERE workshop_sessions.id = ?""", (session_id,)).fetchone()
+    if row is None:
+        conn.close()
+        abort(404)
+    raw = (request.form.get("budget") or "").strip()
+    amount = parse_money(raw) if raw else None
+    if raw and (amount is None or amount < 0):
+        conn.close()
+        flash(f"“{raw}” is not an amount. Nothing was changed.", "error")
+        return _retreat_spending_back(f"sitting-{session_id}")
+    conn.execute("UPDATE workshop_sessions SET shopping_budget = ? WHERE id = ?",
+                 (round(amount, 2) if amount is not None else None, session_id))
+    log_audit(conn, "retreat_budget_set", f"sitting #{session_id}",
+              money(amount) if amount is not None else "not set")
+    conn.commit()
+    conn.close()
+    flash(f"{row['title']}: shopping budget {money(amount)}." if amount is not None
+          else f"{row['title']}: no shopping budget now.", "success")
+    return _retreat_spending_back(f"sitting-{session_id}")
+
+
+@app.route("/management/retreat-spending/settings", methods=["POST"])
+@owner_required
+def save_retreat_shopping_settings():
+    """Which categories count as shopping for a retreat, and how many days
+    before a sitting its shopping starts."""
+    conn = get_db()
+    known = {c["id"] for c in _expense_categories(conn)}
+    picked = [c for c in request.form.getlist("category") if c in known]
+    raw = (request.form.get("ahead_days") or "").strip()
+    try:
+        days = int(raw)
+    except ValueError:
+        days = None
+    if days is None or not 0 <= days <= 30:
+        conn.close()
+        flash("The days before a sitting must be a whole number from 0 to 30. Nothing was changed.",
+              "error")
+        return _retreat_spending_back("settings")
+    for key, value in (("receipts_retreat_categories", ",".join(picked) or "none"),
+                       ("receipts_retreat_ahead_days", str(days))):
+        conn.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+    log_audit(conn, "retreat_shopping_settings",
+              details=f"{len(picked)} categories, {days} days ahead")
+    conn.commit()
+    conn.close()
+    flash(f"Saved: {len(picked)} {'category counts' if len(picked) == 1 else 'categories count'} "
+          f"as shopping, from {days} day{'' if days == 1 else 's'} before a sitting.", "success")
+    return _retreat_spending_back("settings")
 
 
 @app.route("/admin/retention")
@@ -110844,6 +111394,12 @@ RECEIPT_SETTING_DEFAULTS = {
     "receipts_mail_sort": "1",
     # The month the financial year starts, for Reconciled/FY26-27.
     "receipts_fy_start": "7",
+    # What each retreat spent (15 Dec 2026): the categories that count as
+    # shopping for one -- category ids, comma separated; empty means those
+    # named for goods, supplies or meals (RETREAT_SHOPPING_WORDS), "none"
+    # means none -- and how many days before a sitting its shopping starts.
+    "receipts_retreat_categories": "",
+    "receipts_retreat_ahead_days": "7",
     # The bank lines read from Pennylane start here. Empty means the first of
     # January last year, which covers a year-end backlog.
     "receipts_bank_since": "",
@@ -117518,8 +118074,10 @@ def admin_receipt(snap_id):
             ahead = [p for p in receipt_pieces_in(conn, near)
                      if not (p["split_count"] or p["joined_into"] or p["pl_sent_at"])]
             join_with = ahead[0]["id"] if ahead else None
+    retreat = retreat_receipt_place(conn, row)
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
+                           retreat=retreat, retreat_rows=RETREAT_PLACE_ROWS,
                            mail_seen=mail_seen, category=category,
                            joined_from=joined_from, slips=slips, can_join=can_join,
                            join_with=join_with,
@@ -117976,6 +118534,96 @@ def admin_receipt_set_aside(snap_id):
     wake_receipt_worker()
     flash(said, "success")
     return _receipt_back(snap_id)
+
+
+RETREAT_PLACE_ROWS = 3
+
+
+@app.route("/admin/receipts/<int:snap_id>/retreat", methods=["POST"])
+@owner_required
+def admin_receipt_retreat(snap_id):
+    """Which retreat a receipt was for, or none, or shares of it on several:
+    the owner's word, which the dates never overrule. Or back to its date."""
+    conn = get_db()
+    _receipt_row(conn, snap_id)
+    to_spending = request.form.get("back") == "spending"
+
+    def back():
+        return (_retreat_spending_back() if to_spending
+                else redirect(url_for("admin_receipt", snap_id=snap_id) + "#retreat"))
+
+    def refuse(words):
+        conn.close()
+        flash(words + " Nothing was changed.", "error")
+        return back()
+
+    if request.form.get("auto"):
+        conn.execute("DELETE FROM receipt_retreat_places WHERE snap_id = ?", (snap_id,))
+        log_audit(conn, "receipt_retreat_auto", f"receipt #{snap_id}")
+        conn.commit()
+        conn.close()
+        flash(f"Receipt #{snap_id} is placed by its date again.", "success")
+        return back()
+    r = conn.execute(RETREAT_RECEIPTS_SQL + " AND s.id = ?", (snap_id,)).fetchone()
+    if r is None:
+        return refuse(f"Receipt #{snap_id} is set aside, a piece of a long receipt or a card "
+                      "slip kept with its receipt, or has no date or total yet, so it is "
+                      "counted nowhere.")
+    euros = retreat_euros(r)
+    if euros is None:
+        return refuse(f"Receipt #{snap_id} was paid in {r['currency']}: it can be placed once "
+                      "its bank line says what it came to in euros.")
+    chosen = []
+    for i in range(RETREAT_PLACE_ROWS):
+        place = (request.form.get(f"place_{i}") or "").strip()
+        raw = (request.form.get(f"amount_{i}") or "").strip()
+        if not place:
+            if raw:
+                return refuse(f"{raw} was given with nowhere to put it.")
+            continue
+        if place == "general":
+            session_id = None
+        else:
+            try:
+                session_id = int(place)
+            except ValueError:
+                return refuse("That retreat was not recognised.")
+            if not conn.execute("SELECT 1 FROM workshop_sessions WHERE id = ?",
+                                (session_id,)).fetchone():
+                return refuse("That retreat is no longer there.")
+        amount = parse_money(raw) if raw else None
+        if raw and amount is None:
+            return refuse(f"“{raw}” is not an amount.")
+        chosen.append([session_id, amount])
+    if not chosen:
+        return refuse("Choose where it goes.")
+    if len(chosen) == 1 and chosen[0][1] is None:
+        chosen[0][1] = euros
+    if any(a is None for _, a in chosen):
+        return refuse("Shared between places, each share needs its amount.")
+    merged = {}
+    for session_id, amount in chosen:
+        merged[session_id] = round(merged.get(session_id, 0.0) + amount, 2)
+    given = round(sum(merged.values()), 2)
+    if abs(given - euros) >= 0.005:
+        return refuse(f"The shares come to {money(given)} and the receipt is {money(euros)}.")
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute("DELETE FROM receipt_retreat_places WHERE snap_id = ?", (snap_id,))
+    for session_id, amount in merged.items():
+        conn.execute(
+            """INSERT INTO receipt_retreat_places (snap_id, session_id, amount, set_at,
+                                                   set_by_user_id) VALUES (?,?,?,?,?)""",
+            (snap_id, session_id, amount, now, session.get("user_id")))
+    titles = {s["id"]: s["title"] for s in conn.execute(
+        """SELECT workshop_sessions.id, workshops.title FROM workshop_sessions
+             JOIN workshops ON workshops.id = workshop_sessions.workshop_id""").fetchall()}
+    said = "; ".join(f"{money(a)} {titles.get(i, 'a retreat') if i else 'general'}"
+                     for i, a in merged.items())
+    log_audit(conn, "receipt_retreat_set", f"receipt #{snap_id}", said)
+    conn.commit()
+    conn.close()
+    flash(f"Receipt #{snap_id}: {said}.", "success")
+    return back()
 
 
 @app.route("/admin/receipts/<int:snap_id>/join", methods=["POST"])
