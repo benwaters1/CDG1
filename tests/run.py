@@ -203,6 +203,8 @@ SUITES = [
     "test_maintenance",
     "test_site_plans",
     "test_backup_alert",
+    # 16 Dec 2026: the recovery guide, from the server every Monday.
+    "test_recovery_guide",
     "test_payments",
     "test_stripe_webhook",
     "test_stripe_price_drift",

@@ -99,6 +99,9 @@ MAY_WRITE_IN_CODE = {
                            "Pennylane, with its PDF -- never to a guest",
     "run_receipt_category_report_job": "the morning list to accounts of what was done "
                                        "with receipts -- never to a guest",
+    "run_recovery_guide_job": "the weekly recovery guide to the house's own ariege@ -- its "
+                              "words are RECOVERY-GUIDE.md in the repository, edited there, "
+                              "never a guest's letter",
 }
 TEMPLATE_CALLS = ("render_email_template(", "email_template_text(",
                   # The cancellation letter with its money paragraph (26 Oct 2026).

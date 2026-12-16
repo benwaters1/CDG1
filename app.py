@@ -487,6 +487,11 @@ AUTOMATION_SETTING_DEFAULTS = {
     # The nightly copy to OneDrive. On: it does nothing but say why until
     # it is on the live server with OneDrive connected.
     "automation_backup_onedrive_enabled": "1",
+    # ON (owner, 15 Dec 2026): the guide to getting the site and its data
+    # back, every Monday, "in case anything happens to me". To the house's own
+    # ariege@ unless another address is set beside the switch.
+    "automation_recovery_guide_enabled": "1",
+    "automation_recovery_guide_to": "ariege@chateaugudanes.com",
     "automation_health_notes_purge_enabled": "1",
     "automation_watch_tasks_enabled": "1",
     # ON: it does nothing until the calendar app is registered, and then the
@@ -38547,6 +38552,7 @@ LETTERS_IN_CODE = {
     "contact_page": "To the house: an enquiry from the contact page",
     "run_morning_digest_job": "To the house: the morning summary",
     "run_daily_digest_job": "To the house: the daily summary",
+    "run_recovery_guide_job": "To the house: the weekly recovery guide",
     "api_owner_digest": "To the house: the daily summary",
     "pass_message": "Kitchen: a call from the pass",
     "send_autocharge_taken_email": "Workshop: a balance taken from the card",
@@ -38921,6 +38927,7 @@ HOUSE_MAIL_ROUTES = (
     ("Events: enquiries, changes, quotes accepted, holds that lapsed", "events"),
     ("Money that needs you: a balance not taken, a paid booking that clashes", "owner"),
     ("A poor review", "owner"),
+    ("The weekly recovery guide", "recovery_guide"),
 )
 
 
@@ -79700,6 +79707,7 @@ def email_health(conn):
     owner_to = owner_email(conn) or ""
     tech_to = tech_email(conn) or ""
     house_mail = [(label, tech_to if kind == "tech" else owner_to if kind == "owner"
+                   else recovery_guide_to(conn) if kind == "recovery_guide"
                    else house_address_for(conn, kind) or "")
                   for label, kind in HOUSE_MAIL_ROUTES]
     return {
@@ -113263,21 +113271,33 @@ def _receipt_words(text):
     noise = {"CB", "CARTE", "PAIEMENT", "PAIEM", "ACHAT", "PRLV", "SEPA", "VIR", "SARL",
              "SAS", "SASU", "EURL", "THE", "LES", "DES", "ET", "DU", "DE", "LA", "LE",
              "FACTURE", "CARD", "PAYMENT", "FRANCE", "EUR", "TPE", "MAGASIN", "STE",
-             "SOCIETE", "RETRAIT", "DAB", "COMMERCE", "ELECTRONIQUE", "VISA", "MASTERCARD"}
+             "SOCIETE", "RETRAIT", "DAB", "COMMERCE", "ELECTRONIQUE", "VISA", "MASTERCARD",
+             # Wise heads every card payment "Card transaction of 31.94 EUR
+             # issued by ...": in every line, so nobody's name.
+             "TRANSACTION", "ISSUED", "TXN"}
     return [w for w in words if w not in noise]
 
 
-def receipt_name_matches(shop, label):
-    """Whether a bank label names the shop: any word of the shop's name of
-    four letters or more in the label, or a label word in the shop's name.
-    "CB CARREFOUR MKT 12/11" names Carrefour Market."""
-    mine = [w for w in _receipt_words(shop) if len(w) >= 4]
-    theirs = _receipt_words(label)
-    if not mine or not theirs:
-        return False
-    flat = " ".join(theirs)
-    return any(w in flat for w in mine) or any(
-        len(w) >= 5 and w in " ".join(mine) for w in theirs)
+def receipt_name_matches(shop, label, places=None):
+    """Whether a bank label names the shop: a word of the shop's name, four
+    letters or more, as a word of whom the line paid (bank_line_payee) -- or
+    the start of one (SUPER in SUPERU), the end of one for a long name
+    (LECLERC in ELECLERC), or one the bank cut short (INTERMARCH). "CB
+    CARREFOUR MKT 12/11" names Carrefour Market.
+
+    Whole words, not letters inside one (16 Dec 2026): every Wise card line
+    reads "Card transaction of ... issued by ...", ACTION is inside
+    TRANSACTION, and so every card payment named Action -- the receipt page
+    offered Microsoft, McDonald's and Amazon as Action's. And never a place
+    or a word every other shop has (receipt_place_words,
+    COMPANY_GENERIC_WORDS): Spar Les Cabannes was offered Le Fournil because
+    both are in Les Cabannes, and E.Leclerc Foix every line in Foix."""
+    skip = (RECEIPT_PLACE_WORDS if places is None else places) | COMPANY_GENERIC_WORDS
+    mine = [w for w in _receipt_words(shop) if len(w) >= 4 and w not in skip]
+    theirs = [w for w in _receipt_words(bank_line_payee(label)) if w not in skip]
+    return any(t == w or (len(w) >= 5 and t.startswith(w)) or (len(w) >= 7 and t.endswith(w))
+               or (len(t) >= 5 and w.startswith(t))
+               for w in mine for t in theirs)
 
 
 # Card-machine and payment companies whose name heads the bank line for many
@@ -113299,6 +113319,60 @@ def receipt_bank_name_words(label):
     return [w for w in _receipt_words(plain) if w not in RECEIPT_BANK_PROCESSORS]
 
 
+# Where a payment was, not who it was to: the towns the house's shopping runs
+# to, and words the bank's own lines show are places (receipt_place_words).
+RECEIPT_PLACE_WORDS = frozenset({
+    "CABANNES", "TARASCON", "FOIX", "PAMIERS", "TOULOUSE", "ARIEGE", "PYRENEES", "THERMES",
+    "USSAT", "LUZENAC", "MIREPOIX", "LAVELANET", "GIRONS", "SAINT", "SAINTE", "VERDUN",
+    "QUILLAN", "LIMOUX", "CARCASSONNE", "PERPIGNAN", "BLAGNAC", "PARIS", "CEDEX", "SUR",
+    "ANDORRA", "BARCELONA", "LONDON"})
+# A word the bank's lines carry after the names of this many different shops
+# is where they are, not who.
+RECEIPT_PLACE_SHOPS = 3
+_receipt_places = {"key": None, "words": RECEIPT_PLACE_WORDS}
+
+
+def receipt_place_words(conn):
+    """The words that say where a payment was rather than who it was to: the
+    house's own list, every town the company register has given for a
+    business, and any word the bank's lines carry after the names of three
+    shops or more -- LES CABANNES follows Le Fournil, Ariège Tradition, the
+    Spar and O.M.E. alike, FOIX Action, Intermarché and Leclerc. Read from
+    the bank's own lines, so a town the house has never shopped in before is
+    one the moment three of its shops are on the statement. Kept until the
+    bank lines or the register change."""
+    key = (tuple(conn.execute("SELECT COUNT(*), MAX(synced_at) FROM pennylane_transactions")
+                 .fetchone()),
+           tuple(conn.execute("SELECT COUNT(*), MAX(fetched_at) FROM company_register")
+                 .fetchone()))
+    if _receipt_places["key"] == key:
+        return _receipt_places["words"]
+    words = set(RECEIPT_PLACE_WORDS)
+    for row in conn.execute("SELECT towns FROM company_register"):
+        try:
+            towns = json.loads(row["towns"] or "[]")
+        except ValueError:
+            towns = []
+        for town in towns:
+            words.update(w for w in _receipt_words(str(town)) if len(w) >= 4)
+    after = {}
+    for row in conn.execute("SELECT label FROM pennylane_transactions WHERE gone_at IS NULL"):
+        said = receipt_bank_name_words(bank_line_payee(row["label"] or ""))
+        for w in said[1:]:
+            if w != said[0]:
+                after.setdefault(w, set()).add(said[0])
+    words.update(w for w, shops in after.items() if len(shops) >= RECEIPT_PLACE_SHOPS)
+    _receipt_places.update(key=key, words=frozenset(words))
+    return _receipt_places["words"]
+
+
+def receipt_words_say_who(words, places=None):
+    """Whether any of these words could be a shop's own name: not a place,
+    not a word every other shop has."""
+    skip = (RECEIPT_PLACE_WORDS if places is None else places) | COMPANY_GENERIC_WORDS
+    return any(w not in skip for w in words)
+
+
 def receipt_learn_bank_name(conn, snap, label, user_id=None):
     """Remember how this receipt's shop appears on the bank, from the line the
     owner picked for it. Returns the words learned, or None when there is
@@ -113308,10 +113382,13 @@ def receipt_learn_bank_name(conn, snap, label, user_id=None):
     Every receipt from the same shop still waiting for its bank line is looked
     at again at once, since one of them may now match by itself.
     """
-    if not (snap["vendor"] or "").strip() or receipt_name_matches(snap["vendor"], label):
+    places = receipt_place_words(conn)
+    if not (snap["vendor"] or "").strip() or receipt_name_matches(snap["vendor"], label, places):
         return None
     words = receipt_bank_name_words(label)
-    if not any(len(w) >= 4 for w in words):
+    # A wording that is only where it was (LES CABANNES) would name every
+    # shop there.
+    if not any(len(w) >= 4 for w in words) or not receipt_words_say_who(words, places):
         return None
     said = " ".join(words)
     conn.execute(
@@ -113337,11 +113414,18 @@ def receipt_bank_names_for(conn, snap):
             if receipt_same_supplier(row, snap)]
 
 
-def receipt_label_learned(learned, label):
+def receipt_label_learned(learned, label, places=None):
     """Whether a bank label carries every word of one wording learned for the
-    shop. Every word, so a branch in another town is not taken for it."""
+    shop. Every word, so a branch in another town is not taken for it; and
+    one with a word of its own, so a wording that is only a town is nobody's.
+    A word since found in every line (TRANSACTION, learned before 16 Dec
+    2026) is left out of it, as it is of the label."""
     words = set(receipt_bank_name_words(label))
-    return any(ws and all(w in words for w in ws) for ws in learned)
+    for ws in learned:
+        ws = _receipt_words(" ".join(ws))
+        if ws and receipt_words_say_who(ws, places) and all(w in words for w in ws):
+            return True
+    return False
 
 
 # --- who a shop is: the French company register -----------------------------
@@ -113564,7 +113648,7 @@ def receipt_company_of(conn, snap):
             "how": _row_value(snap, "company_how")}
 
 
-def receipt_label_names_company(company, label):
+def receipt_label_names_company(company, label, places=None):
     """Whether a bank label prints the business's name as the register has
     it: a word of four letters or more of its legal, short or trading name
     that a thousand other companies do not share; or, for a name that is
@@ -113572,10 +113656,13 @@ def receipt_label_names_company(company, label):
     of its towns, so ITM in Paris is not ITM in Foix."""
     if not company or not label:
         return False
-    theirs = set(_company_words(label))
+    # A business called after its town (one is registered as PAMIERS) is not
+    # named by every line from there.
+    skip = (RECEIPT_PLACE_WORDS if places is None else places) | COMPANY_GENERIC_WORDS
+    theirs = set(_company_words(bank_line_payee(label)))
     towns = {w for t in company["towns"] for w in _company_words(t) if len(w) >= 4}
     for name in (company["legal_name"], company["sigle"], *company["trade_names"]):
-        words = [w for w in _company_words(name) if w not in COMPANY_GENERIC_WORDS]
+        words = [w for w in _company_words(name) if w not in skip]
         long = [w for w in words if len(w) >= 4]
         if long:
             if any(w in theirs for w in long):
@@ -113684,15 +113771,16 @@ def receipt_bank_candidates(conn, snap, *, wider=False, covered=False):
     # who the company register says the business is.
     learned = receipt_bank_names_for(conn, snap) if rows else []
     company = receipt_company_of(conn, snap) if rows else None
+    places = receipt_place_words(conn) if rows else RECEIPT_PLACE_WORDS
     for t in rows:
         t_day = parse_date(t["txn_date"] or "")
-        by_register = (not receipt_name_matches(snap["vendor"], t["label"])
-                       and not receipt_label_learned(learned, t["label"])
-                       and receipt_label_names_company(company, t["label"]))
+        by_name = (receipt_name_matches(snap["vendor"], t["label"], places)
+                   or receipt_label_learned(learned, t["label"], places))
+        by_register = (not by_name
+                       and receipt_label_names_company(company, t["label"], places))
         out.append({"row": t, "id": t["id"], "date": t["txn_date"], "label": t["label"],
                     "amount": t["amount"], "needs": bool(t["attachment_required"]),
-                    "named": (receipt_name_matches(snap["vendor"], t["label"])
-                              or receipt_label_learned(learned, t["label"]) or by_register),
+                    "named": by_name or by_register,
                     "by_register": by_register,
                     "days": (t_day - day).days if t_day else 99,
                     # Money going out is negative on a bank feed. A refund of
@@ -113760,16 +113848,30 @@ def receipt_bank_near_misses(conn, snap, exclude=()):
         return []
     learned = receipt_bank_names_for(conn, snap)
     company = receipt_company_of(conn, snap)
+    places = receipt_place_words(conn)
+    # Other receipts still waiting for a line: one that fits a line exactly
+    # is that line's receipt, not this one misread (16 Dec 2026: Super U's
+    # €86.74 was offered the €88.74 line that is the €88.74 receipt's).
+    fit_before = _receipt_int_setting(conn, "receipts_days_before", 0, 60)
+    fit_after = _receipt_int_setting(conn, "receipts_days_after", 0, 90)
+    others = conn.execute(
+        """SELECT * FROM receipt_snaps
+            WHERE id != ? AND set_aside_at IS NULL AND bank_txn_id IS NULL
+              AND COALESCE(split_count, 0) = 0 AND COALESCE(paid_cash, 0) = 0
+              AND COALESCE(pl_no_bank, 0) = 0 AND total IS NOT NULL
+              AND UPPER(COALESCE(currency, 'EUR')) = 'EUR'""", (snap["id"],)).fetchall()
     out = []
     for t in rows:
         t_day = parse_date(t["txn_date"] or "")
         if not t_day:
             continue
-        by_register = (not receipt_name_matches(snap["vendor"], t["label"])
-                       and not receipt_label_learned(learned, t["label"])
-                       and receipt_label_names_company(company, t["label"]))
-        if not (by_register or receipt_name_matches(snap["vendor"], t["label"])
-                or receipt_label_learned(learned, t["label"])):
+        by_name = (receipt_name_matches(snap["vendor"], t["label"], places)
+                   or receipt_label_learned(learned, t["label"], places))
+        by_register = (not by_name
+                       and receipt_label_names_company(company, t["label"], places))
+        if not (by_name or by_register):
+            continue
+        if receipt_line_fits_another(t, t_day, others, snap, places, fit_before, fit_after):
             continue
         days = (t_day - day).days
         if abs(abs(t["amount"]) - total) < 0.005:
@@ -113785,6 +113887,25 @@ def receipt_bank_near_misses(conn, snap, exclude=()):
                     "by_register": by_register, "rank": rank})
     out.sort(key=lambda c: c["rank"])
     return out[:5]
+
+
+def receipt_line_fits_another(line, line_day, others, snap, places, before, after):
+    """Whether a bank line is exactly another waiting receipt's: the same total
+    to the cent, near that receipt's date as a line is looked for, from the
+    same business as this one or one the line names."""
+    amount = abs(line["amount"] or 0)
+    for o in others:
+        o_day = parse_date(o["spent_on"] or "")
+        if not o_day or abs(amount - abs(float(o["total"]))) >= 0.005:
+            continue
+        if not -before <= (line_day - o_day).days <= after:
+            continue
+        same = _row_value(snap, "company_siren")
+        if (receipt_same_supplier(o, snap)
+                or (same and _row_value(o, "company_siren") == same)
+                or receipt_name_matches(o["vendor"], line["label"], places)):
+            return True
+    return False
 
 
 def receipt_covered_line(conn, snap):
@@ -113859,7 +113980,8 @@ def receipt_line_nearer_another(conn, snap, line):
         (snap["id"], float(snap["total"]), currency,
          (line_day - timedelta(days=mine - 1)).isoformat(),
          (line_day + timedelta(days=mine - 1)).isoformat())).fetchall()
-    return any(receipt_name_matches(o["vendor"], line["label"]) for o in others)
+    places = receipt_place_words(conn) if others else RECEIPT_PLACE_WORDS
+    return any(receipt_name_matches(o["vendor"], line["label"], places) for o in others)
 
 
 def receipt_bank_choice(conn, snap, candidates=None):
@@ -132712,6 +132834,239 @@ def run_backup_email_job(conn):
 
 
 # ---------------------------------------------------------------------------
+# THE RECOVERY GUIDE, EVERY MONDAY (16 Dec 2026).
+#
+# The owner asked for a guide to getting the site and its data back, sent to
+# ariege@ once a week, "in case anything happens to me". A scheduled task on
+# his own computer sent it, and that runs only while the computer is on and
+# the app is open -- so in exactly the case it is for, it would stop. The
+# server sends it instead.
+#
+# THE WORDS ARE RECOVERY-GUIDE.md, read at the moment it goes. No copy of them
+# lives here: a guide edited in one place and sent from another goes on saying
+# last year's thing. All this adds is one line on how fresh the backups are,
+# from what the house already records, and a warning first when they are not.
+#
+# No attachment, and nothing secret in it: directions, never a copy of the
+# data or a key. test_recovery_guide holds each of these.
+# ---------------------------------------------------------------------------
+
+RECOVERY_GUIDE_PATH = os.path.join(BASE_DIR, "RECOVERY-GUIDE.md")
+RECOVERY_GUIDE_SUBJECT = ("Château de Gudanes: how to recover the website and its data "
+                          "(weekly copy)")
+RECOVERY_GUIDE_TO_KEY = "automation_recovery_guide_to"
+RECOVERY_GUIDE_TO_DEFAULT = AUTOMATION_SETTING_DEFAULTS[RECOVERY_GUIDE_TO_KEY]
+# The copies the guide sends its reader to, and how to say where each is. A
+# download to somebody's own computer is a backup too, but not one the reader
+# of this guide could ever find, so it does not make the copies look fresh.
+RECOVERY_GUIDE_COPIES = (("backup_onedrive", "in OneDrive"), ("backup_auto_sent", "by email"))
+# What makes an environment variable's value a secret, by its name.
+SECRET_ENV_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS\b|DSN|CREDENTIAL", re.I)
+
+
+def recovery_guide_to(conn):
+    """Who gets the recovery guide: the address set beside its switch.
+
+    Read through EMAIL_RE as tech_email_setting is, as well as when it is
+    saved: a row edited by hand into a typo falls back to ariege@ rather than
+    sending the guide nowhere."""
+    row = conn.execute("SELECT value FROM app_settings WHERE key = ?",
+                       (RECOVERY_GUIDE_TO_KEY,)).fetchone()
+    value = ((row["value"] if row else "") or "").strip()
+    return value if EMAIL_RE.match(value) else RECOVERY_GUIDE_TO_DEFAULT
+
+
+def secret_env_values():
+    """{name: value} for every environment variable whose name says it is a
+    secret. Read each time, so a key set after start-up counts too. Short
+    values are left out: "1" or "on" would match half of any page."""
+    return {k: v for k, v in os.environ.items()
+            if SECRET_ENV_NAME.search(k) and v and len(v.strip()) >= 8}
+
+
+def _hours_in_words(hours):
+    if hours < 1:
+        return "under an hour"
+    if hours < 48:
+        return counted(round(hours), "hour")
+    return counted(round(hours / 24), "day")
+
+
+def recovery_guide_backup_line(conn):
+    """(stale, words): how fresh the backups the guide describes are.
+
+    The newest copy of each kind from the audit log (BACKUP_TAKEN_SQL), and
+    each backup job that is failing in its own words (backup_job_failure_note).
+    Stale when the newest is older than BACKUP_STALE_HOURS, or when there has
+    never been one: then the words are a warning."""
+    newest = {r["action"]: r["at"] for r in conn.execute(
+        f"SELECT action, MAX(created_at) AS at FROM audit_log WHERE {BACKUP_TAKEN_SQL} "
+        "GROUP BY action").fetchall()}
+    where, latest = [], None
+    for action, said in RECOVERY_GUIDE_COPIES:
+        stamp = parse_datetime_iso(newest.get(action))
+        if stamp is None:
+            continue
+        where.append(f"{said} on {local_datetime_str(newest[action])}")
+        if latest is None or stamp > latest:
+            latest = stamp
+    age_h = (None if latest is None
+             else (datetime.now(timezone.utc) - latest).total_seconds() / 3600)
+    stale = age_h is None or age_h > BACKUP_STALE_HOURS
+    failing = " ".join(backup_job_failure_note(conn).split())
+    if latest is None:
+        words = ("WARNING: the server has no record of a backup ever leaving it, so the "
+                 "copies this guide describes may not exist. Ask whoever looks after the "
+                 "site to check it today: Management, Automation shows what the backup "
+                 "jobs last reported.")
+    elif stale:
+        words = (f"WARNING: no backup has left the server for {_hours_in_words(age_h)}. "
+                 "One should leave every night. The newest copies: "
+                 f"{'; '.join(where)}. Ask whoever looks after the site to check it today: "
+                 "Management, Automation shows what the backup jobs last reported.")
+    else:
+        words = (f"The backups are up to date: the newest left the server "
+                 f"{_hours_in_words(age_h)} ago ({'; '.join(where)}).")
+    if failing:
+        words += " " + failing
+    # What a backup job last reported is somebody else's error message, and a
+    # provider that quotes a credential back would put it in this email.
+    for value in secret_env_values().values():
+        words = words.replace(value, "[a key, left out]")
+    return stale, words
+
+
+def _guide_inline(text):
+    """One line of the guide as HTML: escaped first, so nothing in the file is
+    ever markup, then **bold** and `code`."""
+    out = html_escape(text, quote=False)
+    out = re.sub(r"`([^`]+)`", r'<code style="font-family:Consolas,monospace;'
+                 r'background:#f3f1ec;padding:0 3px;">\1</code>', out)
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", out)
+
+
+def guide_markdown_html(text):
+    """The guide's Markdown as plain HTML: headings, paragraphs, lists (nested
+    by indentation, bullets and numbers), **bold** and `code`. Only what the
+    guide uses; any other line is a paragraph of escaped text."""
+    out, para, lists = [], [], []          # lists: [(indent, "ul" | "ol")]
+    after_blank = False
+
+    def end_para():
+        if para:
+            out.append(f'<p style="margin:0 0 12px;">{" ".join(para)}</p>')
+            para.clear()
+
+    def close_lists(deeper_than=-1):
+        while lists and lists[-1][0] > deeper_than:
+            out.append(f"</li></{lists.pop()[1]}>")
+
+    for raw in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw.rstrip()
+        if not line.strip():
+            end_para()
+            after_blank = True
+            continue
+        heading = re.match(r"^(#{1,3})\s+(.*)$", line)
+        item = re.match(r"^(\s*)([-*]|\d+\.)\s+(.*)$", line)
+        if heading:
+            end_para()
+            close_lists()
+            level = len(heading.group(1))
+            size = {1: 22, 2: 18, 3: 16}[level]
+            out.append(f'<h{level} style="font-size:{size}px;margin:20px 0 8px;">'
+                       f"{_guide_inline(heading.group(2))}</h{level}>")
+        elif item:
+            end_para()
+            indent = len(item.group(1).expandtabs(4))
+            kind = "ol" if item.group(2)[0].isdigit() else "ul"
+            close_lists(indent)
+            if lists and lists[-1][0] == indent and lists[-1][1] != kind:
+                close_lists(indent - 1)
+            if lists and lists[-1][0] == indent:
+                out.append('</li><li style="margin:0 0 4px;">')
+            else:
+                lists.append((indent, kind))
+                out.append(f'<{kind} style="margin:0 0 12px;padding-left:24px;">'
+                           '<li style="margin:0 0 4px;">')
+            out.append(_guide_inline(item.group(3)))
+        elif lists and not (after_blank and not raw[:1].isspace()):
+            # A line carried on under a list item.
+            out.append(" " + _guide_inline(line.strip()))
+        else:
+            close_lists()
+            para.append(_guide_inline(line.strip()))
+        after_blank = False
+    end_para()
+    close_lists()
+    return "".join(out)
+
+
+def recovery_guide_letter(conn):
+    """(plain, html, stale): this week's copy of the guide, read from the file
+    now, with the line on the backups. When they are stale the line is a
+    warning and comes before everything; when they are fresh it sits under
+    the guide's title."""
+    try:
+        with open(RECOVERY_GUIDE_PATH, encoding="utf-8") as fh:
+            guide = fh.read()
+    except OSError as e:
+        raise JobFailed(f"the guide is not on the server ({os.path.basename(RECOVERY_GUIDE_PATH)}: "
+                        f"{e.strerror or e})")
+    if not guide.strip():
+        raise JobFailed(f"{os.path.basename(RECOVERY_GUIDE_PATH)} is empty")
+    # A key in the guide is a key in git as well, and the email would carry it
+    # to a mailbox. Not sent, and the job says which, never what.
+    leaked = sorted(name for name, value in secret_env_values().items() if value in guide)
+    if leaked:
+        raise JobFailed(f"{os.path.basename(RECOVERY_GUIDE_PATH)} holds the value of "
+                        f"{', '.join(leaked)}, so it was not sent. Take the value out of it.")
+    stale, line = recovery_guide_backup_line(conn)
+    lines = guide.replace("\r\n", "\n").strip("\n").split("\n")
+    title = lines[0] if lines and lines[0].startswith("# ") else None
+    rest = "\n".join(lines[1:] if title else lines).strip("\n")
+    if stale:
+        plain = f"{line}\n\n{guide.strip()}\n"
+        html = (f'<p style="margin:0 0 16px;padding:10px 12px;border:2px solid #b3261e;'
+                f'color:#b3261e;font-weight:bold;">{html_escape(line, quote=False)}</p>'
+                + guide_markdown_html(guide))
+    else:
+        plain = f"{title}\n\n{line}\n\n{rest}\n" if title else f"{line}\n\n{rest}\n"
+        html = ((guide_markdown_html(title) if title else "")
+                + f'<p style="margin:0 0 16px;color:#4a4a4a;">{html_escape(line, quote=False)}</p>'
+                + guide_markdown_html(rest))
+    html = ('<div style="font-family:Georgia,serif;font-size:15px;line-height:1.5;'
+            f'color:#222;max-width:680px;">{html}</div>')
+    return plain, html, stale
+
+
+def run_recovery_guide_job(conn):
+    """Emails the recovery guide to the address beside its switch (ariege@
+    unless set otherwise): Monday mornings, or the first morning after a
+    Monday it did not go (JOB_HOURS, JOB_WEEKDAYS).
+
+    keep=False, so a send that fails is not also queued: the job fails, shows
+    on the Automation page, and tries again the next morning, and nobody gets
+    two copies. And despite_switch, because the owner chose this address
+    himself: a guide that waits for the house to go live would be no use in
+    exactly the week it is needed."""
+    to_address = recovery_guide_to(conn)
+    plain, html, stale = recovery_guide_letter(conn)
+    report = {}
+    went = send_email(to_address, RECOVERY_GUIDE_SUBJECT, plain, html=html, keep=False,
+                      report=report,
+                      despite_switch="the owner chose who gets the recovery guide")
+    if not went:
+        raise JobFailed(f"could not send it to {to_address}: "
+                        f"{report.get('why') or 'the mail provider refused it'}. "
+                        "It is tried again tomorrow morning.")
+    log_audit(conn, "recovery_guide_sent", to_address,
+              "with a warning that the backups are stale" if stale else None)
+    conn.commit()
+    return f"sent to {to_address}" + (", warning that the backups are stale" if stale else "")
+
+
+# ---------------------------------------------------------------------------
 # THE NIGHTLY COPY TO ONEDRIVE (11 Dec 2026).
 #
 # The email backup above cannot carry the house any more. Over 15 MB it sends
@@ -147315,6 +147670,11 @@ AUTOMATION_JOBS = [
     # database goes on the first run after two in the morning.
     ("backup_onedrive", "automation_backup_onedrive_enabled", None, 3600,
      run_backup_onedrive_job),
+    # Weekly: Monday morning, or the first morning after a Monday it missed
+    # (JOB_HOURS and JOB_WEEKDAYS). The cooldown is only what applies if it
+    # ever loses its window.
+    ("recovery_guide", "automation_recovery_guide_enabled", None, 7 * 24 * 3600,
+     run_recovery_guide_job),
     # Daily is enough: it works a month ahead, so a missed day costs
     # nothing and a slot is never generated at short notice.
     ("social_schedule", "automation_social_schedule_enabled", None, 24 * 3600, run_social_schedule_job),
@@ -147460,7 +147820,29 @@ JOB_HOURS = {
     "whats_on_reader": (3, 6),
     # The list of categories given, read with the morning's post.
     "receipt_category_report": (7, 10),
+    # The recovery guide, with Monday's post (JOB_WEEKDAYS).
+    "recovery_guide": (8, 12),
 }
+
+# Jobs that go once a WEEK, on this day (0 is Monday, the house's clock), in
+# their JOB_HOURS window. A week whose day was missed -- the site down all
+# Monday morning, or the send refused -- goes the first morning after it, so a
+# missed Monday is a day late rather than a week. Judged by the last run that
+# WORKED, so a failure is tried again the next morning.
+JOB_WEEKDAYS = {
+    "recovery_guide": 0,
+}
+
+
+def job_week_due(conn, job_name, weekday):
+    """Whether a weekly job has still to go this week: nothing has worked
+    since the most recent `weekday` (today, if it is that day)."""
+    today = house_today()
+    since = today - timedelta(days=(today.weekday() - weekday) % 7)
+    row = conn.execute("SELECT last_ok_at FROM automation_runs WHERE job_name = ?",
+                       (job_name,)).fetchone()
+    last_ok = house_date(row["last_ok_at"]) if row else None
+    return last_ok is None or last_ok < since
 
 
 def job_window_open(conn, job_name, window):
@@ -147518,6 +147900,10 @@ def automation_tick():
             window = JOB_HOURS.get(job_name)
             if window is not None:
                 if not job_window_open(conn, job_name, window):
+                    continue
+                # A weekly one: its day, or the morning after a missed one.
+                if job_name in JOB_WEEKDAYS and not job_week_due(
+                        conn, job_name, JOB_WEEKDAYS[job_name]):
                     continue
                 # "Already run today" above is what makes an anchored job
                 # daily. A 24-hour cooldown here would fight it and lose: a
@@ -147909,6 +148295,14 @@ AUTOMATION_SWITCHES = [
              "thing is too big to email. It goes to the address technical mail goes "
              "to, set on the Guest email page, or to you if none is set.",
      "fields": (("automation_backup_interval_hours", "Every (hours)", "hours"),)},
+    {"key": "automation_recovery_guide_enabled", "job": "recovery_guide",
+     "runs": ("run_recovery_guide_job",), "group": "house", "reaches": ("you",),
+     "label": "The weekly recovery guide",
+     "what": "Monday mornings, emails the guide to getting the website and its data back "
+             "(RECOVERY-GUIDE.md, as it stands that morning) to the address below, with a "
+             "line at the top on how fresh the backups are, and a warning first when they "
+             "are not. No attachment and no keys. A Monday missed goes the next morning.",
+     "fields": (("automation_recovery_guide_to", "Send it to", "email"),)},
     {"key": "automation_balance_due_notice_enabled", "job": "balance_due_notice",
      "runs": ("run_balance_due_notice_job",), "group": "house", "reaches": ("you",),
      "label": "Tell me when atelier balances fall due",
@@ -148207,9 +148601,19 @@ def update_automation_settings():
     updates["guest_mail_live"] = "1" if request.form.get("guest_mail_live") else "0"
     # The numbers that go with them. Something that is not a number keeps what
     # was there, rather than quietly becoming the shipped default.
+    refused = []
     for e in AUTOMATION_SWITCHES:
         for field, _label, kind in e.get("fields", ()):
             raw = (request.form.get(field) or "").strip()
+            if kind == "email":
+                # An address, checked with EMAIL_RE as the technical one is.
+                # Not one keeps the address that was there, and says so.
+                kept = current.get(field) or AUTOMATION_SETTING_DEFAULTS[field]
+                updates[field] = raw if EMAIL_RE.match(raw) else kept
+                if raw and not EMAIL_RE.match(raw):
+                    refused.append(f"“{raw}” is not an email address, so it was not "
+                                   f"saved. {e['label']} still goes to {kept}.")
+                continue
             try:
                 if kind == "hours":
                     updates[field] = f"{max(1.0, float(raw)):g}"
@@ -148240,6 +148644,8 @@ def update_automation_settings():
     conn.commit()
     conn.close()
     flash("Automation settings updated.", "success")
+    for words in refused:
+        flash(words, "error")
     return redirect(url_for("admin_automation"))
 
 

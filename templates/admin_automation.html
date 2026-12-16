@@ -99,9 +99,14 @@
           {% for field, label, kind, value in e.fields %}
           <div>
             <label class="field-label" for="{{ field }}">{{ label }}</label>
+            {% if kind == 'email' %}
+            <input id="{{ field }}" type="email" name="{{ field }}" value="{{ value }}"
+                   autocomplete="email" required>
+            {% else %}
             <input id="{{ field }}" type="number" name="{{ field }}" value="{{ value }}"
                    min="{{ 1 if kind in ('hours', 'days_back') else 0 }}"
                    step="{{ '0.5' if kind == 'hours' else '1' }}">
+            {% endif %}
           </div>
           {% endfor %}
         </div>
