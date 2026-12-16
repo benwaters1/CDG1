@@ -316,6 +316,7 @@ SUITES = [
     "test_reserve_a_room",
     "test_another_room",
     "test_party_rooms",
+    "test_one_definition",
     "test_add_a_booking",
     "test_workshops_needs",
     "test_restaurant_desk",

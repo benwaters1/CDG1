@@ -45,16 +45,34 @@ def run():
     # this one found the database locked.
     was_active = [(r["active"], r["id"]) for r in conn.execute(
         f"SELECT id, active FROM rooms WHERE name IN ({marks})", names)]
+    # The sixth room was added by hand on the live site (17 Oct 2026), and a
+    # fresh install seeds it from DEFAULT_ROOMS; a database that never had it
+    # (this computer's, 16 Dec 2026) left its page unchecked and this suite red.
+    # Such a copy gets it from that seed for this run, and loses it after. Only
+    # a room the seed holds under its own name: the other five reach theirs by
+    # renames, so one of them missing means a rename this list has not heard of.
+    seeded = {r["name"]: r for r in m.DEFAULT_ROOMS}
+    have = {r["name"] for r in conn.execute(
+        f"SELECT name FROM rooms WHERE name IN ({marks})", names)}
+    added = []
+    for name in names:
+        if name not in have and name in seeded:
+            added.append(m.insert_seed_room(conn, seeded[name]))
+    conn.commit()
 
     def put_back():
         conn.executemany("UPDATE rooms SET active = ? WHERE id = ?", was_active)
+        conn.executemany("DELETE FROM rooms WHERE id = ?", [(i,) for i in added])
         conn.commit()
 
     try:
         rooms = {r["name"]: r["id"] for r in conn.execute(
             f"SELECT id, name FROM rooms WHERE name IN ({marks})", names)}
-        s.check("all six rooms are in the database", set(rooms) == set(names),
-                detail=str(sorted(set(names) - set(rooms))))
+        from_seed = sorted(n for n, i in rooms.items() if i in added)
+        s.check("all six rooms are in the database"
+                + (f" ({', '.join(from_seed)} from the install seed: this copy never had it)"
+                   if from_seed else ""),
+                set(rooms) == set(names), detail=str(sorted(set(names) - set(rooms))))
         # A room off sale answers its page with a redirect; on sale for the read.
         conn.execute(f"UPDATE rooms SET active = 1 WHERE name IN ({marks})", names)
         conn.commit()

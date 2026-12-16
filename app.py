@@ -10415,16 +10415,8 @@ def init_db():
     # stay deleted, and a price edited in the admin must not be reset by the next
     # deploy. A first-run bootstrap, nothing more.
     if not conn.execute("SELECT 1 FROM rooms LIMIT 1").fetchone():
-        room_cols = {c["name"] for c in conn.execute("PRAGMA table_info(rooms)").fetchall()}
         for room in DEFAULT_ROOMS:
-            fields = {k: v for k, v in room.items() if k in room_cols}
-            # On sale unless the seed says otherwise: the sixth room is seeded
-            # off sale, as it is on the live site until the owner ticks it.
-            fields["active"] = room.get("active", 1)
-            fields["export_token"] = secrets.token_urlsafe(20)
-            conn.execute(
-                f"INSERT INTO rooms ({', '.join(fields)}) "
-                f"VALUES ({', '.join('?' * len(fields))})", list(fields.values()))
+            insert_seed_room(conn, room)
         extra_cols = {c["name"] for c in conn.execute("PRAGMA table_info(extras)").fetchall()}
         for extra in DEFAULT_EXTRAS:
             if conn.execute("SELECT 1 FROM extras WHERE name = ?",
@@ -15075,11 +15067,6 @@ def occasion_checklist(conn):
     return [i for i in items if i][:OCCASION_ITEMS_MAX]
 
 
-def _plain_words(text):
-    folded = unicodedata.normalize("NFKD", text or "")
-    return "".join(c for c in folded if not unicodedata.combining(c)).lower()
-
-
 def occasion_extra(conn):
     """The extra offered beside an occasion. The owner's choice when they have
     made one; the crémant when they have not; None when they chose nothing, or
@@ -17887,7 +17874,8 @@ ROOM_IDENTITY = [
     # picker told somebody who said stairs were difficult "it is on the
     # ground floor, so no staircase". The one room that IS on the ground
     # floor, The Twin Room (Ground Floor) since 17 October 2026, is seeded
-    # by apply_room_six_2026_10_17 -- and is still reached by stairs.
+    # under its own name in DEFAULT_ROOMS below (the live site's was added by
+    # hand in Admin -> Rooms) -- and is still reached by stairs.
     ("Double with Shared Bathroom", "Chambre Cerise",
      "Double bed", "shared", None, None, None),
     ("Twin/Double with Shared Bathroom", "Chambre Tilleul",
@@ -17971,6 +17959,24 @@ DEFAULT_ROOMS = [
                         "next door. On the ground floor, though still reached by stairs."),
     },
 ]
+
+
+def insert_seed_room(conn, room):
+    """One room of DEFAULT_ROOMS written as a fresh install writes it: only the
+    columns the table has, on sale unless the seed says otherwise, and an
+    export token of its own. Returns its id. Not committed.
+
+    The install's, and test_room_page_bath's for a copy of a database that
+    never had the sixth room (added by hand on the live site)."""
+    room_cols = {c["name"] for c in conn.execute("PRAGMA table_info(rooms)").fetchall()}
+    fields = {k: v for k, v in room.items() if k in room_cols}
+    # On sale unless the seed says otherwise: the sixth room is seeded
+    # off sale, as it is on the live site until the owner ticks it.
+    fields["active"] = room.get("active", 1)
+    fields["export_token"] = secrets.token_urlsafe(20)
+    return conn.execute(
+        f"INSERT INTO rooms ({', '.join(fields)}) "
+        f"VALUES ({', '.join('?' * len(fields))})", list(fields.values())).lastrowid
 
 # The public menu links /gallery#inside, #grounds, #restoration, #life and
 # #views. These slugs ARE those anchors — the menu was shipped pointing at them
@@ -58090,11 +58096,6 @@ def dinner_menu_view_of(menu, courses, occ=None, nights=None):
     }
 
 
-_FR_DAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
-_FR_MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-              "septembre", "octobre", "novembre", "décembre"]
-
-
 def dinner_nights_words_fr(days):
     """'vendredi 5 et samedi 6 novembre': the nights as a French menu says them."""
     ds = sorted(d for d in (x if isinstance(x, date) else parse_date(x) for x in days if x) if d)
@@ -72092,12 +72093,12 @@ def weather_for_stay(arrival=None, departure=None):
             seen.add(key)
             text, notes = MONTHS_AT_GUDANES.get(cur.month, ("", []))
             months.append({"month": cur.month,
-                           # app.py already defines MONTH_NAMES twice, both
-                           # 0-indexed with January first. A third copy here,
-                           # 1-indexed, was shadowed by the later of those and
-                           # read every month one ahead -- October answered
-                           # November and December raised IndexError. One
-                           # convention, used the way the file already uses it.
+                           # MONTH_NAMES is 0-indexed with January first. A
+                           # 1-indexed copy here was shadowed by a later one
+                           # and read every month one ahead -- October
+                           # answered November and December raised IndexError.
+                           # Since 16 Dec 2026 there is one, and
+                           # test_one_definition keeps it that way.
                            "name": MONTH_NAMES[cur.month - 1],
                            "text": text, "notes": list(notes)})
         if (cur.year, cur.month) >= (end.year, end.month):
@@ -87063,38 +87064,19 @@ _PUBLIC_BODY = b'<body class="g'
 #     among curly ones. They came from templates, from stored occasion names,
 #     from code and from translations; done here, it is done for all of them,
 #     and for whatever arrives next.
-#   - On a French or Spanish page a figure is written the way that language
-#     writes it: 3 800 € and 3.800 €, not €3,800; décembre and diciembre, not
-#     December. "Dates and prices are still in English" was the review's first
-#     French finding.
+#   - Figures on a French or Spanish page (3 800 €, décembre) are NOT done here:
+#     localise_figures writes them as translate_public_page translates the
+#     words. A copy of that job sat in typeset_text until 16 Dec 2026 and never
+#     ran once -- it asked whether the language was in MONTH_NAMES, a name a
+#     later line rebinds to the English months -- so it was removed rather
+#     than woken: test_sweep_26_nov holds the pages to no English date or price.
 #   - On a French page the English gloss under a French heading goes: it is
 #     there to help an English reader with the French, and translated it printed
 #     the heading twice ("Votre chambre Votre chambre").
 # ---------------------------------------------------------------------------
 _STRAIGHT_INSIDE = re.compile(r"(?<=[^\W\d_])'(?=[^\W_])")
 _STRAIGHT_PLURAL = re.compile(r"(?<=[sS])'(?=[\s.,;:!?)\]]|$)")
-_EURO_FIGURE = re.compile(r"€\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{2}))?(?!\d)")
 _FR_GLOSS = re.compile(r'\s*<span class="g-fr__en">[^<]*</span>')
-_MONTHS_EN = ("January", "February", "March", "April", "May", "June", "July", "August",
-              "September", "October", "November", "December")
-_DAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-MONTH_NAMES = {
-    "fr": ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-           "septembre", "octobre", "novembre", "décembre"),
-    "es": ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
-           "septiembre", "octubre", "noviembre", "diciembre"),
-}
-DAY_NAMES = {
-    "fr": ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"),
-    "es": ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"),
-}
-_MONTH_ALT = "|".join(_MONTHS_EN)
-# A month only beside a figure -- "5 December", "5 – 9 December 2026",
-# "December 2026" -- so an English word that happens to be a month name ("May
-# we...") in a sentence still waiting for its translation is never touched.
-_DATE_DAY_MONTH = re.compile(r"(?<!\w)(\d{1,2}(?:\s*[–-]\s*\d{1,2})?)(\s+)(" + _MONTH_ALT + r")\b")
-_DATE_MONTH_YEAR = re.compile(r"\b(" + _MONTH_ALT + r")(\s+)(\d{4})\b")
-_DATE_WEEKDAY = re.compile(r"\b(" + "|".join(_DAYS_EN) + r")(\s+)(?=\d{1,2}\b)")
 
 
 def typeset_text(text, lang):
@@ -87106,19 +87088,6 @@ def typeset_text(text, lang):
         out = _STRAIGHT_PLURAL.sub("’", _STRAIGHT_INSIDE.sub("’", out))
         if "'" in out:
             out = out.replace("'", "&#39;")   # any left are put back as they came
-    if lang in MONTH_NAMES:
-        months = dict(zip(_MONTHS_EN, MONTH_NAMES[lang]))
-        days = dict(zip(_DAYS_EN, DAY_NAMES[lang]))
-        out = _DATE_DAY_MONTH.sub(lambda m: m.group(1) + m.group(2) + months[m.group(3)], out)
-        out = _DATE_MONTH_YEAR.sub(lambda m: months[m.group(1)] + m.group(2) + m.group(3), out)
-        out = _DATE_WEEKDAY.sub(lambda m: days[m.group(1)] + m.group(2), out)
-        sep = "\u202f" if lang == "fr" else "."
-
-        def euro(m):
-            digits = m.group(1).replace(",", "")
-            whole = f"{int(digits):,}".replace(",", sep) if len(digits) > 3 else digits
-            return whole + ("," + m.group(2) if m.group(2) else "") + "\u00a0€"
-        out = _EURO_FIGURE.sub(euro, out)
     return out
 
 
@@ -154686,9 +154655,6 @@ def guest_email_history_page(guest_id):
 # endpoint"), so this would have taken the whole site down rather than serving a
 # stale page.
 # ---------------------------------------------------------------------------
-
-MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
-               "August", "September", "October", "November", "December"]
 
 
 # ---------------------------------------------------------------------------
