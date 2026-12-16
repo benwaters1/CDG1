@@ -791,6 +791,7 @@ body.staff-shell .btn-mini:hover{ border-color:var(--gold); color:var(--gold); b
   color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
 .nb-plan:hover, .nb-plan:focus-visible{ border-style:solid; }
 .nb-plan__price{ font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
+.nb-plan__rooms{ min-width:0; overflow-wrap:anywhere; line-height:1.4; }
 .nb-part{ color:var(--ink-soft); }
 .nb-split{ border:1px solid var(--gold); border-radius:10px; padding:10px 14px 4px; margin:12px 0 0; min-width:0; }
 .nb-split legend{ padding:0 6px; }
@@ -803,6 +804,8 @@ body.staff-shell .btn-mini:hover{ border-color:var(--gold); color:var(--gold); b
 .nb-split__name{ grid-column:1 / -1; margin:0; font-weight:600; }
 .nb-split__f{ display:flex; flex-direction:column; gap:3px; min-width:0; font-size:12px; color:var(--ink-soft); }
 .nb-split__f input{ width:100%; min-width:0; }
+.nb-split__n{ text-align:center; }
+.nb-split__f--price input{ font-variant-numeric:tabular-nums; }
 .nb-dates{ display:grid; grid-template-columns:1fr 1fr auto; gap:12px; align-items:end; }
 .nb-nights{ margin:0 0 10px; font-weight:600; white-space:nowrap; color:var(--ink); }
 .nb-quick{ display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 14px; }

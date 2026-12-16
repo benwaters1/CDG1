@@ -63455,17 +63455,17 @@ def send_party_reservation_link(conn, rooms):
         bill = booking_bill(conn, r["id"])
         figure = bill["total"] if bill else (r["total_price"] or 0)
         total += figure
-        lines.append(f"{room_title_and_plain(r['room_name'], conn)}: €{figure:,.2f}, "
+        lines.append(f"{room_title_and_plain(r['room_name'], conn)}: {money(figure)}, "
                      f"reference {r['reference_code']}")
     taxed = any((r["city_tax"] or 0) > 0 for r in rooms)
-    lines.append(f"For the {party_word(len(rooms))} rooms: €{total:,.2f}"
+    lines.append(f"For the {party_word(len(rooms))} rooms: {money(total)}"
                  + (" including taxe de séjour" if taxed else ""))
     subject, body, letter = render_email_template(conn, "room_reserved_party", {
         "guest_name": (lead["guest_name"] if lead["guest_name"] != lead["guest_email"]
                        else "there"),
         "room_name": words_and([room_title(r["room_name"], conn) for r in rooms]),
         "stay_lines": "\n".join(lines),
-        "total_price": f"€{total:,.2f}",
+        "total_price": money(total),
         "held_until": reservation_held_until(lead) or "the end of the hold",
         "finish_url": url_for("booking_finish", manage_token=lead["manage_token"], _external=True),
         "reference_code": ", ".join(r["reference_code"] for r in rooms),
@@ -66526,9 +66526,9 @@ def mark_party_payment_paid(conn, session):
         subject, body, letter = render_email_template(conn, "room_payment_received", {
             "guest_name": lead["guest_name"],
             "room_name": words_and([room_title(found[b]["room_name"], conn) for b, _a in shares]),
-            "amount": f"€{received:,.2f}",
+            "amount": money(received),
             "reference_code": ", ".join(found[b]["reference_code"] for b, _a in shares),
-            "balance_line": (f"Still to pay: €{owed_left:,.2f}." if owed_left > 0.005
+            "balance_line": (f"Still to pay: {money(owed_left)}." if owed_left > 0.005
                              else f"Your {party_word(len(shares))} rooms are now paid in full."),
             "account_block": ("Your bookings and balances:\n"
                               + url_for("guest_portal", token=portal_token, _external=True)
@@ -123662,10 +123662,10 @@ def room_confirmation_context(conn, booking, room_name, *, portal_url=""):
     if together:
         details.insert(details.index("") if "" in details else len(details),
                        f"For your {together['count_word']} rooms together: "
-                       f"€{together['owed']:,.2f} still to pay, in one payment:\n{together['url']}")
+                       f"{money(together['owed'])} still to pay, in one payment:\n{together['url']}")
         context["stay_details"] = "\n".join(details)
     return context, dict(
-        balance_due=(f"€{together['owed']:,.2f}" if together else balance_due),
+        balance_due=(money(together['owed']) if together else balance_due),
         manage_url=manage_url,
         pay_url=(together["url"] if together else
                  url_for("booking_pay", manage_token=booking["manage_token"], _external=True)

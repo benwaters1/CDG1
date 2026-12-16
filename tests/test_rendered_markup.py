@@ -155,6 +155,7 @@ UNREADABLE = {
     "restaurant_stripe_success": "no Stripe session",
     "stripe_success": "no Stripe session",
     "share_payment_success": "no Stripe session",
+    "party_payment_success": "no Stripe session",
     "workshop_stripe_success": "no Stripe session",
     # A file view answers 404 until something has been uploaded, and the run
     # gets a fresh upload directory on purpose so suites cannot inherit each

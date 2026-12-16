@@ -68,6 +68,11 @@ def _letters(conn, to):
 # keeps no words for one that carries a way in, which is every letter here.
 SENT = []
 
+# Whether the stand-in says a letter was delivered. The suite's mail falls
+# through to the held outbox, which says it was not; the resend's working
+# branch is the one where it went, so that check turns this on.
+DELIVERED = {"say": False}
+
 
 def _bodies(conn, to, subject_starts):
     return [b for t, s, b in SENT if t == to and s.startswith(subject_starts)]
@@ -104,7 +109,8 @@ def run():
 
     def send(to, subject, body, *a, **kw):
         SENT.append((to, subject, body))
-        return was_send(to, subject, body, *a, **kw)
+        went = was_send(to, subject, body, *a, **kw)
+        return True if DELIVERED["say"] else went
     m.send_email = send
     try:
         _checks(s, conn)
@@ -248,10 +254,16 @@ def _checks(s, conn):
             lead["reference_code"] in letter and other["reference_code"] in letter
             and f"/booking/{lead['manage_token']}/finish" in letter
             and f"/booking/{other['manage_token']}/finish" not in letter, detail=letter[:600])
-    owner.post(f"/admin/bookings/{other['id']}/reservation-link")
+    DELIVERED["say"] = True
+    try:
+        r = owner.post(f"/admin/bookings/{other['id']}/reservation-link", follow_redirects=True)
+    finally:
+        DELIVERED["say"] = False
     s.check("sent again from the other room, it is the same one letter",
             _letters(conn, to).count("room_reserved_party") == 2
             and "room_reserved" not in _letters(conn, to), detail=str(_letters(conn, to)))
+    s.check("and the owner is told it went to their address",
+            any(f"sent to {to.lower()}" in f.lower() for f in flashes(r)), detail=str(flashes(r)))
 
     s.section("One form for both rooms")
     guest = m.app.test_client()

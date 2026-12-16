@@ -63,6 +63,7 @@ NOT_LINKED_ON_PURPOSE = {
     "stripe_success": "Stripe returns here",
     "stripe_cancel": "Stripe returns here",
     "share_payment_success": "Stripe returns here",
+    "party_payment_success": "Stripe returns here",
     "restaurant_stripe_success": "Stripe returns here",
     "restaurant_stripe_cancel": "Stripe returns here",
     "workshop_stripe_success": "Stripe returns here",

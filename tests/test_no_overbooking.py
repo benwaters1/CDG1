@@ -94,6 +94,11 @@ def run():
     for fn, why in (("workshop_register", "a guest taking a place"),
                     ("workshop_manage", "a guest moving to another date")):
         src = inspect.getsource(m.app.view_functions[fn])
+        # Since 16 Dec the registration view only checks the private key and
+        # hands the form to register_sitting, which /p/<token> serves too:
+        # the claim lives there, so that is what is read.
+        if fn == "workshop_register":
+            src += inspect.getsource(m.register_sitting)
         s.check(f"{fn} claims before it writes ({why})",
                 "claim_workshop_places" in src,
                 detail="check-then-write with nothing joining them is the bug "
