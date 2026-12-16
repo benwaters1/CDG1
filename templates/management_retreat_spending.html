@@ -1,0 +1,253 @@
+{% extends "base.html" %}
+{% block title %}What each retreat spent{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>What each retreat spent</h1>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <a href="{{ url_for('management_workshop_margins', **{'from': data.start.isoformat(), 'to': data.end.isoformat()}) }}" class="btn-ghost">Atelier margins</a>
+    <a href="{{ url_for('admin_receipts') }}" class="btn-ghost">Receipts</a>
+    <a href="{{ url_for('export_retreat_spending_csv', **request.args) }}" class="btn-ghost">Export CSV</a>
+  </div>
+</div>
+
+<p class="pay-disclaimer" style="margin-top:-10px;">
+  From the receipts, in euros, VAT included as paid. A receipt for shopping is placed by its date:
+  during a retreat it is that retreat's; in the {{ data.ahead_days }} day{{ '' if data.ahead_days == 1 else 's' }}
+  before one starts it was bought ahead for it; otherwise it is the house's general shopping. Two retreats
+  on the same days share it by their guests, and a retreat nobody booked takes nothing. Move any receipt,
+  or a share of it, and it stays where you put it.
+</p>
+
+<form method="get" class="search-bar" style="margin-bottom:16px;">
+  <div>
+    <label class="field-label" for="from">Retreats starting from</label>
+    <input type="date" id="from" name="from" value="{{ data.start.isoformat() }}">
+  </div>
+  <div>
+    <label class="field-label" for="to">to</label>
+    <input type="date" id="to" name="to" value="{{ data.end.isoformat() }}">
+  </div>
+  <button type="submit" class="btn-mini">Show</button>
+</form>
+
+<div class="stat-tiles">
+  <div class="stat-tile"><span class="stat-tile-body">
+    <span class="stat-tile-value">{{ data.spent|money }}</span>
+    <span class="stat-tile-label">Shopping for retreats</span></span></div>
+  <div class="stat-tile"><span class="stat-tile-body">
+    <span class="stat-tile-value">{{ data.ahead|money }}</span>
+    <span class="stat-tile-label">of it bought ahead</span></span></div>
+  <div class="stat-tile"><span class="stat-tile-body">
+    <span class="stat-tile-value">{{ data.general_total|money }}</span>
+    <span class="stat-tile-label">General shopping, same dates</span></span></div>
+  <div class="stat-tile"><span class="stat-tile-body">
+    <span class="stat-tile-value">{{ data.unsorted|length }}</span>
+    <span class="stat-tile-label">Receipt{{ '' if data.unsorted|length == 1 else 's' }} not placed yet</span></span></div>
+</div>
+
+{% if not data.shopping %}
+<div class="detail-card" style="max-width:840px; border-left:3px solid #b8860b;">
+  <h3 style="margin-top:0;">No category counts as shopping</h3>
+  <p class="field-hint" style="margin-top:0;">
+    So only receipts you have put on a retreat yourself are here. Tick the categories below.
+  </p>
+</div>
+{% endif %}
+
+{% if data.rows %}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Retreat</th><th class="num">Guests</th><th class="num">Taken</th>
+        <th class="num">Bought ahead</th><th class="num">During it</th><th class="num">Put there by you</th>
+        <th class="num">Shopping</th><th class="num">Per guest</th>
+        <th>Budget</th><th class="num">Against it</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in data.rows %}
+      <tr id="sitting-{{ r.id }}"{% if r.over %} class="row-alert"{% endif %}>
+        <th scope="row"><a href="#lines-{{ r.id }}">{{ r.title }}</a>
+          <span class="field-hint" style="display:block; font-weight:400;">{{ r.start_date|date_short }}{% if r.end_date != r.start_date %} to {{ r.end_date|date_short }}{% endif %}</span></th>
+        <td class="num">{{ r.heads }}{% if r.capacity %} / {{ r.capacity }}{% endif %}</td>
+        <td class="num">{{ r.revenue|money }}</td>
+        <td class="num">{{ r.ahead|money }}</td>
+        <td class="num">{{ r.during|money }}</td>
+        <td class="num">{{ r.yours|money }}</td>
+        <td class="num"><strong>{{ r.spent|money }}</strong></td>
+        <td class="num">{% if r.per_head is not none %}{{ r.per_head|money }}{% else %}&mdash;{% endif %}</td>
+        <td>
+          <form method="post" action="{{ url_for('save_retreat_budget', session_id=r.id) }}" class="rs-budget">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="from" value="{{ data.start.isoformat() }}">
+            <input type="hidden" name="to" value="{{ data.end.isoformat() }}">
+            <input type="text" inputmode="decimal" name="budget" aria-label="Shopping budget for {{ r.title }}, {{ r.start_date|date_short }}"
+                   value="{{ '%.2f'|format(r.budget) if r.budget is not none else '' }}" placeholder="Not set">
+            <button type="submit" class="btn-mini">Save</button>
+          </form>
+          {% if r.budget_per_head is not none %}<span class="field-hint">{{ r.budget_per_head|money }} a guest</span>{% endif %}
+        </td>
+        <td class="num">
+          {% if r.against is not none %}
+          <span style="color:{{ 'var(--danger)' if r.over else 'inherit' }};">{{ (-r.against)|money if r.over else r.against|money }} {{ 'over' if r.over else 'left' }}</span>
+          {% else %}<span class="upload-hint">not set</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <th scope="row">All {{ data.rows|length }}</th>
+        <td class="num">{{ data.rows|sum(attribute='heads') }}</td>
+        <td class="num">{{ data.revenue|money }}</td>
+        <td class="num">{{ data.ahead|money }}</td>
+        <td class="num">{{ data.during|money }}</td>
+        <td class="num">{{ data.yours|money }}</td>
+        <td class="num"><strong>{{ data.spent|money }}</strong></td>
+        <td class="num"></td><td></td><td class="num"></td>
+      </tr>
+    </tfoot>
+  </table>
+</div>
+<p class="upload-hint">A budget left empty is not set, never a budget of nothing. Over its budget, a retreat
+  running or in the fortnight either side is on your home page until it is not.</p>
+{% else %}
+<div class="empty-state">No retreat starts in these dates.</div>
+{% endif %}
+
+{% macro move_form(line, current) %}
+<form method="post" action="{{ url_for('admin_receipt_retreat', snap_id=line.snap_id) }}" class="rs-move">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="back" value="spending">
+  <input type="hidden" name="from" value="{{ data.start.isoformat() }}">
+  <input type="hidden" name="to" value="{{ data.end.isoformat() }}">
+  <select name="place_0" aria-label="Where receipt {{ line.snap_id }} goes">
+    <option value="general" {{ 'selected' if current is none }}>General</option>
+    {% for r in data.rows %}<option value="{{ r.id }}" {{ 'selected' if current == r.id }}>{{ r.title }}, {{ r.start_date|date_short }}</option>{% endfor %}
+  </select>
+  <button type="submit" class="btn-mini">Move all of it</button>
+</form>
+{% endmacro %}
+
+{% for r in data.rows if r.lines %}
+<div class="detail-card" id="lines-{{ r.id }}">
+  <h2 class="section-heading">{{ r.title }}, {{ r.start_date|date_short }}: {{ r.lines|length }} receipt{{ '' if r.lines|length == 1 else 's' }}, {{ r.spent|money }}</h2>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Receipt</th><th>Date</th><th>Shop</th><th>How</th><th class="num">Counted</th><th>Move it</th></tr></thead>
+      <tbody>
+        {% for line in r.lines %}
+        <tr>
+          <th scope="row"><a href="{{ url_for('admin_receipt', snap_id=line.snap_id) }}#retreat">#{{ line.snap_id }}</a></th>
+          <td>{{ line.day|date_short }}</td>
+          <td>{{ line.vendor }}{% if line.words %}<span class="field-hint" style="display:block;">{{ line.words }}{% if line.kind == 'guessed' %}, as its shop's other receipts{% elif line.kind == 'split' %}, its shopping part{% endif %}</span>{% endif %}</td>
+          <td>{{ line.how_words }}{% if line.shared %}<span class="field-hint" style="display:block;">a share of {{ line.euros|money }}</span>{% endif %}</td>
+          <td class="num">{{ line.amount|money }}</td>
+          <td>{% if line.shared %}<a class="small-link" href="{{ url_for('admin_receipt', snap_id=line.snap_id) }}#retreat">Change the shares</a>{% else %}{{ move_form(line, r.id) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><th scope="row" colspan="4">{{ r.title }}</th><td class="num"><strong>{{ r.spent|money }}</strong></td><td></td></tr></tfoot>
+    </table>
+  </div>
+</div>
+{% endfor %}
+
+<div class="detail-card" id="general">
+  <h2 class="section-heading">General shopping, {{ data.start|date_short }} to {{ data.end|date_short }}: {{ data.general_total|money }}</h2>
+  {% if data.general %}
+  <details{% if data.general|length <= 12 %} open{% endif %}>
+    <summary class="small-link">{{ data.general|length }} receipt{{ '' if data.general|length == 1 else 's' }} on no retreat</summary>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Receipt</th><th>Date</th><th>Shop</th><th>How</th><th class="num">Counted</th><th>Move it</th></tr></thead>
+        <tbody>
+          {% for line in data.general %}
+          <tr>
+            <th scope="row"><a href="{{ url_for('admin_receipt', snap_id=line.snap_id) }}#retreat">#{{ line.snap_id }}</a></th>
+            <td>{{ line.day|date_short }}</td>
+            <td>{{ line.vendor }}{% if line.words %}<span class="field-hint" style="display:block;">{{ line.words }}</span>{% endif %}</td>
+            <td>{{ line.how_words }}</td>
+            <td class="num">{{ line.amount|money }}</td>
+            <td>{% if line.shared %}<a class="small-link" href="{{ url_for('admin_receipt', snap_id=line.snap_id) }}#retreat">Change the shares</a>{% else %}{{ move_form(line, none) }}{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><th scope="row" colspan="4">General shopping</th><td class="num"><strong>{{ data.general_total|money }}</strong></td><td></td></tr></tfoot>
+      </table>
+    </div>
+  </details>
+  {% else %}
+  <p class="upload-hint">None in these dates.</p>
+  {% endif %}
+</div>
+
+{% if data.unsorted %}
+<div class="detail-card" id="unsorted" style="border-left:3px solid #b8860b;">
+  <h2 class="section-heading">Not placed yet: {{ data.unsorted|length }} receipt{{ '' if data.unsorted|length == 1 else 's' }}{% if data.unsorted_total %}, {{ data.unsorted_total|money }} in euros{% endif %}</h2>
+  <p class="upload-hint">No category yet and a shop never given one, or paid in another currency with no bank line yet,
+    so the house cannot tell whether it was shopping. Each is placed by itself once it can be, or put it somewhere now.</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Receipt</th><th>Date</th><th>Shop</th><th class="num">Paid</th><th>Why</th><th>Put it on</th></tr></thead>
+      <tbody>
+        {% for line in data.unsorted %}
+        <tr>
+          <th scope="row"><a href="{{ url_for('admin_receipt', snap_id=line.snap_id) }}#retreat">#{{ line.snap_id }}</a></th>
+          <td>{{ line.day|date_short }}</td>
+          <td>{{ line.vendor }}</td>
+          <td class="num">{% if line.euros is not none %}{{ line.euros|money }}{% else %}{{ '%.2f'|format(line.total) }} {{ line.currency }}{% endif %}</td>
+          <td>{{ 'No category yet' if line.kind == 'unsorted' else 'Not in euros, no bank line yet' }}</td>
+          <td>{% if line.euros is not none %}{{ move_form(line, 'unplaced') }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if data.left_out.n or data.slips_left %}
+<p class="upload-hint">
+  {% if data.left_out.n %}{{ data.left_out.n }} receipt{{ '' if data.left_out.n == 1 else 's' }} of other kinds in these dates
+  ({{ data.left_out.amount|money }}: repairs, fuel, fees and the like) {{ 'is' if data.left_out.n == 1 else 'are' }} not shopping and not here,
+  unless you put one on a retreat from its own page.{% endif %}
+  {% if data.slips_left %}{{ data.slips_left }} card slip{{ '' if data.slips_left == 1 else 's' }} left out: the receipt
+  {{ 'it' if data.slips_left == 1 else 'each' }} paid is counted instead.{% endif %}
+</p>
+{% endif %}
+
+<div class="detail-card" id="settings">
+  <h2 class="section-heading">What counts as shopping</h2>
+  <form method="post" action="{{ url_for('save_retreat_shopping_settings') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="from" value="{{ data.start.isoformat() }}">
+    <input type="hidden" name="to" value="{{ data.end.isoformat() }}">
+    {% if categories %}
+    <p class="upload-hint">{% if ticked %}The categories you ticked.{% else %}Not ticked yet, so these are the ones named for goods,
+      supplies or meals.{% endif %} A receipt in any other is left out, unless you put it on a retreat yourself.</p>
+    <div class="rs-cats">
+      {% for c in categories %}
+      <label class="checkbox-row"><input type="checkbox" name="category" value="{{ c.id }}" {{ 'checked' if c.on }}> {{ c.label }}</label>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="upload-hint">The categories have not been read from Pennylane yet.</p>
+    {% endif %}
+    <label class="field-label" for="rs-ahead">Shopping for a retreat starts this many days before it</label>
+    <input id="rs-ahead" type="number" name="ahead_days" min="0" max="30" inputmode="numeric" value="{{ data.ahead_days }}">
+    <button type="submit" class="btn-primary">Save</button>
+  </form>
+</div>
+
+<style>
+  .rs-budget, .rs-move { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+  .rs-budget input { flex: 0 0 7em; min-width: 0; }
+  .rs-move select { flex: 1 1 12em; min-width: 0; max-width: 100%; }
+  .rs-cats { columns: 2 18em; margin: 8px 0 12px; }
+  .rs-cats .checkbox-row { break-inside: avoid; }
+</style>
+
+{% endblock %}

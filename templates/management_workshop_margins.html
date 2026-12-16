@@ -6,14 +6,16 @@
   <h1>What an atelier leaves</h1>
   <div style="display:flex; gap:10px; flex-wrap:wrap;">
     <a href="{{ url_for('admin_workshops') }}" class="btn-ghost">Ateliers</a>
+    <a href="{{ url_for('management_retreat_spending', **request.args) }}" class="btn-ghost">What each retreat spent</a>
     <a href="{{ url_for('export_workshop_margins_csv', **request.args) }}" class="btn-ghost">Export CSV</a>
   </div>
 </div>
 
 <p class="pay-disclaimer" style="margin-top:-10px;">
-  Materials only, and deliberately. What an instructor is paid is a private arrangement that
+  Materials and shopping only, and deliberately. What an instructor is paid is a private arrangement that
   varies per person and per session, and a page that guessed at it would be wrong in a way somebody
-  could read as a statement about their fee. Materials are a number the house already records.
+  could read as a statement about their fee. Materials are what an atelier uses from stock; shopping is
+  what its receipts came to, VAT included, placed as <a href="{{ url_for('management_retreat_spending', **request.args) }}">What each retreat spent</a> places them.
 </p>
 
 <form method="get" class="search-bar" style="margin-bottom:16px;">
@@ -36,6 +38,9 @@
     <span class="stat-tile-value">{{ euro(data.materials) }}</span>
     <span class="stat-tile-label">Materials</span></span></div>
   <div class="stat-tile"><span class="stat-tile-body">
+    <span class="stat-tile-value">{{ euro(data.shopping) }}</span>
+    <span class="stat-tile-label">Shopping</span></span></div>
+  <div class="stat-tile"><span class="stat-tile-body">
     <span class="stat-tile-value">{{ euro(data.margin) }}</span>
     <span class="stat-tile-label">Left after them</span></span></div>
 </div>
@@ -50,12 +55,22 @@
 </div>
 {% endif %}
 
+{% if data.both_sessions %}
+<div class="detail-card" style="max-width:840px; border-left:3px solid #b8860b;">
+  <h3 style="margin-top:0;">{{ data.both_sessions }} session{{ '' if data.both_sessions == 1 else 's' }} have both materials and shopping</h3>
+  <p class="field-hint" style="margin-top:0;">
+    A thing bought on a receipt for the session and also recorded as its material is counted twice there.
+    Where that has happened, move the receipt to general shopping or take the material off.
+  </p>
+</div>
+{% endif %}
+
 {% if data.rows %}
 <div class="table-wrap">
   <table class="data-table">
     <thead>
       <tr><th>Session</th><th class="num">Places</th><th class="num">Filled</th>
-      <th class="num">Taken</th><th class="num">Materials</th><th class="num">Left</th><th class="num">Per head</th></tr>
+      <th class="num">Taken</th><th class="num">Materials</th><th class="num">Shopping</th><th class="num">Left</th><th class="num">Per head</th></tr>
     </thead>
     <tbody>
       {% for r in data.rows %}
@@ -65,6 +80,7 @@
         <td class="num">{% if r.fill is not none %}{{ r.fill }}%{% else %}&mdash;{% endif %}</td>
         <td class="num">{{ euro(r.revenue) }}</td>
         <td class="num">{{ euro(r.materials) }}</td>
+        <td class="num"><a href="{{ url_for('management_retreat_spending', **{'from': r.start, 'to': r.start}) }}#lines-{{ r.session_id }}">{{ euro(r.shopping) }}</a></td>
         <td class="num"><strong>{{ euro(r.margin) }}</strong></td>
         <td class="num">{% if r.per_head is not none %}{{ euro(r.per_head) }}{% else %}&mdash;{% endif %}</td>
       </tr>
