@@ -92,26 +92,30 @@ def cleanup():
     conn.execute("DELETE FROM receipt_bank_names WHERE vendor LIKE 'Zz%'")
     conn.execute("DELETE FROM receipt_snaps WHERE description = ?", (TAG,))
     conn.execute("DELETE FROM pennylane_transactions WHERE id LIKE '9931%'")
-    conn.execute("DELETE FROM company_register WHERE siren IN (?, ?)", (OME, FOURNIL))
+    conn.execute("DELETE FROM company_register WHERE siren IN (?, ?, '999999999')",
+                 (OME, FOURNIL))
     conn.commit()
     conn.close()
 
 
-# The register, as it answers: an O.M.E. in Les Cabannes for its number, one
-# bakery for its name, and a hundred and nineteen Intermarchés.
+# The register, as it answers: an O.Q.Z. in Les Cabannes for its number (as
+# O.M.E. is Maison Beaucoup), one bakery for its name, and a hundred and
+# nineteen Intermarchés. The names are made up, and so are the shops'
+# below: the suite runs on a copy of the real database, whose bank lines
+# carry the real ones.
 ANSWERS = {
     OME: {"total_results": 1, "results": [{
-        "siren": OME, "nom_complet": "O.M.E.", "nom_raison_sociale": "O.M.E.", "sigle": None,
+        "siren": OME, "nom_complet": "O.Q.Z.", "nom_raison_sociale": "O.Q.Z.", "sigle": None,
         "etat_administratif": "A",
         "siege": {"libelle_commune": "LES CABANNES", "liste_enseignes": None,
                   "nom_commercial": None}, "matching_etablissements": []}]},
-    "Zz Fournil Cabannais": {"total_results": 1, "results": [{
-        "siren": FOURNIL, "nom_complet": "LE FOURNIL CABANNAIS",
-        "nom_raison_sociale": "LE FOURNIL CABANNAIS", "sigle": None, "etat_administratif": "A",
+    "Zzfournil Cabannais": {"total_results": 1, "results": [{
+        "siren": FOURNIL, "nom_complet": "LE ZZFOURNIL CABANNAIS",
+        "nom_raison_sociale": "LE ZZFOURNIL CABANNAIS", "sigle": None, "etat_administratif": "A",
         "siege": {"libelle_commune": "LES CABANNES",
-                  "liste_enseignes": ["LE FOURNIL CABANNAIS"]},
+                  "liste_enseignes": ["LE ZZFOURNIL CABANNAIS"]},
         "matching_etablissements": [{"libelle_commune": "LES CABANNES",
-                                     "liste_enseignes": ["LE FOURNIL CABANNAIS"]}]}]},
+                                     "liste_enseignes": ["LE ZZFOURNIL CABANNAIS"]}]}]},
     "Zz Intermarche": {"total_results": 119, "results": [
         {"siren": "987787421", "nom_raison_sociale": "CALAO 16", "siege": {},
          "matching_etablissements": [{"liste_enseignes": ["INTERMARCHE"],
@@ -165,10 +169,10 @@ def _run(s, oc, register):
 
     # ------------------------------------------------------------------
     s.section("Who the business is")
-    beaucoup = receipt("Zz Maison Beaucoup", day(10), 400.0, vendor_vat="42445550900036")
+    beaucoup = receipt("Zz Maison Beaucoup", day(10), 400.07, vendor_vat="42445550900036")
     m._receipt_company_step(beaucoup)
     row = snap(beaucoup)
-    s.check("by the number on the paper: O.M.E., found by its number",
+    s.check("by the number on the paper: O.Q.Z., found by its number",
             row["company_siren"] == OME and row["company_how"] == "number"
             and register.asked[-1] == {"q": OME, "per_page": 1},
             detail=f"{row['company_siren']} {row['company_how']} {register.asked}")
@@ -176,26 +180,26 @@ def _run(s, oc, register):
     kept = conn.execute("SELECT * FROM company_register WHERE siren = ?", (OME,)).fetchone()
     conn.close()
     s.check("what the register said is kept: its legal name and its town",
-            kept is not None and kept["legal_name"] == "O.M.E."
+            kept is not None and kept["legal_name"] == "O.Q.Z."
             and m.json.loads(kept["towns"]) == ["LES CABANNES"])
     asked = len(register.asked)
-    second = receipt("Zz Maison Beaucoup", day(9), 12.5, vendor_vat="FR09424455509")
+    second = receipt("Zz Maison Beaucoup", day(9), 12.53, vendor_vat="FR09424455509")
     m._receipt_company_step(second)
     s.check("the same business on another receipt is not asked about again",
             len(register.asked) == asked and snap(second)["company_siren"] == OME,
             detail=str(register.asked[asked:]))
-    bakery = receipt("Zz Fournil Cabannais", day(10), 8.4)
+    bakery = receipt("Zzfournil Cabannais", day(10), 8.43)
     m._receipt_company_step(bakery)
     s.check("with no number, by its name, when one business round here answers to it",
             snap(bakery)["company_siren"] == FOURNIL and snap(bakery)["company_how"] == "name"
             and register.asked[-1].get("departement") == m.COMPANY_REGISTER_AREA,
             detail=str(register.asked[-1]))
-    chain = receipt("Zz Intermarche", day(10), 31.0)
+    chain = receipt("Zz Intermarche", day(10), 31.07)
     m._receipt_company_step(chain)
     s.check("a chain that answers a hundred times is no answer",
             snap(chain)["company_siren"] is None and snap(chain)["company_how"] == "none")
     asked = len(register.asked)
-    foreign = receipt("Zz Anthropic", day(10), 86.0, currency="AUD")
+    foreign = receipt("Zz Anthropic", day(10), 86.03, currency="AUD")
     m._receipt_company_step(foreign)
     s.check("a bill in dollars with no French number is not asked about at all",
             len(register.asked) == asked and snap(foreign)["company_how"] == "none")
@@ -203,7 +207,7 @@ def _run(s, oc, register):
     # ------------------------------------------------------------------
     s.section("The register being down stops nothing")
     register.down = True
-    lost = receipt("Zz Fournil Cabannais", day(4), 6.2)
+    lost = receipt("Zzfournil Cabannais", day(4), 6.23)
     m._receipt_company_step(lost)
     register.down = False
     row = snap(lost)
@@ -215,7 +219,7 @@ def _run(s, oc, register):
             and m.receipt_company_due(row, now=m.datetime.now(m.timezone.utc)
                                       + m.timedelta(hours=25)))
     conn = db()
-    conn.execute("UPDATE receipt_snaps SET vendor = 'Zz Fournil of Ussat' WHERE id = ?", (lost,))
+    conn.execute("UPDATE receipt_snaps SET vendor = 'Zzfournil of Ussat' WHERE id = ?", (lost,))
     conn.commit()
     conn.close()
     s.check("a shop the owner corrects is asked about again at once",
@@ -243,9 +247,9 @@ def _run(s, oc, register):
 
     # ------------------------------------------------------------------
     s.section("A bank line in the company's name names the shop")
-    shop = receipt("Zz Maison Beaucoup", day(6), 400.0, vendor_vat="42445550900036")
-    bank_line("99310001", day(5), -400.0, "CB O.M.E. LES CABANNES 10/12")
-    bank_line("99310002", day(5), -400.0, "CB GARAGE DU PONT 10/12")
+    shop = receipt("Zz Maison Beaucoup", day(6), 400.07, vendor_vat="42445550900036")
+    bank_line("99310001", day(5), -400.07, "CB O.Q.Z. LES CABANNES 10/12")
+    bank_line("99310002", day(5), -400.07, "CB GARAGE DU PONT 10/12")
     s.check("before the register is asked, two lines of €400 and neither names it: none taken",
             choice(shop) is None, detail=str(choice(shop)))
     m._receipt_company_step(shop)
@@ -258,15 +262,78 @@ def _run(s, oc, register):
     s.check("the worker's own step takes it, as matched by itself",
             row["bank_txn_id"] == "99310001" and row["bank_how"] == "auto",
             detail=f"{row['bank_txn_id']} {row['bank_how']}")
-    company = {"legal_name": "O.M.E.", "sigle": "", "trade_names": [], "towns": ["LES CABANNES"]}
+    company = {"legal_name": "O.Q.Z.", "sigle": "", "trade_names": [], "towns": ["LES CABANNES"]}
     s.check("its initials alone, in another town, are not its name",
-            not m.receipt_label_names_company(company, "CB OME TOULOUSE 10/12")
-            and m.receipt_label_names_company(company, "CB OME LES CABANNES 10/12"))
+            not m.receipt_label_names_company(company, "CB OQZ TOULOUSE 10/12")
+            and m.receipt_label_names_company(company, "CB OQZ LES CABANNES 10/12"))
     baker = {"legal_name": "BOULANGERIE MARTIN", "sigle": "", "trade_names": [],
              "towns": ["FOIX"]}
     s.check("a word every other business has is never its name on its own",
             not m.receipt_label_names_company(baker, "CB BOULANGERIE DU PONT")
             and m.receipt_label_names_company(baker, "CB MARTIN FOIX"))
+
+    # ------------------------------------------------------------------
+    # 16 Dec 2026, on the live receipts: ACTION is inside TRANSACTION, which
+    # every Wise card line says, so every card payment named Action; and
+    # Spar Les Cabannes was offered Le Fournil, both being in Les Cabannes.
+    s.section("A name is a whole word, and a town is nobody's name")
+    wise = "Card transaction of {} EUR issued by {}".format
+    s.check("Action is not named by every card payment, only by its own",
+            not m.receipt_name_matches("Action", wise("31.94", "Microsoft Payments MSBILL.INFO"))
+            and m.receipt_name_matches("Action", wise("92.97", "Action 4324 Foix")))
+    s.check("a shop's town does not name it, its own name beside the town does",
+            not m.receipt_name_matches("Spar Les Cabannes", wise("12.30", "Le Fournil LES CABANNES"))
+            and not m.receipt_name_matches("E.Leclerc Foix", wise("40.00", "Intermarche Foix FOIX"))
+            and m.receipt_name_matches("Spar Les Cabannes", wise("12.44", "Spar LES CABANNES")))
+    s.check("a name the bank runs together or cuts short is still its name",
+            m.receipt_name_matches("Carrefour Market", "CB CARREFOUR MKT 12/11")
+            and m.receipt_name_matches("Super U", "CB SUPERU TARASCON")
+            and m.receipt_name_matches("E.Leclerc", "CB ELECLERC FOIX")
+            and m.receipt_name_matches("Intermarché", "CB INTERMARCH FOIX"))
+    bank_line("99310011", day(30), -5.03, wise("5.03", "Zzbar ZZBOURG"))
+    bank_line("99310012", day(30), -6.03, wise("6.03", "Zzboucherie ZZBOURG"))
+    conn = db()
+    before = "ZZBOURG" in m.receipt_place_words(conn)
+    conn.close()
+    bank_line("99310013", day(30), -7.03, wise("7.03", "Zzpharma ZZBOURG"))
+    conn = db()
+    places = m.receipt_place_words(conn)
+    conn.close()
+    s.check("a word the bank's lines carry after three shops' names is a place",
+            not before and "ZZBOURG" in places and "ZZBAR" not in places)
+    s.check("and so names none of them",
+            not m.receipt_name_matches("Zzmode Zzbourg", wise("5.00", "Zzbar ZZBOURG"), places)
+            and m.receipt_name_matches("Zzbar", wise("5.00", "Zzbar ZZBOURG"), places))
+    conn = db()
+    conn.execute("INSERT OR REPLACE INTO company_register (siren, legal_name, towns, fetched_at) "
+                 "VALUES ('999999999', 'ZZFIRME', ?, ?)",
+                 (m.json.dumps(["ZZVILLE-SUR-ZZ"]), m.datetime.now(m.timezone.utc).isoformat()))
+    conn.commit()
+    places = m.receipt_place_words(conn)
+    conn.close()
+    s.check("a town the company register gives for a business is a place",
+            "ZZVILLE" in places)
+    pamiers = {"legal_name": "PAMIERS", "sigle": "", "trade_names": [], "towns": ["PAMIERS"]}
+    s.check("a business registered under its town's name is not every line from there",
+            not m.receipt_label_names_company(pamiers, wise("37.05", "Action 4375 Pamiers")))
+    s.check("a wording learned from a pick that is only a town names nobody",
+            not m.receipt_label_learned([["TRANSACTION", "ISSUED", "CABANNES"]],
+                                        wise("9.00", "Le Fournil LES CABANNES")))
+    nowhere = receipt("Zz Nowhere Shop", day(16), 9.03)
+    conn = db()
+    learnt = m.receipt_learn_bank_name(conn, snap(nowhere), wise("9.03", "SARL LES CABANNES"))
+    conn.commit()
+    conn.close()
+    s.check("and a pick whose line says only where is not learned as the shop's name",
+            learnt is None, detail=str(learnt))
+    s.check("one learned before TRANSACTION was a word every line has still works",
+            m.receipt_label_learned([["TRANSACTION", "ISSUED", "ZZBAKERY", "CABANNES"]],
+                                    wise("9.00", "Zzbakery LES CABANNES")))
+    action = receipt("Action", day(16), 17.77)
+    bank_line("99310014", day(15), -17.77, wise("17.77", "Microsoft Payments MSBILL.INFO"))
+    bank_line("99310015", day(15), -17.77, "CB ZZBAR FOIX")
+    s.check("so a card payment to someone else is never taken for an Action receipt by itself",
+            choice(action) is None, detail=str(choice(action)))
 
     # ------------------------------------------------------------------
     s.section("Nearly fitting: offered to the owner, never taken")
@@ -276,10 +343,10 @@ def _run(s, oc, register):
     y, mo = (read_as.year, read_as.month - 2) if read_as.month > 2 else (read_as.year - 1,
                                                                         read_as.month + 10)
     paid = read_as.replace(year=y, month=mo)
-    misread = receipt("Zz Fournil Cabannais", read_as.isoformat(), 27.3, company_siren=FOURNIL,
+    misread = receipt("Zzfournil Cabannais", read_as.isoformat(), 27.37, company_siren=FOURNIL,
                       company_how="name")
-    bank_line("99310003", paid.isoformat(), -27.3, "CB LE FOURNIL LES CABANNES")
-    bank_line("99310004", (paid + m.timedelta(days=1)).isoformat(), -27.3, "CB TABAC PRESSE")
+    bank_line("99310003", paid.isoformat(), -27.37, "CB LE ZZFOURNIL LES CABANNES")
+    bank_line("99310004", (paid + m.timedelta(days=1)).isoformat(), -27.37, "CB TABAC PRESSE")
     found = near(misread)
     s.check("the same total two months before, from the same business, is offered",
             [c["id"] for c in found] == ["99310003"] and found[0]["kind"] == "date"
@@ -293,25 +360,52 @@ def _run(s, oc, register):
     s.check("its page shows it, and what picking it puts right",
             r.status_code == 200 and "From the same business, nearly fitting" in page
             and f"This one, dated {m.format_date_short(paid.isoformat())}" in page
-            and "LE FOURNIL CABANNAIS" in page,
+            and "LE ZZFOURNIL CABANNAIS" in page,
             detail=f"{r.status_code} {page[max(0, page.find('bank line') - 100):][:600]}")
-    off = receipt("Zz Fournil Cabannais", day(3), 26.3, company_siren=FOURNIL,
+    off = receipt("Zzfournil Cabannais", day(3), 26.37, company_siren=FOURNIL,
                   company_how="name")
-    bank_line("99310005", day(2), -27.3, "CB LE FOURNIL LES CABANNES")
-    bank_line("99310006", day(2), -27.2, "CB SPAR AX LES THERMES")
+    bank_line("99310005", day(2), -27.37, "CB LE ZZFOURNIL LES CABANNES")
+    bank_line("99310006", day(2), -27.27, "CB SPAR AX LES THERMES")
     found = near(off)
     s.check("a euro more near its date, from the same business, is offered as a total misread",
             [c["id"] for c in found] == ["99310005"] and found[0]["kind"] == "total"
-            and found[0]["to"] == 27.3, detail=str(found))
-    stranger = receipt("Zz Quincaillerie Rouge", read_as.isoformat(), 54.1)
-    bank_line("99310007", paid.isoformat(), -54.1, "CB DECATHLON FOIX")
+            and found[0]["to"] == 27.37, detail=str(found))
+    stranger = receipt("Zz Quincaillerie Rouge", read_as.isoformat(), 54.13)
+    bank_line("99310007", paid.isoformat(), -54.13, "CB DECATHLON FOIX")
     s.check("the same figures on a line that does not name the business are never offered",
             near(stranger) == [])
-    fits = receipt("Zz Fournil Cabannais", day(20), 4.4, company_siren=FOURNIL,
+    fits = receipt("Zzfournil Cabannais", day(20), 4.47, company_siren=FOURNIL,
                    company_how="name")
-    bank_line("99310008", day(19), -4.4, "CB LE FOURNIL LES CABANNES")
+    bank_line("99310008", day(19), -4.47, "CB LE ZZFOURNIL LES CABANNES")
     s.check("a line that fits exactly is a choice, not a near miss",
             near(fits) == [] and choice(fits) == "99310008")
+    shop_a = receipt("Action", day(14), 31.53)
+    bank_line("99310021", day(13), -31.83, wise("31.83", "Action 4324 Foix"))
+    bank_line("99310022", day(13), -31.97, wise("31.97", "Microsoft Payments MSBILL.INFO"))
+    found = near(shop_a)
+    s.check("Action is offered its own line nearly fitting, and nobody else's",
+            "99310021" in [c["id"] for c in found] and "99310022" not in [c["id"] for c in found]
+            and all(m.re.search(r"\bAction\b", c["label"]) for c in found), detail=str(found))
+    spar = receipt("Zzspar Les Cabannes", day(12), 12.47)
+    bank_line("99310023", day(12), -12.33, wise("12.33", "Zzfournil LES CABANNES"))
+    bank_line("99310024", day(12), -12.57, wise("12.57", "Zzspar LES CABANNES"))
+    found = near(spar)
+    s.check("a shop in Les Cabannes is offered its own line, not the bakery's next door",
+            [c["id"] for c in found] == ["99310024"], detail=str(found))
+    less = receipt("Zzsuper U", day(8), 86.77)
+    exact = receipt("Zzsuper U", day(6), 88.77)
+    bank_line("99310025", day(6), -88.77, wise("88.77", "Zzsuper U 9232742 09TARASCON SU"))
+    bank_line("99310026", day(8), -84.83, wise("84.83", "Zzsuper U 9236130 09TARASCON SU"))
+    found = [c["id"] for c in near(less)]
+    s.check("a line that is exactly another receipt's is not offered as this one misread",
+            found == ["99310026"] and choice(exact) == "99310025", detail=str(found))
+    conn = db()
+    conn.execute("UPDATE receipt_snaps SET set_aside_at = ? WHERE id = ?",
+                 (m.datetime.now(m.timezone.utc).isoformat(), exact))
+    conn.commit()
+    conn.close()
+    s.check("and is, once that receipt is set aside",
+            "99310025" in [c["id"] for c in near(less)])
 
     # ------------------------------------------------------------------
     s.section("Picking one puts the misread figure right")
@@ -334,7 +428,7 @@ def _run(s, oc, register):
             and paid.isoformat() in logged["details"], detail=str(logged and logged["details"]))
     oc.post(f"/admin/receipts/{off}/bank", data={"txn_id": "99310005"})
     s.check("a total misread is put right the same way",
-            snap(off)["bank_txn_id"] == "99310005" and snap(off)["total"] == 27.3)
+            snap(off)["bank_txn_id"] == "99310005" and snap(off)["total"] == 27.37)
     r = oc.post(f"/admin/receipts/{stranger}/bank", data={"txn_id": "99310007"},
                 follow_redirects=True)
     s.check("a line the page never offered is refused",
@@ -345,9 +439,9 @@ def _run(s, oc, register):
     s.section("On the pages, and in the email")
     page = visible_text(oc.get(f"/admin/receipts/{shop}").get_data(as_text=True))
     s.check("a receipt's page says who the register says the business is, and how it was found",
-            "In the company register: O.M.E." in page and "Les Cabannes" in page
+            "In the company register: O.Q.Z." in page and "Les Cabannes" in page
             and "by the number printed on it" in page, detail=page[page.find("register"):][:300])
-    late = receipt("Zz Fournil Cabannais", day(40), 13.5, company_siren=FOURNIL,
+    late = receipt("Zzfournil Cabannais", day(40), 13.57, company_siren=FOURNIL,
                    company_how="name", bank_near=1, settled_at="2026-10-30T10:00:00+00:00",
                    checked_at="2026-10-30T10:00:00+00:00",
                    bank_looked_at=m.datetime.now(m.timezone.utc).isoformat())

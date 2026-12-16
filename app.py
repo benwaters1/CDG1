@@ -112522,21 +112522,33 @@ def _receipt_words(text):
     noise = {"CB", "CARTE", "PAIEMENT", "PAIEM", "ACHAT", "PRLV", "SEPA", "VIR", "SARL",
              "SAS", "SASU", "EURL", "THE", "LES", "DES", "ET", "DU", "DE", "LA", "LE",
              "FACTURE", "CARD", "PAYMENT", "FRANCE", "EUR", "TPE", "MAGASIN", "STE",
-             "SOCIETE", "RETRAIT", "DAB", "COMMERCE", "ELECTRONIQUE", "VISA", "MASTERCARD"}
+             "SOCIETE", "RETRAIT", "DAB", "COMMERCE", "ELECTRONIQUE", "VISA", "MASTERCARD",
+             # Wise heads every card payment "Card transaction of 31.94 EUR
+             # issued by ...": in every line, so nobody's name.
+             "TRANSACTION", "ISSUED", "TXN"}
     return [w for w in words if w not in noise]
 
 
-def receipt_name_matches(shop, label):
-    """Whether a bank label names the shop: any word of the shop's name of
-    four letters or more in the label, or a label word in the shop's name.
-    "CB CARREFOUR MKT 12/11" names Carrefour Market."""
-    mine = [w for w in _receipt_words(shop) if len(w) >= 4]
-    theirs = _receipt_words(label)
-    if not mine or not theirs:
-        return False
-    flat = " ".join(theirs)
-    return any(w in flat for w in mine) or any(
-        len(w) >= 5 and w in " ".join(mine) for w in theirs)
+def receipt_name_matches(shop, label, places=None):
+    """Whether a bank label names the shop: a word of the shop's name, four
+    letters or more, as a word of whom the line paid (bank_line_payee) -- or
+    the start of one (SUPER in SUPERU), the end of one for a long name
+    (LECLERC in ELECLERC), or one the bank cut short (INTERMARCH). "CB
+    CARREFOUR MKT 12/11" names Carrefour Market.
+
+    Whole words, not letters inside one (16 Dec 2026): every Wise card line
+    reads "Card transaction of ... issued by ...", ACTION is inside
+    TRANSACTION, and so every card payment named Action -- the receipt page
+    offered Microsoft, McDonald's and Amazon as Action's. And never a place
+    or a word every other shop has (receipt_place_words,
+    COMPANY_GENERIC_WORDS): Spar Les Cabannes was offered Le Fournil because
+    both are in Les Cabannes, and E.Leclerc Foix every line in Foix."""
+    skip = (RECEIPT_PLACE_WORDS if places is None else places) | COMPANY_GENERIC_WORDS
+    mine = [w for w in _receipt_words(shop) if len(w) >= 4 and w not in skip]
+    theirs = [w for w in _receipt_words(bank_line_payee(label)) if w not in skip]
+    return any(t == w or (len(w) >= 5 and t.startswith(w)) or (len(w) >= 7 and t.endswith(w))
+               or (len(t) >= 5 and w.startswith(t))
+               for w in mine for t in theirs)
 
 
 # Card-machine and payment companies whose name heads the bank line for many
@@ -112558,6 +112570,60 @@ def receipt_bank_name_words(label):
     return [w for w in _receipt_words(plain) if w not in RECEIPT_BANK_PROCESSORS]
 
 
+# Where a payment was, not who it was to: the towns the house's shopping runs
+# to, and words the bank's own lines show are places (receipt_place_words).
+RECEIPT_PLACE_WORDS = frozenset({
+    "CABANNES", "TARASCON", "FOIX", "PAMIERS", "TOULOUSE", "ARIEGE", "PYRENEES", "THERMES",
+    "USSAT", "LUZENAC", "MIREPOIX", "LAVELANET", "GIRONS", "SAINT", "SAINTE", "VERDUN",
+    "QUILLAN", "LIMOUX", "CARCASSONNE", "PERPIGNAN", "BLAGNAC", "PARIS", "CEDEX", "SUR",
+    "ANDORRA", "BARCELONA", "LONDON"})
+# A word the bank's lines carry after the names of this many different shops
+# is where they are, not who.
+RECEIPT_PLACE_SHOPS = 3
+_receipt_places = {"key": None, "words": RECEIPT_PLACE_WORDS}
+
+
+def receipt_place_words(conn):
+    """The words that say where a payment was rather than who it was to: the
+    house's own list, every town the company register has given for a
+    business, and any word the bank's lines carry after the names of three
+    shops or more -- LES CABANNES follows Le Fournil, Ariège Tradition, the
+    Spar and O.M.E. alike, FOIX Action, Intermarché and Leclerc. Read from
+    the bank's own lines, so a town the house has never shopped in before is
+    one the moment three of its shops are on the statement. Kept until the
+    bank lines or the register change."""
+    key = (tuple(conn.execute("SELECT COUNT(*), MAX(synced_at) FROM pennylane_transactions")
+                 .fetchone()),
+           tuple(conn.execute("SELECT COUNT(*), MAX(fetched_at) FROM company_register")
+                 .fetchone()))
+    if _receipt_places["key"] == key:
+        return _receipt_places["words"]
+    words = set(RECEIPT_PLACE_WORDS)
+    for row in conn.execute("SELECT towns FROM company_register"):
+        try:
+            towns = json.loads(row["towns"] or "[]")
+        except ValueError:
+            towns = []
+        for town in towns:
+            words.update(w for w in _receipt_words(str(town)) if len(w) >= 4)
+    after = {}
+    for row in conn.execute("SELECT label FROM pennylane_transactions WHERE gone_at IS NULL"):
+        said = receipt_bank_name_words(bank_line_payee(row["label"] or ""))
+        for w in said[1:]:
+            if w != said[0]:
+                after.setdefault(w, set()).add(said[0])
+    words.update(w for w, shops in after.items() if len(shops) >= RECEIPT_PLACE_SHOPS)
+    _receipt_places.update(key=key, words=frozenset(words))
+    return _receipt_places["words"]
+
+
+def receipt_words_say_who(words, places=None):
+    """Whether any of these words could be a shop's own name: not a place,
+    not a word every other shop has."""
+    skip = (RECEIPT_PLACE_WORDS if places is None else places) | COMPANY_GENERIC_WORDS
+    return any(w not in skip for w in words)
+
+
 def receipt_learn_bank_name(conn, snap, label, user_id=None):
     """Remember how this receipt's shop appears on the bank, from the line the
     owner picked for it. Returns the words learned, or None when there is
@@ -112567,10 +112633,13 @@ def receipt_learn_bank_name(conn, snap, label, user_id=None):
     Every receipt from the same shop still waiting for its bank line is looked
     at again at once, since one of them may now match by itself.
     """
-    if not (snap["vendor"] or "").strip() or receipt_name_matches(snap["vendor"], label):
+    places = receipt_place_words(conn)
+    if not (snap["vendor"] or "").strip() or receipt_name_matches(snap["vendor"], label, places):
         return None
     words = receipt_bank_name_words(label)
-    if not any(len(w) >= 4 for w in words):
+    # A wording that is only where it was (LES CABANNES) would name every
+    # shop there.
+    if not any(len(w) >= 4 for w in words) or not receipt_words_say_who(words, places):
         return None
     said = " ".join(words)
     conn.execute(
@@ -112596,11 +112665,18 @@ def receipt_bank_names_for(conn, snap):
             if receipt_same_supplier(row, snap)]
 
 
-def receipt_label_learned(learned, label):
+def receipt_label_learned(learned, label, places=None):
     """Whether a bank label carries every word of one wording learned for the
-    shop. Every word, so a branch in another town is not taken for it."""
+    shop. Every word, so a branch in another town is not taken for it; and
+    one with a word of its own, so a wording that is only a town is nobody's.
+    A word since found in every line (TRANSACTION, learned before 16 Dec
+    2026) is left out of it, as it is of the label."""
     words = set(receipt_bank_name_words(label))
-    return any(ws and all(w in words for w in ws) for ws in learned)
+    for ws in learned:
+        ws = _receipt_words(" ".join(ws))
+        if ws and receipt_words_say_who(ws, places) and all(w in words for w in ws):
+            return True
+    return False
 
 
 # --- who a shop is: the French company register -----------------------------
@@ -112824,7 +112900,7 @@ def receipt_company_of(conn, snap):
             "how": _row_value(snap, "company_how")}
 
 
-def receipt_label_names_company(company, label):
+def receipt_label_names_company(company, label, places=None):
     """Whether a bank label prints the business's name as the register has
     it: a word of four letters or more of its legal, short or trading name
     that a thousand other companies do not share; or, for a name that is
@@ -112832,10 +112908,13 @@ def receipt_label_names_company(company, label):
     of its towns, so ITM in Paris is not ITM in Foix."""
     if not company or not label:
         return False
-    theirs = set(_company_words(label))
+    # A business called after its town (one is registered as PAMIERS) is not
+    # named by every line from there.
+    skip = (RECEIPT_PLACE_WORDS if places is None else places) | COMPANY_GENERIC_WORDS
+    theirs = set(_company_words(bank_line_payee(label)))
     towns = {w for t in company["towns"] for w in _company_words(t) if len(w) >= 4}
     for name in (company["legal_name"], company["sigle"], *company["trade_names"]):
-        words = [w for w in _company_words(name) if w not in COMPANY_GENERIC_WORDS]
+        words = [w for w in _company_words(name) if w not in skip]
         long = [w for w in words if len(w) >= 4]
         if long:
             if any(w in theirs for w in long):
@@ -112944,15 +113023,16 @@ def receipt_bank_candidates(conn, snap, *, wider=False, covered=False):
     # who the company register says the business is.
     learned = receipt_bank_names_for(conn, snap) if rows else []
     company = receipt_company_of(conn, snap) if rows else None
+    places = receipt_place_words(conn) if rows else RECEIPT_PLACE_WORDS
     for t in rows:
         t_day = parse_date(t["txn_date"] or "")
-        by_register = (not receipt_name_matches(snap["vendor"], t["label"])
-                       and not receipt_label_learned(learned, t["label"])
-                       and receipt_label_names_company(company, t["label"]))
+        by_name = (receipt_name_matches(snap["vendor"], t["label"], places)
+                   or receipt_label_learned(learned, t["label"], places))
+        by_register = (not by_name
+                       and receipt_label_names_company(company, t["label"], places))
         out.append({"row": t, "id": t["id"], "date": t["txn_date"], "label": t["label"],
                     "amount": t["amount"], "needs": bool(t["attachment_required"]),
-                    "named": (receipt_name_matches(snap["vendor"], t["label"])
-                              or receipt_label_learned(learned, t["label"]) or by_register),
+                    "named": by_name or by_register,
                     "by_register": by_register,
                     "days": (t_day - day).days if t_day else 99,
                     # Money going out is negative on a bank feed. A refund of
@@ -113020,16 +113100,30 @@ def receipt_bank_near_misses(conn, snap, exclude=()):
         return []
     learned = receipt_bank_names_for(conn, snap)
     company = receipt_company_of(conn, snap)
+    places = receipt_place_words(conn)
+    # Other receipts still waiting for a line: one that fits a line exactly
+    # is that line's receipt, not this one misread (16 Dec 2026: Super U's
+    # €86.74 was offered the €88.74 line that is the €88.74 receipt's).
+    fit_before = _receipt_int_setting(conn, "receipts_days_before", 0, 60)
+    fit_after = _receipt_int_setting(conn, "receipts_days_after", 0, 90)
+    others = conn.execute(
+        """SELECT * FROM receipt_snaps
+            WHERE id != ? AND set_aside_at IS NULL AND bank_txn_id IS NULL
+              AND COALESCE(split_count, 0) = 0 AND COALESCE(paid_cash, 0) = 0
+              AND COALESCE(pl_no_bank, 0) = 0 AND total IS NOT NULL
+              AND UPPER(COALESCE(currency, 'EUR')) = 'EUR'""", (snap["id"],)).fetchall()
     out = []
     for t in rows:
         t_day = parse_date(t["txn_date"] or "")
         if not t_day:
             continue
-        by_register = (not receipt_name_matches(snap["vendor"], t["label"])
-                       and not receipt_label_learned(learned, t["label"])
-                       and receipt_label_names_company(company, t["label"]))
-        if not (by_register or receipt_name_matches(snap["vendor"], t["label"])
-                or receipt_label_learned(learned, t["label"])):
+        by_name = (receipt_name_matches(snap["vendor"], t["label"], places)
+                   or receipt_label_learned(learned, t["label"], places))
+        by_register = (not by_name
+                       and receipt_label_names_company(company, t["label"], places))
+        if not (by_name or by_register):
+            continue
+        if receipt_line_fits_another(t, t_day, others, snap, places, fit_before, fit_after):
             continue
         days = (t_day - day).days
         if abs(abs(t["amount"]) - total) < 0.005:
@@ -113045,6 +113139,25 @@ def receipt_bank_near_misses(conn, snap, exclude=()):
                     "by_register": by_register, "rank": rank})
     out.sort(key=lambda c: c["rank"])
     return out[:5]
+
+
+def receipt_line_fits_another(line, line_day, others, snap, places, before, after):
+    """Whether a bank line is exactly another waiting receipt's: the same total
+    to the cent, near that receipt's date as a line is looked for, from the
+    same business as this one or one the line names."""
+    amount = abs(line["amount"] or 0)
+    for o in others:
+        o_day = parse_date(o["spent_on"] or "")
+        if not o_day or abs(amount - abs(float(o["total"]))) >= 0.005:
+            continue
+        if not -before <= (line_day - o_day).days <= after:
+            continue
+        same = _row_value(snap, "company_siren")
+        if (receipt_same_supplier(o, snap)
+                or (same and _row_value(o, "company_siren") == same)
+                or receipt_name_matches(o["vendor"], line["label"], places)):
+            return True
+    return False
 
 
 def receipt_covered_line(conn, snap):
@@ -113119,7 +113232,8 @@ def receipt_line_nearer_another(conn, snap, line):
         (snap["id"], float(snap["total"]), currency,
          (line_day - timedelta(days=mine - 1)).isoformat(),
          (line_day + timedelta(days=mine - 1)).isoformat())).fetchall()
-    return any(receipt_name_matches(o["vendor"], line["label"]) for o in others)
+    places = receipt_place_words(conn) if others else RECEIPT_PLACE_WORDS
+    return any(receipt_name_matches(o["vendor"], line["label"], places) for o in others)
 
 
 def receipt_bank_choice(conn, snap, candidates=None):
