@@ -138,6 +138,8 @@ def run():
     r["aud"] = make_receipt(conn, "aud", "2031-03-11", 150.0, currency="AUD", category=CAT_GOODS)
     r["credit"] = make_receipt(conn, "credit", "2031-03-11", 20.0, vendor="Zz Super U",
                                category=CAT_GOODS, credit=True)
+    # Read off a faded receipt: the right shape, and no day at all.
+    r["no_day"] = make_receipt(conn, "noday", "2031-02-31", 44.0, category=CAT_GOODS)
     conn.commit()
     conn.close()
     window = (date(2031, 3, 1), date(2031, 5, 31))
@@ -188,6 +190,9 @@ def run():
     s.check("a card slip beside the receipt it paid is left out, and said to be",
             r["slip"] not in every and data["slips_left"] == 1)
     s.check("a credit note takes its amount off", la.get((r["credit"], "during")) == -20.0)
+    s.check("a date that is no day is left out, and nothing breaks over it",
+            r["no_day"] not in every and r["no_day"] not in unsorted
+            and oc.get(f"/admin/receipts/{r['no_day']}").status_code == 200)
 
     s.section("Every figure is the sum of the lines under it")
     rows = {x["id"]: x for x in data["rows"]}

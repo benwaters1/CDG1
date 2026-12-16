@@ -31714,7 +31714,8 @@ RETREAT_RECEIPTS_SQL = """
      WHERE s.set_aside_at IS NULL AND s.split_count IS NULL
        AND s.joined_into IS NULL AND s.slip_of IS NULL
        AND COALESCE(s.issued_by_house, 0) = 0
-       AND s.total IS NOT NULL AND s.spent_on IS NOT NULL"""
+       AND s.total IS NOT NULL
+       AND s.spent_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"""
 
 
 def retreat_euros(r):
@@ -31871,15 +31872,17 @@ def retreat_spending(conn, start, end):
     # Every sitting a purchase in lo..hi could belong to, shown or not: one
     # just outside the window still takes what was bought for it.
     sittings = retreat_sittings(conn, lo, _iso_plus_days(hi, ahead))
+    # A day that is the right shape and still no day (the 31st of February,
+    # read off a faded receipt) is left out rather than taking a page down.
     receipts = {r["id"]: r for r in conn.execute(
         RETREAT_RECEIPTS_SQL + " AND s.spent_on >= ? AND s.spent_on <= ? "
-        "ORDER BY s.spent_on, s.id", (lo, hi)).fetchall()}
+        "ORDER BY s.spent_on, s.id", (lo, hi)).fetchall() if parse_date(r["spent_on"])}
     places = retreat_owner_places(conn, snap_ids=list(receipts), session_ids=shown_ids)
     missing = [i for i in places if i not in receipts]
     if missing:
         receipts.update({r["id"]: r for r in conn.execute(
             RETREAT_RECEIPTS_SQL + f" AND s.id IN ({','.join('?' * len(missing))})",
-            missing).fetchall()})
+            missing).fetchall() if parse_date(r["spent_on"])})
     # A card slip and the receipt it paid, both kept by mistake, are one
     # purchase: the slip is left out wherever a receipt of the same day and
     # total is counted.
@@ -31962,7 +31965,7 @@ def retreat_receipt_place(conn, row):
     ahead = retreat_ahead_days(conn)
     day = row["spent_on"]
     r = conn.execute(RETREAT_RECEIPTS_SQL + " AND s.id = ?", (row["id"],)).fetchone()
-    if r is None or not day:
+    if r is None or not parse_date(day):
         return None
     places = retreat_owner_places(conn, snap_ids=[row["id"]]).get(row["id"])
     sittings = retreat_sittings(conn, day, _iso_plus_days(day, ahead))
@@ -44178,7 +44181,10 @@ def owner_home_warnings(conn, today):
     # or a receipt moved off, and it is gone. No budget, no warning.
     try:
         spend = retreat_spending(conn, today - timedelta(days=90), horizon)
-    except sqlite3.Error:
+    except (sqlite3.Error, ValueError, TypeError, KeyError) as e:
+        # The owner home is never taken down by one odd receipt: it is
+        # written on Site errors instead.
+        note_site_error("page", "the owner home's retreat budgets", e)
         spend = {"rows": []}
     since = (today - timedelta(days=14)).isoformat()
     for s in spend["rows"]:
@@ -118074,7 +118080,11 @@ def admin_receipt(snap_id):
             ahead = [p for p in receipt_pieces_in(conn, near)
                      if not (p["split_count"] or p["joined_into"] or p["pl_sent_at"])]
             join_with = ahead[0]["id"] if ahead else None
-    retreat = retreat_receipt_place(conn, row)
+    try:
+        retreat = retreat_receipt_place(conn, row)
+    except (sqlite3.Error, ValueError, TypeError, KeyError) as e:
+        note_site_error("page", "a receipt's retreat card", e)
+        retreat = None
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
                            retreat=retreat, retreat_rows=RETREAT_PLACE_ROWS,
