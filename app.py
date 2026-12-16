@@ -131927,7 +131927,7 @@ def recovery_guide_backup_line(conn):
         stamp = parse_datetime_iso(newest.get(action))
         if stamp is None:
             continue
-        where.append(f"{said} {local_datetime_str(newest[action])}")
+        where.append(f"{said} on {local_datetime_str(newest[action])}")
         if latest is None or stamp > latest:
             latest = stamp
     age_h = (None if latest is None
@@ -131940,8 +131940,8 @@ def recovery_guide_backup_line(conn):
                  "site to check it today: Management, Automation shows what the backup "
                  "jobs last reported.")
     elif stale:
-        words = (f"WARNING: no backup has left the server for {_hours_in_words(age_h)}, and "
-                 f"one should at least every {BACKUP_STALE_HOURS} hours. The newest copies: "
+        words = (f"WARNING: no backup has left the server for {_hours_in_words(age_h)}. "
+                 "One should leave every night. The newest copies: "
                  f"{'; '.join(where)}. Ask whoever looks after the site to check it today: "
                  "Management, Automation shows what the backup jobs last reported.")
     else:
