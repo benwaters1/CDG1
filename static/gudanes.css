@@ -13359,9 +13359,69 @@ html[lang="fr"] .g-top__in, html[lang="es"] .g-top__in{ max-width: max(var(--wra
    /events/private have. /events/photoshoots has four, and the strip still flows in columns (grid-auto-flow: column),
    so the fourth made a column of its own, 14rem wide, and the other three were left 39px each: "About 55", "Class I"
    and "One" printed over one another, their lines over the next figure's. Four go two by two, with room for their
-   words at 12px. test_drawn_as_meant. */
-@media (max-width: 600px){
+   words at 12px. test_drawn_as_meant.
+   The same strip on a tablet (601px to 879px) had room for three by its own count (repeat(auto-fit, 11rem)) and
+   put the fourth past the edge, cut through "On site": two by two up to 767px, then four in a row. */
+@media (max-width: 47.99rem){
   .g .g-strip:has(> .g-strip__i:nth-child(4):last-child){
     grid-auto-flow: row !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; row-gap: var(--s5); }
   .g .g-strip:has(> .g-strip__i:nth-child(4):last-child) .g-strip__l{ font-size: 12px; }
+}
+@media (min-width: 48rem){
+  .g .g-strip:has(> .g-strip__i:nth-child(4):last-child){
+    grid-auto-flow: row !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+}
+
+/* ==========================================================================
+   16 DECEMBER 2026: THE SAME PAGES ON A TABLET
+   ========================================================================== */
+/* Every page was reviewed at desktop and phone widths and the widths between were left to fall out of the two. On a
+   tablet (600px to 1023px) that left cards alone on a row beside an empty one, three photographs a screen high each,
+   one under another, and three places to stay a full screen each. test_drawn_as_meant measures it at 768. */
+
+/* Stay's add-ons: three, two to a row up to 799px, and the third alone on the left. It goes in the middle. */
+@media (min-width: 37.5rem) and (max-width: 49.99rem){
+  .g .g-addon{ grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .g .g-addon > .g-addon__i:last-child:nth-child(odd){ grid-column: 1 / -1 !important; justify-self: center; width: calc((100% - var(--s4)) / 2); }
+}
+
+/* Contact's Where to Begin was written for four links and has three, so the third sat alone under the other two at
+   every width from 704px, a computer's included. Three go in a row. */
+@media (min-width: 44rem){
+  .g .g-contact-links:has(> :nth-child(3):last-child){ grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* The press page's five stories: an auto-fill grid cannot centre a short last row, so the last two sat on the left
+   with a hole beside them on a computer, and the fifth alone on a tablet. A wrapping row centres what is left over,
+   as the retreats' cards do: two to a row from 640px, three from 1024px. */
+@media (min-width: 40rem){
+  .g .g-pstories{ display: flex; flex-wrap: wrap; justify-content: center; }
+  .g .g-pstories > .g-pstory{ flex: 0 0 calc((100% - var(--s5)) / 2); max-width: calc((100% - var(--s5)) / 2); }
+}
+@media (min-width: 64rem){
+  .g .g-pstories > .g-pstory{ flex-basis: calc((100% - 2 * var(--s5)) / 3); max-width: calc((100% - 2 * var(--s5)) / 3); }
+}
+
+/* The retreats' five things beyond the kitchen (the markets, the castles, the mountains, leisure, the evenings), two to
+   a row up to 959px: the fifth alone on the left. It goes in the middle, as the retreats' own cards above it do. */
+@media (min-width: 40rem) and (max-width: 59.99rem){
+  .g .g-todo--more > .g-todo__i:last-child:nth-child(odd){ grid-column: 1 / -1; justify-self: center; width: calc((100% - var(--s5)) / 2); }
+}
+
+/* The private retreat's All Inclusive: three photographs, one under another at the page's full width up to 831px,
+   each a 4:5 portrait 880px tall on a tablet. Three in a row, as on a computer. (A phone has them landscape.) */
+@media (min-width: 37.5rem) and (max-width: 51.99rem){
+  .g .g-wedus{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Where the guests stay (weddings, the private retreat, photoshoots): three places, one under another up to 959px,
+   each a full-width photograph and its words under it, about 800px each on a tablet. Each is a row instead, its
+   photograph beside its words. */
+@media (min-width: 37.5rem) and (max-width: 59.99rem){
+  .g .g-nearby__i:has(> .g-nearby__shots){ display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    column-gap: var(--s6); align-content: center; text-align: left; }
+  .g .g-nearby__i > .g-nearby__shots{ grid-column: 1; grid-row: 1 / span 6; align-self: center; }
+  .g .g-nearby__i:has(> .g-nearby__shots) > :not(.g-nearby__shots){ grid-column: 2; }
+  .g .g-nearby__i:has(> .g-nearby__shots) .g-p{ margin-inline: 0; }
+  .g .g-nearby__i:has(> .g-nearby__shots) .g-nearby__img{ margin-bottom: var(--s2); }
 }
