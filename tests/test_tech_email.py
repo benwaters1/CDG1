@@ -282,4 +282,5 @@ def _checks(s, conn):
             in inspect.getsource(m.test_email_provider))
     s.check("every route on the page is a helper the senders call",
             {kind for _label, kind in m.HOUSE_MAIL_ROUTES}
-            <= {"tech", "owner", "rooms", "restaurant", "workshops", "events"})
+            <= {"tech", "owner", "rooms", "restaurant", "workshops", "events",
+                "recovery_guide"})
