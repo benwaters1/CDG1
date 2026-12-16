@@ -84,8 +84,8 @@
       {% endif %}
       {% if nearly %}
       <h3 class="section-heading" id="nearly">From the same business, nearly fitting</h3>
-      <p class="upload-hint">Nothing has exactly this total near its date, but these lines name the business{% if company %}
-        ({{ company.legal_name }}{% if company.towns %}, {{ company.towns[0]|title }}{% endif %}){% endif %} and nearly fit:
+      <p class="upload-hint">Nothing has exactly this total near its date, but these lines name the business{% if firm %}
+        ({{ firm.legal_name }}{% if firm.towns %}, {{ firm.towns[0]|title }}{% endif %}){% endif %} and nearly fit:
         the same total on another date, or a total a little different near it. If one is this receipt, its date or total
         was misread: picking it puts that right as the bank has it, and sends it.</p>
       <div class="table-wrap">
@@ -113,12 +113,12 @@
       {% endif %}
     </div>
     {% endif %}
-    {% if company %}
+    {% if firm %}
     <div class="detail-card" id="business">
       <h2 class="section-heading">The business</h2>
-      <p>In the company register: <strong>{{ company.legal_name }}</strong>{% if company.sigle %} ({{ company.sigle }}){% endif %}{% if company.trade_names %}, trading as {{ company.trade_names|join(', ') }}{% endif %}{% if company.towns %}, {{ company.towns|join(', ')|title }}{% endif %}{% if company.closed %}, since closed{% endif %}.</p>
-      <p class="upload-hint">Found {{ 'by the number printed on it' if company.how == 'number' else 'by its name, the only business round here that answers to it' }},
-        SIREN {{ company.siren }}. A bank line printing that name counts as naming the shop.</p>
+      <p>In the company register: <strong>{{ firm.legal_name }}</strong>{% if firm.sigle %} ({{ firm.sigle }}){% endif %}{% if firm.trade_names %}, trading as {{ firm.trade_names|join(', ') }}{% endif %}{% if firm.towns %}, {{ firm.towns|join(', ')|title }}{% endif %}{% if firm.closed %}, since closed{% endif %}.</p>
+      <p class="upload-hint">Found {{ 'by the number printed on it' if firm.how == 'number' else 'by its name, the only business round here that answers to it' }},
+        SIREN {{ firm.siren }}. A bank line printing that name counts as naming the shop.</p>
     </div>
     {% endif %}
 

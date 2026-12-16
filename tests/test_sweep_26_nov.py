@@ -577,6 +577,24 @@ def _site_errors(s, conn):
                 and "RuntimeError in boom" in text, detail=text[:200])
         s.check("and nobody else's", ec.get("/admin/site-errors").status_code in (302, 403))
         s.check("the Automation page points to it", "/admin/site-errors" in oc.get("/admin/automation").get_data(as_text=True))
+        # The chips say where in words. The receipt work wrote "job", which the
+        # page had no words for, so it printed the stored key (16 Dec 2026), and
+        # only when a receipt suite had happened to run first. Read off the code
+        # as well, so a new kind is red whatever ran before.
+        src = open(os.path.join(_harness.ROOT, "app.py"), encoding="utf-8").read()
+        kinds = set(re.findall(r'note_site_error\(\s*"([a-z_]+)"', src))
+        s.check("every kind a failure is written down as has its words on that page",
+                {"page", "loop", "job"} <= kinds and not kinds - set(m.SITE_ERROR_KIND_WORDS),
+                detail=str(sorted(kinds - set(m.SITE_ERROR_KIND_WORDS))))
+        try:
+            raise ValueError("ZZSWEEP one step of a job")
+        except ValueError as e:
+            m.note_site_error("job", "a step of the sweep's job", e)
+        chips = _flat(visible_text(oc.get("/admin/site-errors").get_data(as_text=True)))
+        s.check("a step of a job is named in words, never by its stored key",
+                "A step of a background job" in chips, detail=chips[:300])
+        conn.execute("DELETE FROM site_errors WHERE kind = 'job'")
+        conn.commit()
 
         conn.execute("UPDATE site_errors SET last_at = '2026-01-01T00:00:00+00:00'")
         conn.commit()

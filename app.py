@@ -119398,7 +119398,7 @@ def admin_receipt(snap_id):
         retreat = None
     conn.close()
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
-                           nearly=nearly, company=company,
+                           nearly=nearly, firm=company,
                            retreat=retreat, retreat_rows=RETREAT_PLACE_ROWS,
                            mail_seen=mail_seen, category=category,
                            joined_from=joined_from, slips=slips, can_join=can_join,
@@ -158195,6 +158195,12 @@ def own_plain_pages():
 # ---------------------------------------------------------------------------
 SITE_ERROR_KEEP_DAYS = 90
 SITE_ERROR_WINDOW_DAYS = 7
+# Where a failure happened, in words, for the chips on the site errors page.
+# A kind missing here showed its stored key: the receipt work writes "job"
+# for one step of a background job that failed while the job went on, and
+# the page printed "job" (16 Dec 2026). A new kind is a line here.
+SITE_ERROR_KIND_WORDS = {"page": "A page", "loop": "A background loop",
+                         "job": "A step of a background job"}
 # Where one failure is enough to raise a task: money and the payment provider's calls.
 SITE_ERROR_URGENT = re.compile(r"stripe|webhook|checkout|pay|refund|deposit|balance", re.I)
 
@@ -158270,7 +158276,7 @@ def site_error_rows(conn):
         r["when"] = local_datetime_str(r["last_at"])
         r["first"] = local_datetime_str(r["first_at"])
         r["period"] = "This week" if r["last_at"] >= week else "Earlier"
-        r["kind_words"] = {"page": "A page", "loop": "A background loop"}.get(r["kind"], r["kind"])
+        r["kind_words"] = SITE_ERROR_KIND_WORDS.get(r["kind"], r["kind"])
     return rows
 
 
@@ -158290,7 +158296,8 @@ def site_errors_page():
         search_hint="Search the page, the kind of fault, or what it said",
         facets=[
             facet("when", "When", lambda r: r["period"], order=["This week", "Earlier"]),
-            facet("kind", "Where", lambda r: r["kind_words"], order=["A page", "A background loop"]),
+            facet("kind", "Where", lambda r: r["kind_words"],
+                  order=list(SITE_ERROR_KIND_WORDS.values())),
         ],
         sorts=[
             sort_option("recent", "Most recent first", lambda r: r["last_at"], reverse=True),
