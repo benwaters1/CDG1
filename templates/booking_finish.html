@@ -1,15 +1,123 @@
 {% extends "public_base.html" %}
 {% from '_country.html' import country_field %}
 {% from '_phone.html' import phone_field %}
-{% from '_occupancy.html' import party_fields %}
+{% from '_occupancy.html' import party_fields, who_fits %}
 {% set sticky_bar = 'none' %}
-{% block title %}Finish your booking — Château de Gudanes{% endblock %}
+{#- The arrival time, asked the same way for a room and for a party. -#}
+{%- macro arrival_time_field(details) %}
+    <p class="g-field g-eta">
+      <label for="estimated_arrival_time">Estimated arrival time<span class="g-req" aria-hidden="true">*</span></label>
+      {%- set _eta = details.get('estimated_arrival_time') or '' -%}
+      {%- set _early = 'Before ' ~ check_in_at ~ ' (early check-in requested)' %}
+      <select id="estimated_arrival_time" name="estimated_arrival_time" required>
+        <option value="">Choose a time</option>
+        <option value="{{ _early }}" {{ 'selected' if _eta == _early }}>Before {{ check_in_at }} &mdash; early check-in, on request</option>
+        {%- for _h in range(check_in_hour, 22) %}{% set _slot = clock_words(_h) ~ '-' ~ clock_words(_h + 1) %}
+        <option value="{{ _slot }}" {{ 'selected' if _eta == _slot }}>{{ clock_words(_h) }} &ndash; {{ clock_words(_h + 1) }}</option>
+        {%- endfor %}
+        <option value="After 10pm" {{ 'selected' if _eta == 'After 10pm' }}>After 10pm</option>
+      </select>
+      <span class="g-hint">Check-in from {{ check_in_at }}, check-out by {{ check_out_at }}.</span>
+    </p>
+{%- endmacro %}
+{% block title %}Finish your booking{% endblock %}
 {# A room the house has reserved for one guest, at a price agreed by email or
    on the telephone (owner, 18 October 2026: "like a reserve room option ...
    they pay and fill out the details"). One guest's stay on a link they were
    sent, so never indexed. #}
 {% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
 {% block content %}
+{% if party %}
+{#- SEVERAL ROOMS reserved for one party (16 December 2026): one form for all
+    of them, who sleeps where held to each room's own limits, then one payment
+    for every room (finish_reserved_party, party_pay). Each room keeps its own
+    reference, its own page and its own bill. -#}
+{%- set _n = party|length -%}
+<div class="g-short"><div class="g-wrap" style="padding-top:var(--s5); padding-bottom:var(--s6);">
+  <div>
+    <h1 class="g-place" style="margin:0;">Your rooms are reserved</h1>
+    <p class="g-hint" style="margin:var(--s1) 0 0;">
+      {{ {2:'Two',3:'Three',4:'Four',5:'Five'}.get(_n, _n) }} rooms · {{ booking['arrival_date']|date_short }} to {{ booking['departure_date']|date_short }}
+    </p>
+  </div>
+
+  {% if state == 'done' %}
+  <p>Thank you — your details are in{% if party_owed > 0.005 %}, and
+  <strong>&euro;{{ '{:,.2f}'.format(party_owed) }}</strong> is still to pay for the rooms{% endif %}.</p>
+  {% if party_owed > 0.005 %}
+  <form method="post" action="{{ url_for('party_pay', manage_token=booking['manage_token']) }}">
+    <button type="submit" class="g-btn g-btn--solid">Pay &euro;{{ '{:,.2f}'.format(party_owed) }} by card, for all the rooms</button>
+  </form>
+  {% endif %}
+  <ul class="g-pform__rooms">
+    {% for x in party %}
+    <li class="g-pform__room"><a href="{{ url_for('manage_booking', manage_token=x.booking['manage_token']) }}" translate="no">{{ room_title(x.booking['room_name']) }}</a> · {{ x.booking['reference_code'] }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>We are holding these rooms for you{% if held_until %} until <strong>{{ held_until }}</strong>{% endif %},
+  at <strong>&euro;{{ '{:,.2f}'.format(party_total) }}</strong> for the stay. Add your details below once
+  for everyone, then pay once for all the rooms. The taxe de séjour is added for each adult,
+  so the card page shows the total once you have said who is coming.</p>
+
+  <form method="post" class="g-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <section class="g-step">
+      <h2 class="g-step__h">Who sleeps where</h2>
+      <ul class="g-pform__rooms">
+        {% for x in party %}{% set r = x.room %}{% set b = x.booking %}
+        {%- set g = r['max_occupancy'] or 6 %}{% set a_max = r['max_adults'] or g %}{% set c_max = r['max_children'] or 0 %}
+        <li class="g-pform__room">
+          <h3 class="g-pform__name" translate="no">{{ room_title(b['room_name']) }}{% if room_plain(b['room_name']) %}<span class="g-pform__plain">{{ room_plain(b['room_name']) }}</span>{% endif %}</h3>
+          <p class="g-pform__price"><b>&euro;{{ '{:,.2f}'.format(b['total_price'] or 0) }}</b> for the stay · {{ b['reference_code'] }}</p>
+          <div class="g-row">
+            <p class="g-field g-field--narrow">
+              <label for="adults_{{ b['id'] }}">Adults<span class="g-req" aria-hidden="true">*</span></label>
+              <input type="number" inputmode="numeric" id="adults_{{ b['id'] }}" name="adults_{{ b['id'] }}"
+                     min="1" max="{{ [a_max, g]|min }}" value="{{ x.adults }}" required>
+            </p>
+            {%- if c_max > 0 %}
+            <p class="g-field g-field--narrow">
+              <label for="under18_{{ b['id'] }}">Under 18</label>
+              <input type="number" inputmode="numeric" id="under18_{{ b['id'] }}" name="under18_{{ b['id'] }}"
+                     min="0" max="{{ [c_max, g - 1]|min }}" value="{{ x.under_18 }}">
+            </p>
+            {%- else %}
+            <input type="hidden" name="under18_{{ b['id'] }}" value="0">
+            {%- endif %}
+          </div>
+          <p class="g-hint g-hint--row">{{ who_fits(r) }}{% if c_max > 0 %} Children are welcome from eight.{% endif %}</p>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="g-hint">Under-18s pay no taxe de séjour.</p>
+    </section>
+    <div class="g-row g-namerow">
+      <p class="g-field">
+        <label for="guest_name">Full name<span class="g-req" aria-hidden="true">*</span></label>
+        <input type="text" id="guest_name" name="guest_name" autocomplete="name" required
+               value="{{ form.get('guest_name', booking['guest_name'] if booking['guest_name'] != booking['guest_email'] else '') }}"
+               spellcheck="false" autocapitalize="words">
+      </p>
+    </div>
+    <div class="g-stack">
+      {{ country_field(details) }}
+      {{ phone_field('guest_phone', 'guest_phone', form.get('guest_phone') or booking['guest_phone'] or '') }}
+    </div>
+    {{ arrival_time_field(details) }}
+    <p class="g-field">
+      <label for="special_requests">Anything we should know</label>
+      <textarea id="special_requests" name="special_requests" rows="3">{{ form.get('special_requests', booking['special_requests'] or '') }}</textarea>
+    </p>
+    <label class="g-check">
+      <input type="checkbox" name="agree_terms" value="on" required {{ 'checked' if form.get('agree_terms') }}>
+      <span class="g-check__t">I agree to the <a href="{{ url_for('terms_page') }}" target="_blank" rel="noopener">booking terms</a>.</span>
+    </label>
+    <button type="submit" class="g-btn g-btn--solid" style="margin-top:var(--s2);">Save and go to payment</button>
+  </form>
+  {% endif %}
+</div></div>
+{% else %}
 
 <div class="g-short"><div class="g-wrap" style="padding-top:var(--s5); padding-bottom:var(--s6);">
   <div>
@@ -56,20 +164,7 @@
       {{ country_field(details) }}
       {{ phone_field('guest_phone', 'guest_phone', form.get('guest_phone') or booking['guest_phone'] or '') }}
     </div>
-    <p class="g-field g-eta">
-      <label for="estimated_arrival_time">Estimated arrival time<span class="g-req" aria-hidden="true">*</span></label>
-      {%- set _eta = details.get('estimated_arrival_time') or '' -%}
-      {%- set _early = 'Before ' ~ check_in_at ~ ' (early check-in requested)' %}
-      <select id="estimated_arrival_time" name="estimated_arrival_time" required>
-        <option value="">Choose a time</option>
-        <option value="{{ _early }}" {{ 'selected' if _eta == _early }}>Before {{ check_in_at }} &mdash; early check-in, on request</option>
-        {%- for _h in range(check_in_hour, 22) %}{% set _slot = clock_words(_h) ~ '-' ~ clock_words(_h + 1) %}
-        <option value="{{ _slot }}" {{ 'selected' if _eta == _slot }}>{{ clock_words(_h) }} &ndash; {{ clock_words(_h + 1) }}</option>
-        {%- endfor %}
-        <option value="After 10pm" {{ 'selected' if _eta == 'After 10pm' }}>After 10pm</option>
-      </select>
-      <span class="g-hint">Check-in from {{ check_in_at }}, check-out by {{ check_out_at }}.</span>
-    </p>
+    {{ arrival_time_field(details) }}
     <p class="g-field">
       <label for="special_requests">Anything we should know</label>
       <textarea id="special_requests" name="special_requests" rows="3">{{ form.get('special_requests', booking['special_requests'] or '') }}</textarea>
@@ -82,5 +177,6 @@
   </form>
   {% endif %}
 </div></div>
+{% endif %}
 
 {% endblock %}

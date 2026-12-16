@@ -139,7 +139,13 @@
       {{ bill.balance_due_date|date_short }}.</p>
     {% endif %}
     {% if stripe_enabled and (booking['status']|lower) in ('pending', 'confirmed') %}
+    {# A room of a party whose other rooms owe too (16 Dec 2026): one payment for them all first, this room alone after. #}
+    {% if party_pay %}
+    <a href="{{ party_pay.url }}" class="g-btn g-btn--solid" style="margin-top:var(--s2); display:inline-block;">Pay €{{ '{:,.2f}'.format(party_pay.owed) }} for {{ 'both' if party_pay.count == 2 else 'all ' ~ party_pay.count_word }} rooms</a>
+    <a href="{{ url_for('booking_pay', manage_token=booking['manage_token']) }}" class="g-btn" style="margin-top:var(--s2); display:inline-block;">Pay only this room, €{{ '{:,.2f}'.format(bill.owed) }}</a>
+    {% else %}
     <a href="{{ url_for('booking_pay', manage_token=booking['manage_token']) }}" class="g-btn g-btn--solid" style="margin-top:var(--s2); display:inline-block;">Pay €{{ '{:,.2f}'.format(bill.owed) }} now</a>
+    {% endif %}
 
     {# Paying some of it. A stay is often settled in two or three goes — one card
        now, the rest nearer the time, or split between the people travelling —

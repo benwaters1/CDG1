@@ -62,7 +62,7 @@
         </label>
       </div>
       <div class="nb-inline" data-for="reserve">
-        <label class="field-label" for="nb_hold">Hold the room for</label>
+        <label class="field-label" for="nb_hold">Hold it for</label>
         <select id="nb_hold" name="hold_days" class="nb-short">
           {% for d in [1, 2, 3, 5, 7, 14] %}
           <option value="{{ d }}" {{ 'selected' if (f.get('hold_days') or '3')|string == d|string }}>{{ d }} day{{ '' if d == 1 else 's' }}</option>
@@ -120,40 +120,85 @@
 
     {# 3 ------------------------------------------------------------------ #}
     <section class="nb-step" aria-labelledby="nb-h3">
-      <h2 class="nb-step__h" id="nb-h3"><span class="nb-num" aria-hidden="true">3</span> Room</h2>
+      <h2 class="nb-step__h" id="nb-h3"><span class="nb-num" aria-hidden="true">3</span> Rooms</h2>
       <p class="upload-hint" id="nb_rooms_for" aria-live="polite">
         For {{ shown_arrival.isoformat()|date_short }} → {{ shown_departure.isoformat()|date_short }}.
       </p>
+      <p class="upload-hint">Tick one room, or two or more for one party. Each room is its own booking, tied to the others, and the guest pays for them all at once.</p>
+      {#- A party no one room takes (16 December 2026): the ways the free rooms
+          do, cheapest first, each a button that ticks its rooms and shares
+          the party between them. Redrawn by the script as the dates and the
+          party change. -#}
+      {%- set picked = f.getlist('room_id') if f.getlist is defined else ([f.get('room_id')] if f.get('room_id') else []) %}
+      {%- set _plans = plans or {} %}
+      <div class="nb-plans" id="nb_plans" {{ '' if (_plans.plans or _plans.problem) else 'hidden' }}>
+        <p class="field-label" id="nb_plans_h">No one room takes {{ adults + under }} guests. Ways to do it, the lowest price first:</p>
+        <div class="nb-plans__list" id="nb_plans_list" role="group" aria-labelledby="nb_plans_h">
+          {% for p in _plans.plans or [] %}
+          <button type="button" class="nb-plan" data-rooms="{{ p.ids|join(',') }}"
+                  data-guests="{{ p.rooms|map(attribute='guests')|join(',') }}">
+            <span class="nb-plan__rooms">{% for x in p.rooms %}{{ x.name }} <span class="nb-opt">for {{ x.guests }}</span>{{ ' + ' if not loop.last }}{% endfor %}</span>
+            <span class="nb-plan__price">{{ p.total|money }}</span>
+          </button>
+          {% endfor %}
+        </div>
+        <p class="upload-hint" id="nb_plans_problem" {{ '' if _plans.problem else 'hidden' }}>{{ _plans.problem or '' }}</p>
+      </div>
       <div class="room-pick" id="nb_rooms">
         {% for o in options %}
-        {% set ok = o.free and o.fits %}
-        <label class="room-pick__tile {{ 'is-taken' if not ok }}">
-          <input type="radio" name="room_id" value="{{ o.room['id'] }}" data-price="{{ o.price }}"
-                 data-name="{{ o.room['name'] }}"
-                 {{ 'disabled' if not ok }}
-                 {{ 'checked' if f.get('room_id')|string == o.room['id']|string and ok }}>
+        <label class="room-pick__tile {{ 'is-taken' if not o.free }}">
+          <input type="checkbox" name="room_id" value="{{ o.room['id'] }}" data-price="{{ o.price }}"
+                 data-name="{{ o.room['name'] }}" data-sleeps="{{ o.sleeps }}" data-adults="{{ o.adults }}"
+                 data-children="{{ o.children }}" data-fits="{{ 1 if o.fits else 0 }}"
+                 {{ 'disabled' if not o.free }}
+                 {{ 'checked' if o.room['id']|string in picked and o.free }}>
           <span class="room-pick__name">{{ o.room['name'] }}</span>
-          {% if ok %}
+          {% if o.free %}
           <span class="room-pick__price">{{ o.price|money }}</span>
           <span class="room-pick__note">{{ o.per_night|money }} a night · sleeps {{ o.sleeps }}{% if o.children %} · up to {{ o.children }} under 18{% endif %}</span>
           {% if o.note %}<span class="room-pick__note">{{ o.note }}</span>{% endif %}
+          {% if not o.fits %}<span class="room-pick__note nb-part">{{ o.why }} With another room, it can take some of the party.</span>{% endif %}
           {% else %}
           <span class="room-pick__note">{{ o.why or 'Not free' }}</span>
           {% endif %}
         </label>
         {% endfor %}
       </div>
-      <p class="upload-hint" id="nb_rooms_none" {{ 'hidden' if options|selectattr('free')|selectattr('fits')|list }}>
-        Nothing free for those nights and that party. Try other dates.</p>
+      <p class="upload-hint" id="nb_rooms_none" {{ 'hidden' if options|selectattr('free')|list }}>
+        Nothing free for those nights. Try other dates.</p>
+      {#- WHO IS IN EACH ROOM, once two or more rooms are ticked: the party
+          shared between them (the even split to start with), and the price
+          agreed for each. The script draws a row per ticked room and keeps
+          what was typed; drawn here too, after a refusal. -#}
+      {%- set _listed = options|selectattr('free')|list %}
+      {%- set _ticked = _listed|selectattr('room.id', 'in', picked|map('int')|list)|list if picked else [] %}
+      <fieldset class="nb-split" id="nb_split" {{ '' if _ticked|length >= 2 else 'hidden' }}>
+        <legend class="field-label">Who is in each room, and its price</legend>
+        <div id="nb_split_rows">
+          {% for o in _ticked %}{% set rid = o.room['id']|string %}
+          <div class="nb-split__row" data-room="{{ rid }}">
+            <p class="nb-split__name">{{ o.room['name'] }} <span class="nb-opt">sleeps {{ o.sleeps }}</span></p>
+            <label class="nb-split__f"><span>Adults</span>
+              <input type="number" name="adults_{{ rid }}" data-k="a" min="1" step="1" inputmode="numeric" class="nb-split__n" value="{{ f.get('adults_' ~ rid, '') }}"></label>
+            <label class="nb-split__f"><span>Under 18</span>
+              <input type="number" name="under18_{{ rid }}" data-k="u" min="0" step="1" inputmode="numeric" class="nb-split__n" value="{{ f.get('under18_' ~ rid, '0') }}"></label>
+            <label class="nb-split__f nb-split__f--price"><span>Price for the stay</span>
+              <input type="number" name="price_{{ rid }}" data-k="p" step="0.01" min="0" inputmode="decimal" value="{{ f.get('price_' ~ rid, '') }}" placeholder="{{ '%.2f'|format(o.price) }}"></label>
+          </div>
+          {% endfor %}
+        </div>
+        <p class="upload-hint" id="nb_split_note" aria-live="polite">Leave a price blank for the room's rate card, or put in what you agreed for it.</p>
+      </fieldset>
       {#- Another room, typed: not on the Rooms list, never on the website.
-          Outside #nb_rooms, which the script redraws as the dates change. #}
-      {%- set other = f.get('room_id') == 'custom' %}
+          Outside #nb_rooms, which the script redraws as the dates change.
+          Booked on its own: ticking it unticks the listed rooms. #}
+      {%- set other = 'custom' in picked %}
       {%- set ticked = f.getlist('custom_blocks') if f.getlist is defined else [] %}
       <div class="room-pick room-pick--other">
         <label class="room-pick__tile">
-          <input type="radio" name="room_id" value="custom" {{ 'checked' if other }}>
+          <input type="checkbox" name="room_id" value="custom" {{ 'checked' if other }}>
           <span class="room-pick__name">Another room (type the name)</span>
-          <span class="room-pick__note">A room not on the list, or two listed rooms sold together. You set the price.</span>
+          <span class="room-pick__note">A room not on the list, or two listed rooms sold together. You set the price. Booked on its own.</span>
         </label>
       </div>
       <fieldset class="nb-other" id="nb_other" {{ '' if other else 'hidden' }}>
@@ -215,11 +260,15 @@
     <section class="nb-step" aria-labelledby="nb-h5">
       <h2 class="nb-step__h" id="nb-h5"><span class="nb-num" aria-hidden="true">5</span> Price and payment</h2>
       <div class="field-row-2">
-        <div>
+        <div data-count="one">
           <label class="field-label" for="wi_price">Price for the stay</label>
           <input id="wi_price" type="number" name="total_price" step="0.01" min="0" inputmode="decimal"
                  value="{{ f.get('total_price', '') }}" placeholder="The rate card">
           <p class="upload-hint" id="nb_price_note" aria-live="polite">Leave it blank for the rate card, or put in what you agreed.</p>
+        </div>
+        <div data-count="many">
+          <p class="field-label">Prices</p>
+          <p class="upload-hint">Each room's price is under Rooms, beside who is in it.</p>
         </div>
         <div data-for="book paylink">
           <label class="field-label" for="wi_taken">Paid here now <span class="nb-opt">(optional)</span></label>
@@ -232,6 +281,7 @@
               {% endfor %}
             </select>
           </div>
+          <p class="upload-hint" data-count="many">Put on the rooms in order, each up to what it costs.</p>
         </div>
       </div>
       <label class="field-label" for="wi_notes">Anything to note</label>
@@ -244,7 +294,7 @@
     <div class="nb-card">
       <h2 class="nb-card__h" id="nb-sum-h">Summary</h2>
       <dl class="nb-sum" aria-live="polite">
-        <div><dt>Room</dt><dd id="s_room">Choose a room</dd></div>
+        <div><dt id="s_room_h">Room</dt><dd id="s_room">Choose a room</dd></div>
         <div><dt>Dates</dt><dd id="s_dates">—</dd></div>
         <div><dt>Guests</dt><dd id="s_party">—</dd></div>
         <div class="nb-sum__money"><dt>Room price</dt><dd id="s_price">—</dd></div>
@@ -255,19 +305,25 @@
       </dl>
       <h3 class="nb-card__sub">When you press the button</h3>
       <ul class="nb-what" data-for="book">
-        <li>The room is booked and confirmed.</li>
+        <li data-count="one">The room is booked and confirmed.</li>
+        <li data-count="many">Each room is booked and confirmed, and they are tied as one party.</li>
         <li id="w_book_mail">With an email address they get their confirmation; without one, nothing is sent.</li>
         <li>You go to the booking, to add extras or take a payment.</li>
       </ul>
       <ul class="nb-what" data-for="paylink">
-        <li>The room is booked and confirmed.</li>
-        <li>They are emailed their confirmation, with a Pay now button for what is owed.</li>
+        <li data-count="one">The room is booked and confirmed.</li>
+        <li data-count="one">They are emailed their confirmation, with a Pay now button for what is owed.</li>
+        <li data-count="many">Each room is booked and confirmed, and they are tied as one party.</li>
+        <li data-count="many">They are emailed a confirmation for each room. Its Pay now button pays for all the rooms at once.</li>
         <li>You go to the booking, where the payment shows when it lands.</li>
       </ul>
       <ul class="nb-what" data-for="reserve">
-        <li>The room comes off sale now, held for <b id="w_hold">3 days</b>.</li>
-        <li>They are emailed a link to add their details and pay.</li>
-        <li>Paying confirms it. Unpaid by the end of the hold, the room goes back on sale.</li>
+        <li data-count="one">The room comes off sale now, held for <b class="w-hold">3 days</b>.</li>
+        <li data-count="one">They are emailed a link to add their details and pay.</li>
+        <li data-count="one">Paying confirms it. Unpaid by the end of the hold, the room goes back on sale.</li>
+        <li data-count="many">The rooms come off sale now, held for <b class="w-hold">3 days</b>.</li>
+        <li data-count="many">They are emailed one link: who sleeps where, their details, then one payment for all the rooms.</li>
+        <li data-count="many">Paying confirms them all. Unpaid by the end of the hold, the rooms go back on sale.</li>
       </ul>
       <button type="submit" class="btn-primary nb-go" id="nb_go">Book it</button>
       <p class="nb-problem" id="nb_problem" role="status" hidden></p>
@@ -285,6 +341,9 @@
       email = $('wi_email'), name = $('wi_name'), hold = $('nb_hold'),
       otherName = $('wi_other_name'), otherSleeps = $('wi_other_sleeps');
   var tax = null, nights = 0, timer = null, asked = 0;
+  /* Who is in each ticked room and its price, by room id, kept while the
+     tiles are redrawn for new dates (16 December 2026: several rooms). */
+  var split = {};
 
   function euro(n){ return '€' + (Math.round(n * 100) / 100).toLocaleString('en-GB', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
   function num(el){ var v = parseFloat((el && el.value || '').replace(',', '.')); return isNaN(v) ? null : v; }
@@ -300,20 +359,39 @@
     var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
     return d.toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
   }
-  function chosen(){ return form.querySelector('[name=room_id]:checked'); }
-  function isOther(){ var r = chosen(); return !!r && r.value === 'custom'; }
+  /* The listed rooms ticked, in the order the page lists them. */
+  function ticked(){ return Array.prototype.slice.call($('nb_rooms').querySelectorAll('input[name=room_id]:checked')); }
+  function otherBox(){ return form.querySelector('.room-pick--other input[name=room_id]'); }
+  function isOther(){ var o = otherBox(); return !!o && o.checked; }
+  function many(){ return !isOther() && ticked().length >= 2; }
+  function facts(inp){
+    return {id: inp.value, name: inp.getAttribute('data-name'), price: parseFloat(inp.getAttribute('data-price')) || 0,
+            sleeps: parseInt(inp.getAttribute('data-sleeps'), 10) || 0,
+            adults: parseInt(inp.getAttribute('data-adults'), 10) || 0,
+            children: parseInt(inp.getAttribute('data-children'), 10) || 0,
+            fits: inp.getAttribute('data-fits') === '1'};
+  }
   /* Another room: its own fields open only when it is the one chosen. */
   function showOther(){ $('nb_other').hidden = !isOther(); }
 
-  /* The three ways: what shows, what is needed, what the button says. */
-  function showMode(){
-    var m = mode();
-    form.querySelectorAll('[data-for]').forEach(function(el){
-      el.hidden = el.getAttribute('data-for').split(' ').indexOf(m) < 0;
+  /* What shows: by the way it is booked, and by one room or several. */
+  function showFor(){
+    var m = mode(), lots = many();
+    form.querySelectorAll('[data-for], [data-count]').forEach(function(el){
+      var f = el.getAttribute('data-for'), c = el.getAttribute('data-count');
+      el.hidden = (f !== null && f.split(' ').indexOf(m) < 0)
+               || (c !== null && (c === 'many') !== lots);
     });
-    $('nb_go').textContent = m === 'reserve' ? 'Reserve it and email the link'
-                           : m === 'paylink' ? 'Book it and email the link' : 'Book it';
-    var h = hold.value | 0; $('w_hold').textContent = h + (h === 1 ? ' day' : ' days');
+  }
+  /* The three ways: what is needed, what the button says. */
+  function showMode(){
+    var m = mode(), lots = many();
+    showFor();
+    $('nb_go').textContent = m === 'reserve' ? (lots ? 'Reserve them and email the link' : 'Reserve it and email the link')
+                           : m === 'paylink' ? (lots ? 'Book them and email the link' : 'Book it and email the link')
+                           : (lots ? 'Book them' : 'Book it');
+    var h = hold.value | 0;
+    form.querySelectorAll('.w-hold').forEach(function(b){ b.textContent = h + (h === 1 ? ' day' : ' days'); });
     sums();
   }
 
@@ -323,27 +401,123 @@
     party.value = int(adults) + int(under);
   }
 
+  /* The party shared across the ticked rooms, as evenly as they allow: one
+     guest at a time round the rooms, first up to the adults each is sure to
+     take, then up to what each sleeps. The under-18s go where a room takes
+     children, leaving every room an adult. The server checks it again. */
+  function shareOut(rooms, shares){
+    var total = int(adults) + int(under), kids = int(under), i, moved;
+    if(!shares){
+      shares = rooms.map(function(){ return 0; });
+      var left = total;
+      [function(r){ return Math.min(r.sleeps || r.adults, r.adults || r.sleeps); },
+       function(r){ return r.sleeps || r.adults; }].forEach(function(cap){
+        do { moved = false;
+          for(i = 0; i < rooms.length && left; i++){ if(shares[i] < cap(rooms[i])){ shares[i]++; left--; moved = true; } }
+        } while(left && moved);
+      });
+      if(left) shares[shares.length - 1] += left;
+    }
+    rooms.forEach(function(r, i){
+      var k = Math.max(0, Math.min(kids, r.children, shares[i] - 1));
+      kids -= k;
+      split[r.id] = {a: Math.max(1, shares[i] - k), u: k, p: (split[r.id] || {}).p || ''};
+    });
+    if(kids && rooms.length){ split[rooms[rooms.length - 1].id].u += kids; }
+  }
+
+  /* A row per ticked room: who is in it and its price. Redrawn only when
+     the rooms change or `force` asks, so a row being typed in keeps its
+     place; otherwise only the rate cards behind the blank prices move. */
+  function drawSplit(force){
+    var box = $('nb_split_rows'), lots = many();
+    $('nb_split').hidden = !lots;
+    if(!lots){ return; }
+    var rooms = ticked().map(facts);
+    var shown = Array.prototype.map.call(box.querySelectorAll('.nb-split__row'), function(r){ return r.getAttribute('data-room'); });
+    if(!force && shown.join(',') === rooms.map(function(r){ return r.id; }).join(',')){
+      rooms.forEach(function(r){
+        var i = box.querySelector('.nb-split__row[data-room="' + r.id + '"] input[data-k=p]');
+        if(i) i.placeholder = r.price.toFixed(2);
+      });
+      return;
+    }
+    box.innerHTML = '';
+    rooms.forEach(function(r){
+      var s = split[r.id] || {a: 1, u: 0, p: ''};
+      var row = document.createElement('div'); row.className = 'nb-split__row'; row.setAttribute('data-room', r.id);
+      var p = document.createElement('p'); p.className = 'nb-split__name'; p.textContent = r.name + ' ';
+      var o = document.createElement('span'); o.className = 'nb-opt'; o.textContent = 'sleeps ' + r.sleeps; p.appendChild(o);
+      row.appendChild(p);
+      function field(label, nm, val, attrs, cls){
+        var l = document.createElement('label'); l.className = 'nb-split__f' + (cls ? ' ' + cls : '');
+        var t = document.createElement('span'); t.textContent = label; l.appendChild(t);
+        var i = document.createElement('input'); i.type = 'number'; i.name = nm; i.value = val;
+        Object.keys(attrs).forEach(function(k){ i.setAttribute(k, attrs[k]); });
+        l.appendChild(i); row.appendChild(l); return i;
+      }
+      field('Adults', 'adults_' + r.id, s.a, {min: 1, step: 1, inputmode: 'numeric', 'class': 'nb-split__n', 'data-k': 'a'});
+      field('Under 18', 'under18_' + r.id, s.u, {min: 0, step: 1, inputmode: 'numeric', 'class': 'nb-split__n', 'data-k': 'u'});
+      field('Price for the stay', 'price_' + r.id, s.p, {min: 0, step: '0.01', inputmode: 'decimal', placeholder: r.price.toFixed(2), 'data-k': 'p'}, 'nb-split__f--price');
+      box.appendChild(row);
+    });
+  }
+  /* Read back what was typed in the rows, and put the party's two totals
+     in step 2 to the sum of them, without sharing it out again. */
+  function readSplit(){
+    $('nb_split_rows').querySelectorAll('.nb-split__row').forEach(function(row){
+      var id = row.getAttribute('data-room'), s = split[id] || (split[id] = {a: 1, u: 0, p: ''});
+      row.querySelectorAll('input').forEach(function(i){
+        var k = i.getAttribute('data-k');
+        s[k] = k === 'p' ? i.value : Math.max(0, parseInt(i.value, 10) || 0);
+      });
+    });
+    if(many()){
+      var a = 0, u = 0;
+      ticked().forEach(function(inp){ var s = split[inp.value] || {a: 0, u: 0}; a += s.a; u += s.u; });
+      adults.value = Math.max(1, a); under.value = u; partySync();
+    }
+  }
+  function reshare(shares){ if(many()){ shareOut(ticked().map(facts), shares); } drawSplit(true); }
+
   function sums(){
-    var r = chosen(), other = isOther();
-    var rack = r && !other ? parseFloat(r.getAttribute('data-price')) : null;
-    var agreed = num(price), cost = agreed !== null ? agreed : rack;
-    $('s_room').textContent = !r ? 'Choose a room'
-      : other ? (otherName.value.trim() || 'Another room') : r.getAttribute('data-name');
+    var rooms = ticked().map(facts), other = isOther(), lots = many();
+    var r = rooms[0] || null;
+    var rack = null, agreed = null, cost = null;
+    if(lots){
+      cost = rooms.reduce(function(t, x){
+        var typed = parseFloat(String((split[x.id] || {}).p || '').replace(',', '.'));
+        return t + (isNaN(typed) ? x.price : typed);
+      }, 0);
+    } else {
+      rack = r && !other ? r.price : null;
+      agreed = num(price); cost = agreed !== null ? agreed : rack;
+    }
+    $('s_room_h').textContent = lots ? 'Rooms' : 'Room';
+    $('s_room').textContent = other ? (otherName.value.trim() || 'Another room')
+      : !r ? 'Choose a room' : rooms.map(function(x){ return x.name; }).join(' + ');
     $('s_dates').textContent = arrival.value && departure.value && nights > 0
       ? pretty(arrival.value) + ' → ' + pretty(departure.value) + ' · ' + nights + (nights === 1 ? ' night' : ' nights') : '—';
     var a = int(adults), u = int(under);
     $('s_party').textContent = a + (a === 1 ? ' adult' : ' adults') + (u ? ', ' + u + ' under 18' : '');
-    var note = 'Leave it blank for the rate card, or put in what you agreed.';
-    if(rack !== null && agreed !== null){
-      var d = Math.round((agreed - rack) * 100) / 100;
-      note = d < 0 ? euro(-d) + ' off the rate card (' + euro(rack) + '). It shows on the bill as a discount.'
-           : d > 0 ? euro(d) + ' above the rate card (' + euro(rack) + '). It is charged as the room price.'
-           : 'The rate card, ' + euro(rack) + '.';
-    } else if(rack !== null){ note = 'The rate card for these nights is ' + euro(rack) + '. Leave it blank for that, or put in what you agreed.'; }
-    if(other) note = agreed !== null ? 'Charged as the room price, for the whole stay.'
-                                     : 'Needed: another room has no rate card. Put in what you agreed for the whole stay.';
-    price.placeholder = other ? 'Needed' : 'The rate card';
-    $('nb_price_note').textContent = note;
+    if(!lots){
+      var note = 'Leave it blank for the rate card, or put in what you agreed.';
+      if(rack !== null && agreed !== null){
+        var d = Math.round((agreed - rack) * 100) / 100;
+        note = d < 0 ? euro(-d) + ' off the rate card (' + euro(rack) + '). It shows on the bill as a discount.'
+             : d > 0 ? euro(d) + ' above the rate card (' + euro(rack) + '). It is charged as the room price.'
+             : 'The rate card, ' + euro(rack) + '.';
+      } else if(rack !== null){ note = 'The rate card for these nights is ' + euro(rack) + '. Leave it blank for that, or put in what you agreed.'; }
+      if(other) note = agreed !== null ? 'Charged as the room price, for the whole stay.'
+                                       : 'Needed: another room has no rate card. Put in what you agreed for the whole stay.';
+      price.placeholder = other ? 'Needed' : 'The rate card';
+      $('nb_price_note').textContent = note;
+    } else {
+      var placed = 0;
+      rooms.forEach(function(x){ var s = split[x.id] || {a: 0, u: 0}; placed += s.a + s.u; });
+      $('nb_split_note').textContent = placed + (placed === 1 ? ' guest' : ' guests') + ' in ' + rooms.length
+        + ' rooms. Leave a price blank for the room’s rate card, or put in what you agreed for it.';
+    }
     $('s_price').textContent = cost !== null ? euro(cost) : '—';
     $('s_tax').textContent = tax !== null ? (tax ? euro(tax) : 'none') : '—';
     var total = cost !== null ? cost + (tax || 0) : null;
@@ -352,26 +526,51 @@
     $('s_paid').textContent = paid ? euro(paid) : 'nothing';
     $('s_owed').textContent = total !== null ? euro(Math.max(0, total - paid)) : '—';
     $('w_book_mail').textContent = (email.value.indexOf('@') > 0)
-      ? 'They get their confirmation at ' + email.value + '.'
+      ? 'They get ' + (lots ? 'a confirmation for each room' : 'their confirmation') + ' at ' + email.value + '.'
       : 'No email address, so nothing is sent. They can be given the arrival card.';
   }
 
   /* The rooms, asked again for the dates and party on screen. */
-  function tile(o){
-    var ok = o.free && o.fits, lab = document.createElement('label');
-    lab.className = 'room-pick__tile' + (ok ? '' : ' is-taken');
+  function tile(o, keep){
+    var lab = document.createElement('label');
+    lab.className = 'room-pick__tile' + (o.free ? '' : ' is-taken');
     var inp = document.createElement('input');
-    inp.type = 'radio'; inp.name = 'room_id'; inp.value = o.id; inp.disabled = !ok;
+    inp.type = 'checkbox'; inp.name = 'room_id'; inp.value = o.id; inp.disabled = !o.free;
+    inp.checked = o.free && !!keep[String(o.id)];
     inp.setAttribute('data-price', o.price); inp.setAttribute('data-name', o.name);
+    inp.setAttribute('data-sleeps', o.sleeps); inp.setAttribute('data-adults', o.adults);
+    inp.setAttribute('data-children', o.children); inp.setAttribute('data-fits', o.fits ? '1' : '0');
     lab.appendChild(inp);
     function span(cls, text){ var s = document.createElement('span'); s.className = cls; s.textContent = text; lab.appendChild(s); }
     span('room-pick__name', o.name);
-    if(ok){
+    if(o.free){
       span('room-pick__price', euro(o.price));
       span('room-pick__note', euro(o.per_night) + ' a night · sleeps ' + o.sleeps + (o.children ? ' · up to ' + o.children + ' under 18' : ''));
       if(o.note) span('room-pick__note', o.note);
+      if(!o.fits) span('room-pick__note nb-part', (o.why ? o.why + ' ' : '') + 'With another room, it can take some of the party.');
     } else { span('room-pick__note', o.why || 'Not free'); }
     return lab;
+  }
+  /* The ways a party no one room takes can be put in the free rooms. */
+  function drawPlans(plans, problem){
+    var box = $('nb_plans'), list = $('nb_plans_list'), why = $('nb_plans_problem');
+    list.innerHTML = '';
+    (plans || []).forEach(function(p){
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'nb-plan';
+      b.setAttribute('data-rooms', p.ids.join(','));
+      b.setAttribute('data-guests', p.rooms.map(function(x){ return x.guests; }).join(','));
+      var names = document.createElement('span'); names.className = 'nb-plan__rooms';
+      p.rooms.forEach(function(x, i){
+        names.appendChild(document.createTextNode((i ? ' + ' : '') + x.name + ' '));
+        var f = document.createElement('span'); f.className = 'nb-opt'; f.textContent = 'for ' + x.guests; names.appendChild(f);
+      });
+      var fig = document.createElement('span'); fig.className = 'nb-plan__price'; fig.textContent = euro(p.total);
+      b.appendChild(names); b.appendChild(fig); list.appendChild(b);
+    });
+    $('nb_plans_h').textContent = 'No one room takes ' + (int(adults) + int(under)) + ' guests. Ways to do it, the lowest price first:';
+    $('nb_plans_h').hidden = !(plans && plans.length);
+    why.textContent = problem || ''; why.hidden = !problem;
+    box.hidden = !((plans && plans.length) || problem);
   }
   /* The listed rooms another room can take, free or not for these nights.
      Whether the party fits does not matter here: it is not their room. */
@@ -392,7 +591,8 @@
   function ask(){
     clearTimeout(timer);
     timer = setTimeout(function(){
-      var was = chosen(), keep = was ? was.value : null, n = ++asked;
+      var keep = {}, n = ++asked;
+      ticked().forEach(function(i){ keep[i.value] = true; });
       var q = new URLSearchParams({arrival_date: arrival.value, departure_date: departure.value,
                                    party_size: party.value, guests_under_18: int(under)});
       fetch(form.getAttribute('data-options-url') + '?' + q.toString(), {credentials: 'same-origin'})
@@ -403,20 +603,40 @@
           $('nb_nights').textContent = nights > 0 ? nights + (nights === 1 ? ' night' : ' nights') : 'Check the dates';
           $('nb_rooms_for').textContent = nights > 0 ? 'For ' + pretty(arrival.value) + ' → ' + pretty(departure.value) + '.' : 'Choose the dates first.';
           var box = $('nb_rooms'); box.innerHTML = ''; var any = false;
-          d.rooms.forEach(function(o){
-            var t = tile(o); box.appendChild(t);
-            if(o.free && o.fits){ any = true; if(String(o.id) === keep) t.querySelector('input').checked = true; }
-          });
+          d.rooms.forEach(function(o){ box.appendChild(tile(o, keep)); if(o.free) any = true; });
           $('nb_rooms_none').hidden = any || nights <= 0;
+          drawPlans(d.plans, d.plans_problem);
           blocks(d.rooms);
-          sums();
+          drawSplit(); showMode();
         }).catch(function(){});
     }, 180);
   }
 
   form.addEventListener('change', function(e){
-    if(e.target.name === 'mode' || e.target === hold) showMode();
-    else if(e.target.name === 'room_id'){ showOther(); sums(); }
+    var t = e.target;
+    if(t.name === 'mode' || t === hold){ showMode(); return; }
+    if(t.name === 'room_id'){
+      /* Another room is booked on its own, so it and the listed rooms
+         take turns: ticking one unticks the other. */
+      if(t.checked && t.value === 'custom') ticked().forEach(function(i){ i.checked = false; });
+      else if(t.checked && isOther()) otherBox().checked = false;
+      showOther(); reshare(); showMode();
+    }
+  });
+  /* A row typed in: the party's totals follow it, and so does the tax. */
+  $('nb_split_rows').addEventListener('input', function(e){
+    readSplit(); sums();
+    if(e.target.getAttribute('data-k') !== 'p') ask();
+  });
+  $('nb_plans_list').addEventListener('click', function(e){
+    var b = e.target.closest('.nb-plan'); if(!b) return;
+    var want = b.getAttribute('data-rooms').split(','), shares = b.getAttribute('data-guests').split(',').map(Number);
+    if(isOther()){ otherBox().checked = false; showOther(); }
+    $('nb_rooms').querySelectorAll('input[name=room_id]').forEach(function(i){ i.checked = !i.disabled && want.indexOf(i.value) >= 0; });
+    /* In the plan's order, which is the order its guests are shared in. */
+    var order = ticked().map(facts).sort(function(x, y){ return want.indexOf(x.id) - want.indexOf(y.id); });
+    shareOut(order, order.map(function(x){ return shares[want.indexOf(x.id)]; }));
+    drawSplit(true); showMode();
   });
   otherName.addEventListener('input', sums);
   [arrival, departure].forEach(function(el){ el.addEventListener('change', function(){
@@ -425,7 +645,7 @@
     }
     ask();
   }); });
-  [adults, under].forEach(function(el){ el.addEventListener('input', function(){ partySync(); ask(); sums(); }); });
+  [adults, under].forEach(function(el){ el.addEventListener('input', function(){ partySync(); reshare(); ask(); sums(); }); });
   [price, taken, email].forEach(function(el){ el.addEventListener('input', sums); });
 
   form.querySelectorAll('[data-step]').forEach(function(b){
@@ -448,22 +668,36 @@
 
   /* Said beside the button, rather than after a round trip. The server
      checks all of it again. */
+  function roomProblem(r){
+    var s = split[r.id] || {a: 0, u: 0}, n = s.a + s.u;
+    if(s.a < 1) return r.name + ': every room needs an adult.';
+    if(r.sleeps && n > r.sleeps) return r.name + ' sleeps ' + r.sleeps + ', and that is ' + n + '.';
+    if(r.adults && s.a > r.adults) return r.name + ' takes up to ' + r.adults + (r.adults === 1 ? ' adult.' : ' adults.');
+    if(s.u > r.children) return r.name + (r.children ? ' takes up to ' + r.children + ' under 18.' : ' does not take children.');
+    return '';
+  }
   form.addEventListener('submit', function(e){
     if(e.submitter && e.submitter.getAttribute('formmethod') === 'get') return;
-    var why = '';
-    if(!chosen()) why = 'Choose a room.';
+    var why = '', rooms = ticked().map(facts);
+    if(!rooms.length && !isOther()) why = 'Choose a room.';
     else if(isOther() && !otherName.value.trim()) why = 'Give the room a name.';
     else if(isOther() && int(otherSleeps) < int(adults) + int(under))
       why = 'It sleeps ' + int(otherSleeps) + ', and that is ' + (int(adults) + int(under)) + ' guests.';
     else if(isOther() && num(price) === null) why = 'Put in the price for the stay: another room has no rate card.';
-    else if(mode() !== 'reserve' && !name.value.trim()) why = 'Put a name on it, even if it is only a surname.';
-    else if(mode() !== 'book' && email.value.indexOf('@') < 1) why = 'Their email address is needed: the link goes there.';
+    else if(!isOther() && rooms.length === 1 && !rooms[0].fits)
+      why = rooms[0].name + ' does not take the whole party. Tick another room for the rest, or change the party.';
+    else if(many()){ rooms.some(function(r){ why = roomProblem(r); return !!why; }); }
+    if(!why && mode() !== 'reserve' && !name.value.trim()) why = 'Put a name on it, even if it is only a surname.';
+    else if(!why && mode() !== 'book' && email.value.indexOf('@') < 1) why = 'Their email address is needed: the link goes there.';
     var p = $('nb_problem');
     if(why){ e.preventDefault(); p.textContent = why; p.hidden = false; }
     else { p.hidden = true; $('nb_go').disabled = true; $('nb_go').textContent = 'Saving…'; }
   });
 
-  partySync(); showOther(); showMode(); ask();
+  /* Rows drawn by the server after a refusal keep what was typed. */
+  readSplit();
+  if(many() && !$('nb_split_rows').querySelector('.nb-split__row')) reshare();
+  partySync(); showOther(); drawSplit(false); showMode(); ask();
 })();
 </script>
 {% endblock %}

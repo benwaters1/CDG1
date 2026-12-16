@@ -90,7 +90,7 @@
          style="margin:0 0 24px; border:1px solid #14305F;">
     <tr>
       <td style="padding:20px 24px 4px;">
-        <div style="{{ label_style }}">Still to pay</div>
+        <div style="{{ label_style }}">Still to pay{% if pay_for_rooms %} for your {{ pay_for_rooms }} rooms{% endif %}</div>
         <div style="font-family:{{ SERIF }}; font-size:28px; line-height:1.25; color:#14305F;">{{ balance_due }}</div>
         <p style="margin:6px 0 14px; font-family:{{ SANS }}; font-size:14px; line-height:1.6; color:#2F3E4E;">
           {% if paid %}{{ paid }} received with thanks. {% endif %}{% if due_on %}Due by {{ due_on }}, by card, online.{% else %}By card, online.{% endif %}

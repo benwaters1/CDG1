@@ -345,7 +345,9 @@ def run():
         "workshop_confirmed", "workshop_deposit_receipt",
         "workshop_balance_reminder",
         "room_payment_received", "workshop_payment_received", "room_statement",
-        "workshop_statement", "room_share_request", "room_reserved"}
+        "workshop_statement", "room_share_request", "room_reserved",
+        # 16 Dec 2026: the same letter for several rooms reserved for one party.
+        "room_reserved_party"}
     bodies = {k: b for k, _l, _s, b in m.DEFAULT_EMAIL_TEMPLATES}
     warns = {k for k, b in bodies.items() if m.PAYMENT_SAFETY_LINE in b}
     s.check("no event letter promises the house never asks for a transfer",

@@ -91,7 +91,9 @@ def _run(s, oc, conn):
                                             # 25 Nov 2026, the owner's yes to all
                                             "room_payment_received", "workshop_payment_received",
                                             "room_statement", "workshop_statement",
-                                            "room_share_request", "room_reserved"})
+                                            "room_share_request", "room_reserved",
+                                            # 16 Dec 2026, several rooms for one party
+                                            "room_reserved_party"})
 
     s.section("With every letter as shipped, nothing is said")
     _restore_all_shipped(conn)

@@ -781,6 +781,28 @@ body.staff-shell .btn-mini:hover{ border-color:var(--gold); color:var(--gold); b
 .nb-blocks{ display:flex; flex-wrap:wrap; gap:6px 18px; margin:4px 0 8px; }
 .nb-block{ display:inline-flex; align-items:center; gap:7px; min-height:44px; cursor:pointer; }
 .nb-block.is-taken{ opacity:.55; cursor:not-allowed; }
+/* Several rooms for one party (16 Dec 2026): the ways to share a party
+   no one room takes, each a button that ticks its rooms, and a row per
+   ticked room for who is in it and its price. */
+.nb-plans{ margin:4px 0 12px; }
+.nb-plans__list{ display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:8px; margin:6px 0 4px; }
+.nb-plan{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; min-height:44px;
+  padding:9px 12px; border:1px dashed var(--gold); border-radius:10px; background:var(--parchment);
+  color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
+.nb-plan:hover, .nb-plan:focus-visible{ border-style:solid; }
+.nb-plan__price{ font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
+.nb-part{ color:var(--ink-soft); }
+.nb-split{ border:1px solid var(--gold); border-radius:10px; padding:10px 14px 4px; margin:12px 0 0; min-width:0; }
+.nb-split legend{ padding:0 6px; }
+/* The room's name across the top, its three boxes beneath: the column
+   is narrow beside the summary, and a name squeezed into a fourth column
+   wrapped a word to a line. */
+.nb-split__row{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr); gap:4px 10px;
+  align-items:end; padding:10px 0; border-bottom:1px solid var(--parchment-line); }
+.nb-split__row:last-child{ border-bottom:0; }
+.nb-split__name{ grid-column:1 / -1; margin:0; font-weight:600; }
+.nb-split__f{ display:flex; flex-direction:column; gap:3px; min-width:0; font-size:12px; color:var(--ink-soft); }
+.nb-split__f input{ width:100%; min-width:0; }
 .nb-dates{ display:grid; grid-template-columns:1fr 1fr auto; gap:12px; align-items:end; }
 .nb-nights{ margin:0 0 10px; font-weight:600; white-space:nowrap; color:var(--ink); }
 .nb-quick{ display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 14px; }
