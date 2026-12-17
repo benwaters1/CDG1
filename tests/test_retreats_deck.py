@@ -176,12 +176,15 @@ def run():
                  "Your retreat is all inclusive: your room, the classes, every meal and much more, with nothing to pay at the end.",
                  "For two centuries Gudanes was a château of guests.",
                  "Guests arrive as strangers and leave as friends, and so many of them return.",
-                 "Many of our guests return, some year after year, each time for a different retreat.",
                  "A Retreat La vie de château",
                  "The full château experience, over three to seven nights. Nothing to pay at the end.",
                  "On a retreat the kitchen never rests",
                  "New floors, new bathrooms and good French beds"]:
         s.check(f"says '{line[:60]}'", line in home)
+    # 17 Dec 2026 (owner: "this isnt the place to put this text, something in FAQ would be better"): the line about
+    # guests returning left the navy band, and is a question in the retreats' FAQ (checked under /workshops).
+    s.check("the line about guests returning is no longer in the home page's band",
+            "Many of our guests return" not in home)
     s.check("the eight moments went from the home page", "Les moments" not in home
             and "France at Its Most French" not in home)
     s.check("and 'La Vie de Château' heads the retreats, once", home.count("La Vie de Château") == 1,
@@ -195,6 +198,9 @@ def run():
 
     s.section("/workshops")
     ws = words(pages["/workshops"].get_data(as_text=True))
+    s.check("the retreats' FAQ asks Do guests come back?, and answers with the line from the home page",
+            "Do guests come back?" in ws and "Many of our guests return, some year after year, each time for a "
+            "different retreat. In autumn 2026, every guest on the autumn retreat had stayed with us before." in ws)
     # 24 Nov 2026 (site review, 9): the hero's eyebrow is "Les séjours"; "Les retraites" reads first as pensions in French.
     for line in ["Les séjours", "La Vie de Château",
                  # 23 Nov 2026 (owner's retreats brief): the hero and the opening name what a guest does, and the
@@ -337,9 +343,12 @@ def run():
             s.check(f"/workshops shows no {slug}, and so no credit for it", at == -1)
     home_html = pages["/"].get_data(as_text=True)
     # 9 Nov 2026, evening (owner's second review, 3.3): one home per hero photograph. The guests
-    # toasting is /workshops' hero, and went from beside the home page's dates.
-    s.check("/workshops opens on the guests toasting, and the home page leaves it to /workshops",
-            "img/retreats/guests-toasting" in ws_html and "img/retreats/guests-toasting" not in home_html)
+    # toasting was /workshops' hero, and went from beside the home page's dates. 17 Dec 2026 (owner: "only
+    # "stay" is nice"): the hero is the old sofas out on the lawn, and the same rule holds for it.
+    ws_hero = re.search(r'<img\b[^>]*class="g-hero__img"[^>]*>', ws_html)
+    s.check("/workshops opens on the sofas out on the lawn, and the home page leaves it to /workshops",
+            ws_hero is not None and "img/xx/garden-sofas-mountains" in ws_hero.group(0)
+            and "garden-sofas-mountains" not in home_html, detail=ws_hero.group(0)[:200] if ws_hero else "no hero")
     s.check("and no Commons credit is left for a photograph no longer shown",
             "Patrick Castay" not in home_html + ws_html and "Babsy" not in ws_html)
 
@@ -405,8 +414,10 @@ def run():
     # /workshops said it in Why So Many Return, which went on 9 Nov; the home page keeps the line.
     page = words(shown["/"])
     # Site review 25 Nov: "the autumn retreat", not "the Autumn Atelier" (the site calls them retreats).
-    s.check("/: the autumn retreat line carries its year",
-            "In autumn 2026, every guest on the autumn retreat" in page and "This autumn, every guest" not in page)
+    # 17 Dec 2026: the line is in the retreats' FAQ now, not on the home page (owner: "something in FAQ would be better").
+    s.check("/workshops: the autumn retreat line carries its year",
+            "In autumn 2026, every guest on the autumn retreat" in words(shown["/workshops"])
+            and "This autumn, every guest" not in page)
     s.check("/workshops: and nowhere says 'this autumn'", "This autumn, every guest" not in words(shown["/workshops"]))
 
     # 27 Oct (owner): "no card, no page, no date". Switched off once at start-up, not deleted:

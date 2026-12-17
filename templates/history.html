@@ -28,7 +28,8 @@
 {% from '_illus.html' import illus %}
 
 <section class="g-hero g-hist-hero">
-  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/history/postcard-chateau-de-gudannes.jpg') }}" alt="An early postcard of the château, with figures and a bicycle on the drive">
+  {# 17 Dec 2026 (owner: "the hero photos on each category could be alot btter", "only \"stay\" is nice"). Stay's works because it is the house itself, sharp and full of light; this page's was an old postcard, soft at this size; the postcards are still down the page. Chosen so it is not also further down this page. #}
+  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/rk/across-the-far-lawn.jpg') }}" alt="The château across the far lawn, the wooded mountainside behind">
   <div class="g-hero__wash"></div>
   <div class="g-hero__in">
     <p class="g-hero__eyebrow">Monument Historique Classé · Château-Verdun</p>
@@ -148,8 +149,10 @@
   <p class="g-hist__num">III · 1789 – 1830</p>
   <p class="g-fr">La Révolution <span class="g-fr__en">The Revolution</span></p>
   <h2 class="g-place">Revolution and the Ironmasters</h2>
-  {#- 9 Nov (the brief, 4.6): a salon of another age, as it was found, beside the long section. -#}
-  {% call split([url_for('static', filename='img/found/salon-of-another-age.jpg'), 'A salon of another age, as it was found', ''], flip=True) %}
+  {#- 9 Nov (the brief, 4.6): a salon of another age, as it was found, beside the long section. 17 Dec 2026: that
+      salon opens /restoration now, and a hero has one home; a great room from the same day's photographs, as it
+      was found, takes its place. -#}
+  {% call split([url_for('static', filename='img/found/great-room.jpg'), 'A great room as it was found, the floor open to the level below', ''], flip=True) %}
   <p class="g-p">With no son to follow him, Louis-Gaspard left everything to his son-in-law, Louis-Guillaume de Mengaud, Baron de la Hage, a <em lang="fr">président à mortier</em> of the Parlement de Toulouse, on condition that one of his children take the de Sales name and arms. Then came the Revolution. The Parlement was abolished, de Mengaud was among the first to be arrested, and he died before he could be tried; his property was confiscated all the same. Barely fifty years after it was built, the château had left the de Sales family.</p>
   <p class="g-p">It passed to the Astrié family of Ax, ironmasters of the new bourgeoisie, who were ennobled in 1824 as d&rsquo;Astrié de Gudanes. In the summer of 1830 the château was pillaged twice, on the 7th and the 10th of August, in the War of the Demoiselles: local men, masked and sometimes dressed as women, rising against the landowners who had taken away their right to the forests.</p>
   {% endcall %}

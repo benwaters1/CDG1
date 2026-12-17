@@ -54,7 +54,6 @@
     {'url': url_for('static', filename='img/retreats/bath-floral-tiles.jpg'), 'caption': 'A bath under the floral tiles'},
     {'url': url_for('static', filename='img/more/blue-bedroom.jpg'), 'caption': 'The Family Suite, the blue bedroom'},
     {'url': url_for('static', filename='img/xx/the-kitchen.jpg'), 'caption': 'The kitchen, its table laid with fresh produce'},
-    {'url': url_for('static', filename='img/xx/salon-floral-curtains.jpg'), 'caption': 'A salon, the mountains through its windows'},
     {'url': url_for('static', filename='img/xx/sunlit-bedroom.jpg'), 'caption': 'A sunlit bedroom, the mountains through the window'},
     {'url': url_for('static', filename='img/xx/dining-iron-chandelier.jpg'), 'caption': 'A table under an iron chandelier'},
     {'url': url_for('static', filename='img/xx/green-dresser-vegetables.jpg'), 'caption': 'The green dresser, vegetables on the table'},
@@ -289,7 +288,8 @@
     clears them (the one standing is already near the top edge). The photograph is shown whole and the title sits in a
     band beneath it (.g-hero--below). -#}
 <section class="g-hero g-hero--below">
-  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/retreats/restoration-scaffold.jpg') }}" alt="Guests on the restorers’ scaffold among the gilded panels">
+  {# 17 Dec 2026 (owner: "the hero photos on each category could be alot btter", "only \"stay\" is nice"). Stay's works because it is the house itself, sharp and full of light; this page's was guests on the scaffold, which is the restoration's picture. Chosen so it is not also further down this page. #}
+  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/xx/salon-floral-curtains.jpg') }}" style="object-position: center 55%" alt="The salon in summer, its tall windows open onto the mountains">
   <div class="g-hero__wash"></div>
   <div class="g-hero__in">
     <p class="g-hero__eyebrow">The Record · Since 2013</p>

@@ -39,7 +39,8 @@
    question had to hunt the footer. #}
 
 <section class="g-hero">
-  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/e7d7162c-28a2-4083-962d-ecc142dfdac8/Chateau+de+Gudanes+-+Summer+1.jpg?format=2500w" alt="Through the gates in summer">
+  {# 17 Dec 2026 (owner: "the hero photos on each category could be alot btter", "only \"stay\" is nice"). Stay's works because it is the house itself, sharp and full of light; this page's was a screenshot of the gates, the house half hidden. Chosen so it is not also further down this page. #}
+  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/retreats/roses-on-the-drive.jpg') }}" style="object-position: center 50%" alt="Roses over the drive, the château beyond">
   <div class="g-hero__wash"></div>
   <div class="g-hero__in">
     <p class="g-hero__eyebrow">Château-Verdun · Ariège</p>
@@ -191,8 +192,10 @@
 {% from '_newsletter.html' import newsletter_block with context %}
 {#- 9 Nov, evening (owner's second review, 2.4): one newsletter form on a page, the footer's. This page's Follow the Restoration block went. -#}
 
-{#- 9 Nov (the brief, 4.7): the band of four as one photograph across the page: down the drive. -#}
-{{ plein([url_for('static', filename='img/rk/down-the-drive.jpg'), 'Down the drive to the château', '']) }}
+{#- 9 Nov (the brief, 4.7): the band of four as one photograph across the page: down the drive. 17 Dec 2026: the
+    drive opens /getting-here now, and a hero has one home; the gates in summer, this page's hero until today,
+    go across the page in its place. -#}
+{{ plein(['https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/e7d7162c-28a2-4083-962d-ecc142dfdac8/Chateau+de+Gudanes+-+Summer+1.jpg?format=2500w', 'Through the gates in summer', '']) }}
 
 
 {# 5 Oct (design review): a one-sentence section left over from earlier cuts, repeating the Estate and Restoration line #}

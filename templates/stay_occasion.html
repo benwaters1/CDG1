@@ -1,7 +1,7 @@
 {% extends "public_base.html" %}
 {% set crumbs = [("What’s On", url_for('whats_on')), ("At Gudanes", url_for('whats_on_at_gudanes')), (occ['name'], None)] %}
 {% block title %}{{ occ['name'] }}{% endblock %}
-{% block description %}{{ occ['name'] }} at Château de Gudanes, {{ date_range(occ['first_night'], occ.departure) }}: a room and breakfast in a Class I monument in the Pyrénées.{% endblock %}
+{% block description %}{{ occ['name'] }}, {{ date_range(occ['first_night'], occ.departure) }}: a room and breakfast at Château de Gudanes, a Class I Historic Monument in the Pyrénées.{% endblock %}{# 17 Dec 2026: "{name} at Château de Gudanes" read "Christmas at Gudanes at Château de Gudanes" on every occasion named for the house, in the line search results print. #}
 {% block og_desc %}{{ occ['name'] }} at Château de Gudanes, {{ date_range(occ['first_night'], occ.departure) }}.{% endblock %}
 {% block content %}
 {% from '_menu_dialog.html' import menu_link %}

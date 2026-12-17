@@ -38,7 +38,8 @@
    alternate_date, guest_count, message. #}
 
 <section class="g-hero">
-  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="https://images.squarespace-cdn.com/content/v1/6a55fc287fb69872c3cc49bd/54da3cc9-ec56-4445-8d66-b8c80fc8ffc1/Screenshot+2026-08-15+at+6.56.27+pm.png?format=2500w" alt="The château in autumn">
+  {# 17 Dec 2026 (owner: "the hero photos on each category could be alot btter", "only \"stay\" is nice"). Stay's works because it is the house itself, sharp and full of light; this page's was a screenshot, the château small and dark in autumn woods. Chosen so it is not also further down this page. #}
+  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/rk/from-the-air-mountains.jpg') }}" style="object-position: center 50%" alt="The château from the air, its gardens and the mountains around it">
   <div class="g-hero__wash"></div>
   <div class="g-hero__in">
     <p class="g-hero__eyebrow">Weddings · Celebrations · Film</p>

@@ -685,9 +685,24 @@
 /* 2.3  The control in the header strip, right of Book, small. Since 24 Nov 2026 (owner) it is the LANGUAGE:
         the currency moved to the menu panel. On a phone the strip has no room, so the panel's language row
         shows there instead, and only there. */
-.g .g-curtop{ display: inline-flex; align-items: center; margin-left: var(--s2); }
-.g .g-curtop__s{ font-family: var(--serif); font-size: 13px; padding: 2px 4px; border: 1px solid currentColor;
-  background: transparent; color: inherit; border-radius: 0; }
+.g .g-curtop{ display: inline-flex; align-items: center; margin-left: var(--s3); }
+/* 17 Dec 2026 (owner: "this needs tidying too its not very nice the square shit"). The language was a form control
+   in a box of its own, in a third face, beside the Book block: two boxes of different sizes side by side at the end
+   of a row of plain words. It reads now as one more of those words, in their face, size and capitals, with the
+   same small filled caret as What's On and Events. The caret is drawn from the select's own colour, so it is navy
+   on the bar and white over a photograph without a rule for each. Still a select, so the keyboard and a screen
+   reader work it as before, and 44px tall to touch. */
+.g .g-curtop__s{ -webkit-appearance: none; appearance: none; border: 0; border-radius: 0; cursor: pointer;
+  font-family: Inter, -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 500;
+  letter-spacing: .04em; text-transform: uppercase; min-height: 44px; padding: 0 16px 2px 2px; color: inherit;
+  background-color: transparent;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 5px top 50%, right 1px top 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; }
+.g .g-curtop__s:focus-visible{ outline: 1px solid currentColor; outline-offset: 2px; }
+/* And Book, the one filled box left in the row, no taller than it needs: 40px where there is a mouse, 44px to a
+   thumb, its words with room either side rather than a block. */
+.g .g-top .g-reserve{ min-height: 44px; padding: 0 20px; }
+@media (pointer: fine){ .g .g-top .g-reserve{ min-height: 40px; padding: 0 22px; } }
 .g .g-curtop__s option{ color: var(--ink); }
 .g .g-curbar{ display: none; }
 @media (max-width: 40rem){ .g .g-curtop{ display: none; } }
@@ -758,9 +773,10 @@
 .g .g-navwrap__newslink{ color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
 /* ==== 23 Nov 2026: the site audit ========================================
-   /history's hero is a postcard with its own printed title along the top, "Chateau de Gudannes": cropped at the
-   middle it sat half-cut under the header's logo on a wide screen. Cropped from the drive up, it goes. */
-.g .g-hist-hero .g-hero__img{ object-position: 50% 80%; }
+   /history's hero was a postcard with its own printed title along the top, cropped from the drive up so the title
+   went. 17 Dec 2026 (owner: "only "stay" is nice"): it is the château across the far lawn now, cropped at the
+   house, the roofline clear of the header and the lawn below it. The valley postcard is still down the page. */
+.g .g-hist-hero .g-hero__img{ object-position: 50% 55%; }
 /* Its dates were the one line in that hero with nothing behind them, a mid gold straight on the photograph's grey.
    The lighter gilt the dark sections use, and the eyebrow's shadow. */
 /* 16 Dec 2026: a shade lighter, so the dates still read at 3:1 over the palest photograph (test_hero_words_read). */

@@ -733,6 +733,7 @@ SUITES = [
     "test_navy_bands",
     "test_drawn_as_meant",
     "test_hero_words_read",
+    "test_buttons_and_summaries",
     # 25 Nov 2026: the RetreatGuru private stay, brought in and holding the château (the same brief, 1b).
     "test_private_stay_held",
     # 12 Dec 2026 (owner: "get rid of the marketing page... it's meant to be a registration link"): a private

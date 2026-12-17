@@ -140,7 +140,10 @@ PAGES = {
         ("each with its caption", r'<figcaption class="g-print__cap">', 6),
     ],
     "/contact": [
-        ("the band of four: one photograph across the page, down the drive", r'class="g-plein "[^>]*>\s*<div class="g-plein__f"><img src="[^"]*down-the-drive', 1),
+        # 17 Dec 2026: the drive opens /getting-here now (one home per hero), and the gates in summer, this page's
+        # hero until then, go across the page: by its address, or by the house's own copy of it.
+        ("the band of four: one photograph across the page, the gates in summer",
+         r'class="g-plein "[^>]*>\s*<div class="g-plein__f"><img src="[^"]*(?:Summer\+1|/mirrored-photo/)', 1),
     ],
     "/gallery": [
         # 15 Dec 2026 (owner: "they need to auto scroll"): a strip to a section, moving on its own, every other one

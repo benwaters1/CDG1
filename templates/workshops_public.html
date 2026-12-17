@@ -42,7 +42,8 @@
 {% from '_lightbox.html' import lightbox %}
 
 <section class="g-hero">
-  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ rsrc('guests-toasting') }}" style="object-position: center 40%" alt="Guests raising their glasses down the long table">
+  {# 17 Dec 2026 (owner: "the hero photos on each category could be alot btter", "only \"stay\" is nice"). Stay's works because it is the house itself, sharp and full of light; this page's was a crowd at a table, too close to read. Chosen so it is not also further down this page. #}
+  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/xx/garden-sofas-mountains.jpg') }}" style="object-position: center 90%" alt="Old sofas and armchairs set out on the lawn beside the château, the mountains behind">
   <div class="g-hero__wash"></div>
   <div class="g-hero__in">
     {# No count of retreats anywhere (owner, 28 Sept: the programme is not fixed; they are added as she pleases). #}
@@ -172,11 +173,13 @@
   {#- (card, dates): the wider one for the arched card, which crops to 4:3. -#}
   {%- set WS_SPARE = [
     ('/static/img/retreats/lawn-afternoon.jpg', '/static/img/retreats/guests-with-baskets.jpg'),
-    ('/static/img/retreats/garden-in-bloom.jpg', '/static/img/retreats/guests-rose-gate.jpg'),
+    ('/static/img/retreats/guests-toasting.jpg', '/static/img/retreats/guests-rose-gate.jpg'),
     ('/static/img/retreats/candlelit-dinner-party.jpg', '/static/img/retreats/garden-conversation.jpg'),
     ('/static/img/more/terrace-at-night.jpg', '/static/img/retreats/chateau-framed-by-roses.jpg')
   ] %}{#- 9 Dec 2026: the fourth card was the sparkling wine on its tray, which Cuisine du Terroir's apéritif now
-      pours on this page; the terrace strung with lights takes its place, and a photograph is shown once. -#}
+      pours on this page; the terrace strung with lights takes its place, and a photograph is shown once.
+      17 Dec 2026: the garden in flower opens The Estate now; the guests raising their glasses, this page's hero
+      until then, take the second card. -#}
   {%- set ws_photo = {} %}{% set _spare = namespace(n=0) %}
   {%- for w in workshops %}
     {%- set _p = namespace(card=None, dates=None) %}
@@ -516,6 +519,8 @@
     confirmation pages (transfers, dietary notes) and the single supplement
     set per retreat in Admin. Change one of those and change the answer here. Nothing about
     arriving the night before (owner, 23 Nov: leave it out). -#}
+{#- 17 Dec 2026 (owner): Do guests come back? moved here from the home page's navy band, word for word
+    ("this isnt the place to put this text, something in FAQ would be better"). -#}
 {{ faq([
   ('Can I come on my own?',
    'Yes. You can share a room with another guest travelling on their own, or take a room to yourself for a supplement, shown on each retreat’s page.'),
@@ -530,7 +535,9 @@
   ('What should I pack?',
    'Something to dress up in for the last night, comfortable shoes for the markets and brocantes, and in summer a swimsuit for the pool. There is no lift, so pack lightly.'),
   ('How fit do I need to be?',
-   'Fit enough for the original staircase: there is no lift.')
+   'Fit enough for the original staircase: there is no lift.'),
+  ('Do guests come back?',
+   'Many of our guests return, some year after year, each time for a different retreat. In autumn 2026, every guest on the autumn retreat had stayed with us before.')
 ], 'Before You Register', 'The Questions That Come Up') }}
 
 

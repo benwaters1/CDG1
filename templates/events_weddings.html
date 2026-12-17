@@ -29,7 +29,8 @@
 <section class="g-hero g-hero--wed">
   {#- 26 Nov 2026 (owner, of the long table: "change this photo, its just plates, we need one with the flowers"): the
       table dressed with roses and greenery at every place, candles lit. -#}
-  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/weddings/roses-at-each-place.jpg') }}" style="object-position: center 45%" alt="A wedding table dressed with roses and greenery at every place, the candles lit">
+  {# 17 Dec 2026 (owner: "the hero photos on each category could be alot btter", "only \"stay\" is nice"). Stay's works because it is the house itself, sharp and full of light; this page's was a dim table, mostly glassware. The owner asked for flowers on 26 Nov ("its just plates, we need one with the flowers"), and these are flowers. Chosen so it is not also further down this page. #}
+  <img loading="eager" fetchpriority="high" decoding="async" class="g-hero__img" src="{{ url_for('static', filename='img/xx/flowers-on-the-stair.jpg') }}" style="object-position: center 50%" alt="Flowers banked on the stone steps, through the open doors">
   <div class="g-hero__wash"></div>
   <div class="g-hero__in">
     <p class="g-hero__eyebrow">Ariège · One At A Time</p>
@@ -227,7 +228,7 @@
     <li><b>A bath</b> in its bathroom on the ground floor</li>
   </ul>
   {% endcall %}
-  <p class="g-p"><a class="g-btn" href="{{ url_for('book_rooms') }}#rooms">See all {{ (house_rooms.count_word if house_rooms and house_rooms.count_word else 'five') }} rooms</a></p>
+  <p class="g-p"><a class="g-btn" href="{{ url_for('book_rooms') }}#rooms">Les Chambres</a>{# 17 Dec 2026: was "See all five rooms", the home page's "Meet all five rooms" again, which the owner turned down that morning ("meet all five isnt nice"); the same words as the home page now. #}</p>
 </div></section>
 
 {#- 24 Nov 2026 (owner: "i dont think any weddings we have held they have bothered with wedding planners, we have just

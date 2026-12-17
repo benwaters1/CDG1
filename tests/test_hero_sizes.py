@@ -105,7 +105,9 @@ def run():
                     0 < len(small.get_data()) < whole / 4, detail=f"{len(small.get_data())} of {whole}")
 
     s.section("A photograph the house holds a downloaded copy of")
-    pages = {p: client.get(p).get_data(as_text=True) for p in ("/events", "/restoration", "/whats-on", "/contact", "/book")}
+    # 17 Dec 2026: four of these opened on a screenshot at Squarespace until their heroes changed; /story still does.
+    pages = {p: client.get(p).get_data(as_text=True)
+             for p in ("/events", "/restoration", "/whats-on", "/contact", "/book", "/story")}
     remote = [(p, _attr(_hero(h), "src")) for p, h in pages.items()]
     remote = [(p, html_src) for p, html_src in remote
               if html_src and html_src.startswith("https://") and m._pic_held(m.html_unescape(html_src)) is None]

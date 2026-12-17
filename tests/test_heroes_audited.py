@@ -118,15 +118,31 @@ def run():
             phone is not None and re.search(r"\.g-hero__art\{[^}]*top:\s*var\(--s4\);\s*bottom:\s*auto", phone.group(1))
             is not None)
 
-    s.section("/history: the postcard and its dates")
+    s.section("/history: the château across the lawn, and its dates")
     history = client.get("/history").get_data(as_text=True)
     home = client.get("/").get_data(as_text=True)
-    s.check("the hero is the postcard, drawn as a g-hero__img in g-hist-hero",
-            re.search(r'<section class="g-hero g-hist-hero">\s*<img\b[^>]*class="g-hero__img"[^>]*postcard-chateau-de-gudannes',
+    # 17 Dec 2026 (owner: "only "stay" is nice"): the postcard, soft at the size of a screen, gave the hero to a
+    # sharp photograph of the house. The valley postcard is still down the page, as a postcard.
+    s.check("the hero is the château across the far lawn, drawn as a g-hero__img in g-hist-hero",
+            re.search(r'<section class="g-hero g-hist-hero">\s*<img\b[^>]*class="g-hero__img"[^>]*across-the-far-lawn',
                       history) is not None)
+    s.check("and the early postcard is still on the page, as a postcard", "postcard-valley.jpg" in history)
     pos = re.search(r"\.g \.g-hist-hero \.g-hero__img\{\s*object-position:\s*50% (\d+)%;\s*\}", pics)
-    s.check("cropped from the drive up, so its printed title at the top goes on a wide screen",
-            pos is not None and int(pos.group(1)) >= 70, detail=pos.group(0) if pos else "no rule")
+    s.check("cropped at the house: its roofline clear of the header, the lawn below it",
+            pos is not None and 40 <= int(pos.group(1)) <= 65, detail=pos.group(0) if pos else "no rule")
+
+    s.section("One home per hero photograph (owner, 9 Nov 2026; heroes changed 17 Dec)")
+    # A section page that opens on a photograph the home page already shows reads as the same picture twice
+    # to anyone who came in by the front door. The gallery is the one page meant to hold every photograph.
+    for path in ("/workshops", "/events", "/events/weddings", "/events/private", "/events/photoshoots",
+                 "/facilities", "/restoration", "/history", "/gallery", "/press", "/contact", "/whats-on",
+                 "/getting-here"):
+        tag = re.search(r'<img\b[^>]*class="g-hero__img"[^>]*>', client.get(path).get_data(as_text=True))
+        src = re.search(r'\ssrc="([^"]+)"', tag.group(0)) if tag else None
+        own = re.search(r"/static/img/([\w/-]+?)\.(?:jpg|jpeg|png|webp)", src.group(1)) if src else None
+        s.check(f"{path} opens on a photograph the home page does not show",
+                own is not None and own.group(1) not in home,
+                detail=src.group(1) if src else "no hero photograph")
     tag = re.search(r"\.g \.g-hero \.g-hist-tag\{([^}]*)\}", pics)
     colour = re.search(r"(?<!-)color:\s*(#[0-9A-Fa-f]{6})", tag.group(1)) if tag else None
     old_gold = re.search(r"\.g \.g-hist-tag\{[^}]*#([0-9A-Fa-f]{6})\)", base)

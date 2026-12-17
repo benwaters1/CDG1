@@ -36,7 +36,8 @@ def run():
     # Negative control: put back the g-hero--art section with illus('rings'), and these go red.
     s.check("the hero is a photograph", 'class="g-hero__img"' in hero, detail=hero[:160])
     # 26 Nov 2026 (owner: "its just plates, we need one with the flowers"): the table with roses at every place.
-    s.check("of a table dressed with flowers", 'alt="A wedding table dressed with roses and greenery at every place' in hero)
+    # 17 Dec 2026 (owner: "only "stay" is nice"): still flowers, and sharp and full of light: banked on the stair.
+    s.check("of flowers", 'alt="Flowers banked on the stone steps' in hero, detail=hero[:240])
     s.check("not the drawn art on navy", "g-hero--art" not in hero)
     s.check("its words are the ones the art hero carried",
             all(w in hero for w in ("Marry in a Monument", "Not a wing, not an afternoon", "Ask about a date")))
@@ -73,7 +74,7 @@ def run():
 
     s.section("Nothing twice")
     shown = _visible(page)
-    for alt in ("A wedding table dressed with roses and greenery at every place", "A bride at the window, the mountains beyond",
+    for alt in ("Flowers banked on the stone steps", "A bride at the window, the mountains beyond",
                 "The cake among the flowers and the candles"):
         n = len(re.findall(r'<img\b[^>]*\salt="' + re.escape(alt), shown))
         s.check(f"{alt[:40]} drawn once", n == 1, detail=str(n))
