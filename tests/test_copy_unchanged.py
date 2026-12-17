@@ -313,7 +313,10 @@ m = _harness.m
 # and nothing else. Was: "d126d52"
 # 17 Dec 2026: moved to f70ede8, the home button under the rooms: "Les Chambres" for "Meet all five rooms"
 # (owner: "meet all five isnt nice"). Against 0aa4da8 that listed / alone, at that button. Was: "0aa4da8"
-COPY_BASE = "f70ede8"
+# 17 Dec 2026, later: moved to 231da7e, the wording pass. The returning-guests line went from the home page's navy
+# band to the retreats FAQ ("Do guests come back?"), and weddings' "See all five rooms" became Les Chambres. Against
+# f70ede8 that listed /, /workshops and /events/weddings, at those places and nothing else. Was: "f70ede8"
+COPY_BASE = "231da7e"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
