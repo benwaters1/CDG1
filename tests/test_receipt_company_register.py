@@ -329,6 +329,21 @@ def _run(s, oc, register):
     s.check("one learned before TRANSACTION was a word every line has still works",
             m.receipt_label_learned([["TRANSACTION", "ISSUED", "ZZBAKERY", "CABANNES"]],
                                     wise("9.00", "Zzbakery LES CABANNES")))
+    # Maison Beaucoup's line is "O.M.E. LES CABANNES": a pick of it has to
+    # teach OME, not only the town.
+    handwritten = receipt("Zz Maison Zzbeaucoup", day(16), 400.09)
+    conn = db()
+    learnt = m.receipt_learn_bank_name(conn, snap(handwritten),
+                                       wise("400.09", "O.Q.Z. LES CABANNES"))
+    conn.commit()
+    conn.close()
+    s.check("a pick of a line in a company's initials teaches its initials",
+            learnt == "OQZ CABANNES", detail=str(learnt))
+    s.check("which name its lines, and not the town's other shops",
+            m.receipt_label_learned([learnt.split()] if learnt else [],
+                                    wise("120.00", "O.Q.Z. LES CABANNES"))
+            and not m.receipt_label_learned([learnt.split()] if learnt else [],
+                                            wise("120.00", "Le Fournil LES CABANNES")))
     action = receipt("Action", day(16), 17.77)
     bank_line("99310014", day(15), -17.77, wise("17.77", "Microsoft Payments MSBILL.INFO"))
     bank_line("99310015", day(15), -17.77, "CB ZZBAR FOIX")
@@ -460,3 +475,32 @@ def _run(s, oc, register):
     conn.close()
     s.check("and the no-bank-line email says so",
             "from the same business nearly fits it" in body, detail=body[:300])
+
+    # ------------------------------------------------------------------
+    s.section("When the matching rules change, the waiting receipts are looked at again")
+    stamp = m.datetime.now(m.timezone.utc).isoformat()
+    waiting = receipt("Zzfournil Cabannais", day(5), 3.17, bank_looked_at=stamp, bank_near=1)
+    placed = receipt("Zzfournil Cabannais", day(5), 3.19, bank_looked_at=stamp,
+                     bank_txn_id="99310099")
+    conn = db()
+    conn.execute("INSERT INTO app_settings (key, value) VALUES ('receipts_match_rules', 'older') "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    conn.commit()
+    conn.close()
+    # A pass whose worker has been replaced does nothing but this.
+    m.work_through_receipts(generation=-1)
+    conn = db()
+    said = conn.execute("SELECT value FROM app_settings WHERE key = 'receipts_match_rules'"
+                        ).fetchone()
+    conn.close()
+    s.check("the worker's next pass looks again at every receipt still waiting for its line",
+            snap(waiting)["bank_looked_at"] is None and snap(placed)["bank_looked_at"] == stamp,
+            detail=f"{snap(waiting)['bank_looked_at']} {snap(placed)['bank_looked_at']}")
+    conn = db()
+    conn.execute("UPDATE receipt_snaps SET bank_looked_at = ? WHERE id = ?", (stamp, waiting))
+    conn.commit()
+    conn.close()
+    m.work_through_receipts(generation=-1)
+    s.check("once, not at every pass",
+            said is not None and said["value"] == m.RECEIPT_MATCH_RULES
+            and snap(waiting)["bank_looked_at"] == stamp)

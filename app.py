@@ -112575,7 +112575,9 @@ def receipt_bank_name_words(label):
     any word with a figure in it -- a date, a card number, a mandate or
     invoice reference -- since those change from one payment to the next."""
     plain = " ".join(t for t in (label or "").split() if not re.search(r"\d", t))
-    return [w for w in _receipt_words(plain) if w not in RECEIPT_BANK_PROCESSORS]
+    # Initials run together (_company_words): "O.M.E. LES CABANNES" has a word
+    # of its own, OME, and is not only the town it is in.
+    return [w for w in _company_words(plain) if w not in RECEIPT_BANK_PROCESSORS]
 
 
 # Where a payment was, not who it was to: the towns the house's shopping runs
@@ -116297,6 +116299,30 @@ def receipts_due(conn, limit=40):
     return [r["id"] for r in rows if receipt_next_step(conn, r, ctx=ctx)][:limit]
 
 
+# The rules that decide which bank line is a receipt's, said when they change.
+# A receipt already looked at under the old ones is looked at again at the
+# worker's next pass, not the next hourly read of the bank lines: 16 Dec
+# 2026, after the whole-word fix, the list went on saying three receipts had
+# a line nearly fitting that no longer did, and a pick offered under the old
+# rules stood until the hour was up.
+RECEIPT_MATCH_RULES = "2026-12-16: whole words, places, initials"
+
+
+def receipt_match_rules_moved(conn):
+    """Every receipt still waiting for its line, looked at again, when the
+    matching rules have changed since they last were. The count."""
+    if receipt_setting(conn, "receipts_match_rules") == RECEIPT_MATCH_RULES:
+        return 0
+    again = conn.execute(
+        """UPDATE receipt_snaps SET bank_looked_at = NULL
+            WHERE bank_txn_id IS NULL AND set_aside_at IS NULL AND pl_matched_at IS NULL
+              AND bank_looked_at IS NOT NULL""").rowcount
+    conn.execute("INSERT INTO app_settings (key, value) VALUES ('receipts_match_rules', ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (RECEIPT_MATCH_RULES,))
+    conn.commit()
+    return again
+
+
 _RECEIPT_WAKE = threading.Event()
 
 
@@ -116313,6 +116339,11 @@ def work_through_receipts(generation=None):
     receipt, so two never work through the same list.
     """
     total, seen = 0, {}
+    conn = get_db()
+    again = receipt_match_rules_moved(conn)
+    conn.close()
+    if again:
+        log_line(f"[receipts] the matching rules changed: {again} waiting receipts looked at again")
     while generation is None or _RECEIPT_WORKER["generation"] == generation:
         conn = get_db()
         due = [i for i in receipts_due(conn, limit=200) if seen.get(i, 0) < 3][:40]
