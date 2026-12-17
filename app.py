@@ -433,6 +433,7 @@ AUTOMATION_SETTING_DEFAULTS = {
     # ON: the owner asked for it (11 Dec 2026). One email a morning to the
     # house's own accounts inbox, and only on a morning with something in it.
     "automation_receipt_category_report_enabled": "1",
+    "automation_receipt_copies_enabled": "1",
     # ON: it asks nobody until GITHUB_READ_TOKEN is set, and the readiness page
     # says it is missing.
     "automation_deploy_check_enabled": "1",
@@ -3806,6 +3807,7 @@ def init_db():
     # every row it copies into the changes log as though it had just been added.
     try:
         drop_change_log_triggers(conn)
+        drop_receipt_log_trigger(conn)
     except sqlite3.OperationalError:
         pass
     conn.executescript(
@@ -9689,6 +9691,88 @@ def init_db():
         # One long receipt photographed a piece at a time (12 Dec 2026): how
         # many photographs it was, joined into one PDF a page each, top first.
         ("receipt_snaps_photo_parts", "ALTER TABLE receipt_snaps ADD COLUMN photo_parts INTEGER"),
+        # Copies that count (12 Dec 2026, COPIES THAT COUNT): the photograph
+        # exactly as it came, as a PDF made once and never written again; its
+        # fingerprint, when it was made, what it is (RECEIPT_COPY_KIND_WORDS),
+        # when its fingerprint was last taken again and what was wrong, and
+        # where it is filed in the library to last its ten years.
+        ("receipt_snaps_copy_filename", "ALTER TABLE receipt_snaps ADD COLUMN copy_filename TEXT"),
+        ("receipt_snaps_copy_sha256", "ALTER TABLE receipt_snaps ADD COLUMN copy_sha256 TEXT"),
+        ("receipt_snaps_copy_kind", "ALTER TABLE receipt_snaps ADD COLUMN copy_kind TEXT"),
+        ("receipt_snaps_copy_made_at", "ALTER TABLE receipt_snaps ADD COLUMN copy_made_at TEXT"),
+        ("receipt_snaps_copy_checked_at",
+         "ALTER TABLE receipt_snaps ADD COLUMN copy_checked_at TEXT"),
+        ("receipt_snaps_copy_problem", "ALTER TABLE receipt_snaps ADD COLUMN copy_problem TEXT"),
+        ("receipt_snaps_copy_archived_at",
+         "ALTER TABLE receipt_snaps ADD COLUMN copy_archived_at TEXT"),
+        ("receipt_snaps_copy_archive_path",
+         "ALTER TABLE receipt_snaps ADD COLUMN copy_archive_path TEXT"),
+        ("receipt_snaps_copy_archive_error",
+         "ALTER TABLE receipt_snaps ADD COLUMN copy_archive_error TEXT"),
+        ("receipt_snaps_copy_archive_tried_at",
+         "ALTER TABLE receipt_snaps ADD COLUMN copy_archive_tried_at TEXT"),
+        # Not the same as its paper when it was spot-checked, and why.
+        ("receipt_snaps_paper_differs", "ALTER TABLE receipt_snaps ADD COLUMN paper_differs TEXT"),
+        ("receipt_snaps_by_copy_made",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_snaps_copy_made ON receipt_snaps(copy_made_at)"),
+        # The receipts log: every receipt's arrival, its copy's fingerprint,
+        # each change to it, and every check. No foreign key: it outlives what
+        # it writes about. Each entry is sealed once with the fingerprint of
+        # the one before (seal_receipt_log), and the two triggers below make
+        # the database itself refuse a deletion or a change.
+        ("receipt_log_table",
+         """CREATE TABLE IF NOT EXISTS receipt_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at TEXT NOT NULL,
+                snap_id INTEGER,
+                event TEXT NOT NULL,
+                detail TEXT,
+                file_sha256 TEXT,
+                by_user_id INTEGER,
+                prev_hash TEXT,
+                entry_hash TEXT)"""),
+        ("receipt_log_by_snap",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_log_snap ON receipt_log(snap_id, id)"),
+        ("receipt_log_unsealed",
+         "CREATE INDEX IF NOT EXISTS idx_receipt_log_unsealed ON receipt_log(id) "
+         "WHERE entry_hash IS NULL"),
+        ("receipt_log_never_deleted",
+         """CREATE TRIGGER IF NOT EXISTS receipt_log_never_deleted
+              BEFORE DELETE ON receipt_log BEGIN
+              SELECT RAISE(ABORT, 'The receipts log is kept whole: nothing in it can be deleted.');
+            END"""),
+        ("receipt_log_sealed_once",
+         """CREATE TRIGGER IF NOT EXISTS receipt_log_sealed_once
+              BEFORE UPDATE ON receipt_log
+              WHEN OLD.entry_hash IS NOT NULL OR NEW.id IS NOT OLD.id OR NEW.at IS NOT OLD.at
+                OR NEW.snap_id IS NOT OLD.snap_id OR NEW.event IS NOT OLD.event
+                OR NEW.detail IS NOT OLD.detail OR NEW.file_sha256 IS NOT OLD.file_sha256
+                OR NEW.by_user_id IS NOT OLD.by_user_id BEGIN
+              SELECT RAISE(ABORT, 'The receipts log is kept as it was written: an entry is sealed once and never changed.');
+            END"""),
+        # Spot-checks of copies against their paper: each covers every copy
+        # that counts made after the last one that passed (since) up to when
+        # it began (upto), from a few picked at random.
+        ("receipt_paper_checks_table",
+         """CREATE TABLE IF NOT EXISTS receipt_paper_checks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                started_at TEXT NOT NULL,
+                started_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                since TEXT,
+                upto TEXT NOT NULL,
+                covers INTEGER NOT NULL DEFAULT 0,
+                finished_at TEXT,
+                finished_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                result TEXT)"""),
+        ("receipt_paper_check_items_table",
+         """CREATE TABLE IF NOT EXISTS receipt_paper_check_items (
+                check_id INTEGER NOT NULL REFERENCES receipt_paper_checks(id) ON DELETE CASCADE,
+                snap_id INTEGER NOT NULL,
+                verdict TEXT,
+                note TEXT,
+                at TEXT,
+                by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                PRIMARY KEY (check_id, snap_id))"""),
         # A long receipt taken as ordinary photographs, one after another (15
         # Dec 2026): whether a document's paper runs off the picture, so that
         # it is a piece of one; the receipt a piece was joined into; and, on
@@ -11087,6 +11171,7 @@ def init_db():
 
     # On, from each table as it now stands, once everything above has run.
     install_change_log_triggers(conn)
+    install_receipt_log_trigger(conn)
 
     conn.close()
 
@@ -11850,7 +11935,11 @@ RECEIPT_PAGES = ("admin_receipt", "admin_receipt_photo", "admin_receipt_save",
                  "admin_receipts_microsoft_check", "admin_receipt_bank_name_forget",
                  "admin_receipt_category", "admin_receipt_category_note",
                  "admin_receipt_category_split", "admin_receipt_join",
-                 "admin_receipt_retreat")
+                 "admin_receipt_retreat",
+                 # Copies that count, and the paper they let go.
+                 "admin_receipt_copy", "admin_receipts_paper", "admin_receipts_paper_check",
+                 "admin_receipts_paper_mark", "admin_receipts_paper_verify",
+                 "admin_receipts_paper_log")
 
 OWNER_ONLY_AREAS = {
     "reports_index": "management",
@@ -44779,6 +44868,14 @@ def owner_home_warnings(conn, today):
     if age_h is None or age_h > BACKUP_STALE_HOURS:
         add("blocker", "No backup is arriving", backup_gap_detail(age_h),
             1, "admin_readiness")
+
+    # A receipt's copy that no longer proves what it was made to, or a log
+    # that stops adding up (COPIES THAT COUNT): the paper behind it has to be
+    # kept after all. From the last check, so it closes itself.
+    copy_problems = receipt_copy_problems(conn)
+    if copy_problems:
+        add("warn", "A receipt's copy fails its check", copy_problems[0][:120],
+            len(copy_problems), "admin_receipts_paper")
 
     # A guest arriving inside three days that the house cannot prepare for.
     # These all CLOSE THEMSELVES: fill the arrival time in and the line goes,
@@ -112254,8 +112351,9 @@ def _receipt_save_parts(row, made, found, doc_kind=None):
                    (link_id, uploaded_by_user_id, filename, sha256, received_at,
                     read_at, read_json, read_attempts, vendor, spent_on, total, currency,
                     tax, description, paid_cash, doc_kind, parent_id, crop_box,
-                    source, mail_box, mail_id, {", ".join(extra)})
-               VALUES ({",".join("?" * (21 + len(extra)))})""",
+                    source, mail_box, mail_id, copy_filename, copy_sha256, copy_kind,
+                    copy_made_at, copy_checked_at, copy_problem, {", ".join(extra)})
+               VALUES ({",".join("?" * (27 + len(extra)))})""",
             (row["link_id"], row["uploaded_by_user_id"], stored, f"{row['sha256']}:{i}",
              row["received_at"], now if reading else None,
              json.dumps(reading) if reading else None, 1 if reading else 0,
@@ -112263,7 +112361,9 @@ def _receipt_save_parts(row, made, found, doc_kind=None):
              f.get("tax"), f.get("description"), f.get("paid_cash") or 0,
              f.get("doc_kind") or ("pages" if not reading else None), row["id"],
              json.dumps(where) if where else None,
-             row["source"], row["mail_box"], row["mail_id"], *extra.values()))
+             row["source"], row["mail_box"], row["mail_id"], row["copy_filename"],
+             row["copy_sha256"], row["copy_kind"], row["copy_made_at"], row["copy_checked_at"],
+             row["copy_problem"], *extra.values()))
     conn.execute(
         """UPDATE receipt_snaps SET read_at = ?, read_json = ?, read_error = NULL,
                   read_attempts = read_attempts + 1, split_count = ?,
@@ -115820,6 +115920,11 @@ def run_receipt_category_report_job(conn):
     subject, body = receipt_daily_report(
         conn, rows, first=first, missing=missing,
         missing_was=int(was) if (was or "").isdigit() else None, waiting=waiting)
+    # The receipts log's newest seal, written down outside the database
+    # (COPIES THAT COUNT): a later change to the log could not reach it.
+    witness = receipt_log_witness_words(conn)
+    if witness:
+        body = f"{body}\n\n{witness}"
     report = {}
     went = send_email(to, subject, body, html=letter_html(subject, body) or None,
                       area="accounts", keep=True, report=report)
@@ -116112,6 +116217,16 @@ def receipt_join_pieces(first, second, *, by_owner=False):
             pass
         raise
     conn.close()
+    # Its copy that counts is made from its pieces' own copies -- their
+    # photographs exactly as taken -- and not from the working photographs
+    # joined above, which were made smaller to be read (COPIES THAT COUNT).
+    # It counts only if every piece's did.
+    try:
+        receipt_keep_joined_copy(
+            new_id, leaves,
+            user_id=(session.get("user_id") if by_owner and has_request_context() else None))
+    except Exception as e:
+        log_line(f"[receipts] #{new_id}: no copy made from its pieces ({type(e).__name__}: {e})")
     wake_receipt_worker()
     return new_id
 
@@ -118150,8 +118265,987 @@ def receipt_parts_as_pdf(raws):
     return out.getvalue()
 
 
+# --- copies that count (12 Dec 2026) ----------------------------------------
+#
+# The owner, told the paper had to be kept: "find how we can make it so we
+# dont need to throw them out thats crazy" -- so that it CAN go. France lets
+# a paper receipt be thrown away once the house holds a faithful copy of it:
+# article A102 B-2 of the Livre des procedures fiscales, with the tax office's
+# reading of it in BOI-CF-COM-10-10-30. What that asks, and where each part
+# of it is done here:
+#
+#   * The copy is a PDF, the same as the paper in image and content, and
+#     nothing is done to the image: no resizing, no cropping, no saving again
+#     with loss. So the phone sends the photograph exactly as it was taken
+#     (receipt_camera.html, `whole`), and receipt_true_copy_pdf wraps those
+#     very bytes in a PDF. A JPEG goes in as itself, byte for byte, turned
+#     upright by the page's matrix rather than by touching a pixel; anything
+#     else is kept losslessly. The copy is made once, as it arrives, and never
+#     written again. Everything the house does to read a receipt -- turning
+#     it, shrinking it, cutting four receipts out of one photograph -- it does
+#     to a separate working copy.
+#   * Its integrity is shown by a fingerprint (SHA-256) and its date by when it
+#     was made, from the server's clock: one of fingerprint, seal or signature
+#     is enough, and the clock may be the house's own. Both go in receipt_log,
+#     which nothing can delete from or rewrite, and in which every entry
+#     carries the fingerprint of the one before (receipt_log_hash): change one
+#     and every later one stops adding up. The morning email to accounts
+#     carries the newest, so the log's state is written down outside the
+#     house's own database too.
+#   * A documented organisation with internal checks: the Paper receipts page
+#     writes the procedure down from what this code does, every copy's
+#     fingerprint is taken again each day (run_receipt_copies_job), and a few
+#     copies picked at random are compared with their paper before any paper
+#     covered by them goes.
+#   * Kept for the ten years the Code de commerce asks (L123-22; the tax rule
+#     is six): on the server's volume and in the house's Microsoft 365 library
+#     (archive_receipt_copies). Nothing in the app deletes a copy.
+#
+# Photographed before then, or sent smaller by a phone that could not send the
+# whole photograph, a receipt has no copy that counts, and its page says to
+# keep the paper.
+
+# The day copies that count began: a receipt photographed before has none.
+RECEIPT_COPIES_BEGAN = "17 December 2026"
+# How many a spot-check picks, at random, from the copies it covers.
+RECEIPT_PAPER_SAMPLE = 5
+# Each copy's fingerprint is taken again at least this often; one run of the
+# hourly job spends no longer than this on it, and the rest wait for the next.
+RECEIPT_COPY_CHECK_HOURS = 24
+RECEIPT_COPY_CHECK_SECONDS = 60
+# How big a page of a copy says it is. The page only: not a pixel changes.
+RECEIPT_COPY_DPI = 200
+# The folder under the receipts folder that copies are filed in, and how long
+# a refusal waits before the library is tried again.
+RECEIPT_COPY_FOLDER = "Copies"
+RECEIPT_COPY_ARCHIVE_RETRY_HOURS = 6
+
+RECEIPT_COPY_KIND_WORDS = {
+    "whole": "the photograph exactly as it was taken",
+    "smaller": "a smaller copy the phone made of the photograph",
+    "email": "the file exactly as it came by email",
+}
+# What a receipt's paper may do, as the Paper receipts page says it.
+RECEIPT_PAPER_WORDS = {
+    "can_go": "The paper can go",
+    "wait": "Waiting for a spot-check",
+    "keep": "Keep the paper",
+    "none": "No paper",
+}
+
+
+def _pdf_number(x):
+    """A number as a PDF writes it: no exponent, no trailing zeros, no -0."""
+    v = round(float(x), 4)
+    if v == 0:
+        return "0"
+    return f"{v:.4f}".rstrip("0").rstrip(".")
+
+
+def _pdf_text(text):
+    """A PDF literal string: ASCII, with its brackets and backslashes escaped."""
+    t = (text or "").encode("ascii", "replace").decode("ascii")
+    return "(" + t.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ")"
+
+
+def _pdf_date(stamp):
+    """A stored UTC moment as a PDF date: D:20261212140322+00'00'."""
+    when = parse_datetime_iso(stamp) if isinstance(stamp, str) else stamp
+    if not when:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return "D:" + when.astimezone(timezone.utc).strftime("%Y%m%d%H%M%S") + "+00'00'"
+
+
+def receipt_copy_matrix(orientation, w, h, s):
+    """How a stored photograph is drawn upright: the matrix (a b c d e f) that
+    puts a w x h image, at s points to a pixel, the way its EXIF orientation
+    says it is meant to be seen; and whether that turns the page (wide for
+    tall). A phone held sideways stores its pixels sideways with a tag saying
+    so, and a PDF does not read tags: this is the tag, done by the page."""
+    ws, hs = w * s, h * s
+    return {
+        1: ((ws, 0, 0, hs, 0, 0), False),
+        2: ((-ws, 0, 0, hs, ws, 0), False),        # mirrored left to right
+        3: ((-ws, 0, 0, -hs, ws, hs), False),      # upside down
+        4: ((ws, 0, 0, -hs, 0, hs), False),        # mirrored top to bottom
+        5: ((0, -ws, -hs, 0, hs, ws), True),       # mirrored across the diagonal
+        6: ((0, -ws, hs, 0, 0, ws), True),         # a quarter turn clockwise
+        7: ((0, ws, hs, 0, 0, 0), True),           # mirrored across the other one
+        8: ((0, ws, -hs, 0, hs, 0), True),         # a quarter turn anticlockwise
+    }.get(orientation) or ((ws, 0, 0, hs, 0, 0), False)
+
+
+def _receipt_copy_frames(raw):
+    """One photograph as the images of a PDF: [(entries, stream, w, h,
+    orientation)], a page each (a scanner's TIFF has several). A JPEG is its
+    own bytes, untouched; anything else is its pixels, losslessly. Raises
+    ValueError when it is not a photograph."""
+    import zlib
+    from PIL import Image, ImageSequence
+    heif_available()
+    try:
+        img = Image.open(io.BytesIO(raw))
+    except Exception:
+        raise ValueError("That is not a photograph this can open.")
+    try:
+        orientation = int(img.getexif().get(0x0112) or 1)
+    except Exception:
+        orientation = 1
+    if img.format == "JPEG" and img.mode in ("RGB", "L") and raw[:2] == b"\xff\xd8":
+        space = "/DeviceRGB" if img.mode == "RGB" else "/DeviceGray"
+        return [(f"/ColorSpace {space} /BitsPerComponent 8 /Filter /DCTDecode",
+                 raw, img.size[0], img.size[1], orientation)]
+    frames = []
+    try:
+        for frame in ImageSequence.Iterator(img):
+            frame.load()
+            if frame.mode in ("RGBA", "LA", "PA") or (
+                    frame.mode == "P" and "transparency" in frame.info):
+                # A picture with see-through parts, on white: what a screen shows.
+                flat = Image.new("RGB", frame.size, (255, 255, 255))
+                flat.paste(frame.convert("RGBA"), mask=frame.convert("RGBA").split()[-1])
+                frame = flat
+            elif frame.mode == "1":
+                frame = frame.convert("L")
+            elif frame.mode not in ("RGB", "L", "CMYK"):
+                frame = frame.convert("RGB")
+            space = {"RGB": "/DeviceRGB", "L": "/DeviceGray", "CMYK": "/DeviceCMYK"}[frame.mode]
+            frames.append((f"/ColorSpace {space} /BitsPerComponent 8 /Filter /FlateDecode",
+                           zlib.compress(frame.tobytes(), 6), frame.size[0], frame.size[1],
+                           orientation))
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("That is not a photograph this can open.")
+    if not frames:
+        raise ValueError("That is not a photograph this can open.")
+    return frames
+
+
+def receipt_true_copy_pdf(raws, *, made_at=None, title=None):
+    """The copy that counts (COPIES THAT COUNT): these photographs exactly as
+    they came, as one PDF, a page each, in the order given -- a long
+    receipt's parts top first. A PDF that came as a PDF is its own copy and
+    comes back untouched. The same photographs, moment and title always make
+    the same bytes. Raises ValueError when one is not a photograph."""
+    if len(raws) == 1 and raws[0][:5] == b"%PDF-":
+        return raws[0]
+    pages = []
+    for n, raw in enumerate(raws, 1):
+        if raw[:5] == b"%PDF-":
+            raise ValueError(f"Part {n} is a PDF, and a page of a photograph cannot be one.")
+        pages.extend(_receipt_copy_frames(raw))
+    s = 72.0 / RECEIPT_COPY_DPI
+    objs, kids = {}, []
+    for i, (entries, stream, w, h, orientation) in enumerate(pages):
+        page_no, content_no, image_no = 4 + 3 * i, 5 + 3 * i, 6 + 3 * i
+        matrix, turned = receipt_copy_matrix(orientation, w, h, s)
+        pw, ph = (h * s, w * s) if turned else (w * s, h * s)
+        draw = ("q " + " ".join(_pdf_number(v) for v in matrix) + " cm /Im0 Do Q").encode("ascii")
+        objs[image_no] = (f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} "
+                          f"{entries} /Length {len(stream)} >>", stream)
+        objs[content_no] = (f"<< /Length {len(draw)} >>", draw)
+        objs[page_no] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_pdf_number(pw)} "
+                         f"{_pdf_number(ph)}] /Resources << /XObject << /Im0 {image_no} 0 R >> "
+                         f">> /Contents {content_no} 0 R >>", None)
+        kids.append(f"{page_no} 0 R")
+    objs[1] = ("<< /Type /Catalog /Pages 2 0 R >>", None)
+    objs[2] = (f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>", None)
+    info = ["/Producer (Chateau de Gudanes receipts)"]
+    if title:
+        info.append(f"/Title {_pdf_text(title)}")
+    when = _pdf_date(made_at) if made_at else None
+    if when:
+        info.append(f"/CreationDate {_pdf_text(when)}")
+    objs[3] = ("<< " + " ".join(info) + " >>", None)
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for no in sorted(objs):
+        offsets[no] = out.tell()
+        head, stream = objs[no]
+        out.write(f"{no} 0 obj\n{head}\n".encode("ascii"))
+        if stream is not None:
+            out.write(b"stream\n")
+            out.write(stream)
+            out.write(b"\nendstream\n")
+        out.write(b"endobj\n")
+    xref = out.tell()
+    size = max(objs) + 1
+    out.write(f"xref\n0 {size}\n0000000000 65535 f \n".encode("ascii"))
+    for no in range(1, size):
+        out.write(f"{offsets[no]:010d} 00000 n \n".encode("ascii"))
+    ident = hashlib.sha256(b"".join(p[1] for p in pages)).hexdigest()[:32]
+    out.write(f"trailer\n<< /Size {size} /Root 1 0 R /Info 3 0 R /ID [<{ident}> <{ident}>] >>\n"
+              f"startxref\n{xref}\n%%EOF\n".encode("ascii"))
+    return out.getvalue()
+
+
+def receipt_copy_kind(source, whole):
+    """What a receipt's copy is (RECEIPT_COPY_KIND_WORDS). From a phone, it is
+    the photograph itself only when the phone says it sent it whole; a scanner's
+    scan and a file dropped from a computer are what they are; an email's file
+    is not a copy of paper at all."""
+    if source == "mail":
+        return "email"
+    if source == "phone":
+        return "whole" if whole else "smaller"
+    return "whole"
+
+
+# --- the receipts log -----------------------------------------------------
+
+# What each entry says it is, on a receipt's page and in the log's download.
+RECEIPT_LOG_EVENTS = {
+    "arrived": "Arrived, and its copy made",
+    "copy": "Its copy made again, from the photograph itself",
+    "changed": "Changed",
+    "archived": "Its copy filed in the library",
+    "copy_problem": "Its copy failed a check",
+    "copy_fine": "Its copy passed the check again",
+    "check": "Every copy checked",
+    "spot_start": "Spot-check begun",
+    "spot_item": "Compared with the paper",
+    "spot_done": "Spot-check finished",
+}
+
+# What the log writes down when a receipt changes: what it says, where it
+# went, and what was decided about it. Never the worker's own stamps -- a
+# claim, a retry time, a count of tries -- which change every minute and say
+# nothing, nor the copy's columns, whose changes are logged where they are
+# made, with the copy's fingerprint.
+RECEIPT_LOG_FIELDS = (
+    "vendor", "spent_on", "total", "currency", "tax", "description", "paid_cash",
+    "doc_kind", "invoice_number", "vendor_vat", "credit_note", "amount_due", "due_date",
+    "checked_at", "checked_by_user_id", "bank_txn_id", "bank_how", "bank_chosen_by_user_id",
+    "pl_file_id", "pl_invoice_id", "pl_matched_at", "pl_sent_at", "pl_no_bank",
+    "pl_category", "pl_category_split", "onedrive_path", "emailed_at",
+    "set_aside_at", "set_aside_why", "duplicate_of", "split_count", "filename",
+    "pdf_filename", "paper_differs", "joined_into", "slip_of")
+
+# What the receipt pages call each of them.
+RECEIPT_LOG_FIELD_WORDS = {
+    "vendor": "shop", "spent_on": "date", "total": "total", "currency": "currency",
+    "tax": "VAT", "description": "what was bought", "paid_cash": "paid in cash",
+    "doc_kind": "kind of document", "invoice_number": "invoice number",
+    "vendor_vat": "shop's VAT number", "credit_note": "credit note",
+    "amount_due": "left to pay", "due_date": "due date", "checked_at": "checked",
+    "checked_by_user_id": "checked by", "bank_txn_id": "bank line",
+    "bank_how": "how its bank line was found", "bank_chosen_by_user_id": "bank line chosen by",
+    "pl_file_id": "Pennylane file", "pl_invoice_id": "Pennylane invoice",
+    "pl_matched_at": "matched in Pennylane", "pl_sent_at": "sent to Pennylane",
+    "pl_no_bank": "sent with no bank line", "pl_category": "category",
+    "pl_category_split": "categories split", "onedrive_path": "filed as",
+    "emailed_at": "emailed to accounts", "set_aside_at": "set aside",
+    "set_aside_why": "why set aside", "duplicate_of": "a duplicate of",
+    "split_count": "receipts cut out of it", "filename": "working copy",
+    "pdf_filename": "PDF for filing", "paper_differs": "not the same as the paper",
+    "joined_into": "joined into", "slip_of": "the card slip of",
+}
+
+
+def drop_receipt_log_trigger(conn):
+    """Off, before the migrations, for the same reason as the changes log's."""
+    conn.execute("DROP TRIGGER IF EXISTS receipt_log_changed")
+
+
+def install_receipt_log_trigger(conn):
+    """On, at the end of startup: each change to a receipt that matters
+    (RECEIPT_LOG_FIELDS) written into the receipts log as the fields that
+    changed, each [before, after]. Written by the database rather than by the
+    code that makes the change, so no way of changing a receipt -- a page, a
+    job, a fix typed in by hand -- goes unrecorded. Sealed into the chain by
+    seal_receipt_log."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(receipt_snaps)").fetchall()}
+    fields = [c for c in RECEIPT_LOG_FIELDS if c in cols]
+    if not fields:
+        return
+    differs = " OR ".join(f'OLD."{c}" IS NOT NEW."{c}"' for c in fields)
+    detail = "'{}'"
+    for c in fields:
+        detail = (f"json_patch({detail}, CASE WHEN OLD.\"{c}\" IS NOT NEW.\"{c}\" "
+                  f"THEN json_object('{c}', json_array(OLD.\"{c}\", NEW.\"{c}\")) "
+                  f"ELSE '{{}}' END)")
+    conn.executescript(f"""
+        DROP TRIGGER IF EXISTS receipt_log_changed;
+        CREATE TRIGGER receipt_log_changed AFTER UPDATE ON receipt_snaps WHEN {differs} BEGIN
+          INSERT INTO receipt_log (at, snap_id, event, detail)
+          VALUES (strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'), NEW.id, 'changed', {detail});
+        END;""")
+
+
+def receipt_log(conn, event, *, snap_id=None, detail=None, file_sha256=None, user_id=None):
+    """One entry in the receipts log, on conn. The caller commits and then
+    seals (seal_receipt_log), which chains it to the one before."""
+    conn.execute(
+        "INSERT INTO receipt_log (at, snap_id, event, detail, file_sha256, by_user_id) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (datetime.now(timezone.utc).isoformat(), snap_id, event,
+         json.dumps(detail, ensure_ascii=False, sort_keys=True) if detail is not None else None,
+         file_sha256, user_id))
+
+
+def receipt_log_hash(prev, row):
+    """An entry's fingerprint: everything it says, and the fingerprint of the
+    entry before. Anybody can work it out again from the log's download."""
+    body = json.dumps([prev or "", row["id"], row["at"], row["snap_id"], row["event"],
+                       row["detail"], row["file_sha256"], row["by_user_id"]],
+                      separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def seal_receipt_log():
+    """Chain every entry not yet sealed to the one before it, in order, under
+    the write lock so two sealers cannot both take the same place. How many."""
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        last = conn.execute("SELECT entry_hash FROM receipt_log WHERE entry_hash IS NOT NULL "
+                            "ORDER BY id DESC LIMIT 1").fetchone()
+        prev = last["entry_hash"] if last else ""
+        rows = conn.execute("SELECT * FROM receipt_log WHERE entry_hash IS NULL "
+                            "ORDER BY id").fetchall()
+        for r in rows:
+            sealed = receipt_log_hash(prev, r)
+            conn.execute("UPDATE receipt_log SET prev_hash = ?, entry_hash = ? WHERE id = ?",
+                         (prev, sealed, r["id"]))
+            prev = sealed
+        conn.commit()
+        return len(rows)
+    except sqlite3.OperationalError as e:
+        conn.rollback()
+        log_line(f"[receipts] the log could not be sealed: {e}")
+        return 0
+    finally:
+        conn.close()
+
+
+def verify_receipt_log(conn):
+    """Every sealed entry worked out again from the one before it.
+    {entries, sealed, head, broken_at, why, at}: broken_at is the first entry
+    that does not add up, None when they all do."""
+    prev, sealed, entries, broken, why = "", 0, 0, None, None
+    waiting = False
+    for r in conn.execute("SELECT * FROM receipt_log ORDER BY id"):
+        entries += 1
+        if broken:
+            continue
+        if r["entry_hash"] is None:
+            waiting = True
+            continue
+        if waiting:
+            broken, why = r["id"], "an entry before it was never sealed"
+        elif (r["prev_hash"] or "") != prev:
+            broken, why = r["id"], "it does not follow from the entry before it"
+        elif receipt_log_hash(prev, r) != r["entry_hash"]:
+            broken, why = r["id"], "what it says is not what was sealed"
+        else:
+            prev = r["entry_hash"]
+            sealed += 1
+    return {"entries": entries, "sealed": sealed, "head": prev or None, "broken_at": broken,
+            "why": why, "at": datetime.now(timezone.utc).isoformat()}
+
+
+def receipt_log_witness_words(conn):
+    """The log's newest fingerprint, for the morning email: written down
+    outside the house's own database, where a later change could not reach."""
+    last = conn.execute("SELECT id, entry_hash FROM receipt_log WHERE entry_hash IS NOT NULL "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+    if not last:
+        return None
+    return (f"The receipts log stands at entry {last['id']}, sealed as {last['entry_hash']}. "
+            f"Kept here so the log can be shown not to have changed since.")
+
+
+# --- making and keeping the copy -------------------------------------------
+
+def receipt_keep_copy(snap_id, raws, kind, *, event="arrived", detail=None, user_id=None):
+    """Make a receipt's copy from the photographs as they came, keep it, and
+    write it in the log with its fingerprint. Never fails the receipt: a copy
+    that cannot be made is written down as a problem, and the receipt goes on
+    its way. The fingerprint, or None."""
+    made_at = datetime.now(timezone.utc).isoformat()
+    detail = dict(detail or {}, copy_kind=kind)
+    try:
+        pdf = receipt_true_copy_pdf(raws, made_at=made_at,
+                                    title=f"Chateau de Gudanes, receipt {snap_id}")
+        stored = f"receipt_{secrets.token_hex(8)}_copy.pdf"
+        # "x": never over another file. Flushed to the disk before it is
+        # called made: a restart can leave a file that was being written as
+        # zeros, and this is the one that has to last.
+        with open(os.path.join(UPLOAD_DIR, stored), "xb") as fh:
+            fh.write(pdf)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except Exception as e:
+        problem = f"its copy could not be made ({type(e).__name__}: {e})"[:300]
+        log_line(f"[receipts] #{snap_id} {problem}")
+        conn = get_db()
+        conn.execute("UPDATE receipt_snaps SET copy_kind = ?, copy_problem = ? "
+                     "WHERE id = ? OR parent_id = ?", (kind, problem, snap_id, snap_id))
+        receipt_log(conn, event, snap_id=snap_id, detail=dict(detail, copy_error=problem),
+                    user_id=user_id)
+        conn.commit()
+        conn.close()
+        seal_receipt_log()
+        return None
+    sha = hashlib.sha256(pdf).hexdigest()
+    conn = get_db()
+    # A long receipt's parts and the receipts cut out of one photograph share
+    # the photograph's copy.
+    conn.execute(
+        """UPDATE receipt_snaps SET copy_filename = ?, copy_sha256 = ?, copy_kind = ?,
+                  copy_made_at = ?, copy_checked_at = ?, copy_problem = NULL,
+                  copy_archived_at = NULL, copy_archive_path = NULL, copy_archive_error = NULL
+            WHERE id = ? OR parent_id = ?""",
+        (stored, sha, kind, made_at, made_at, snap_id, snap_id))
+    receipt_log(conn, event, snap_id=snap_id, detail=dict(detail, copy_bytes=len(pdf)),
+                file_sha256=sha, user_id=user_id)
+    conn.commit()
+    conn.close()
+    seal_receipt_log()
+    return sha
+
+
+_RECEIPT_COPY_IMAGE = re.compile(
+    rb"(\d+) 0 obj\n<< /Type /XObject /Subtype /Image /Width (\d+) /Height (\d+) "
+    rb"/ColorSpace /Device(RGB|Gray|CMYK) /BitsPerComponent 8 /Filter /(DCTDecode|FlateDecode) "
+    rb"/Length (\d+) >>\nstream\n")
+
+
+def receipt_copy_photographs(row):
+    """The photographs a receipt's copy holds, page by page, as they came: a
+    JPEG is its own bytes, read back out of the copy untouched; any other page
+    its pixels, losslessly, as a PNG that keeps which way up it goes. What a
+    receipt joined from pieces makes its copy from, so the copy of the whole
+    is still the photographs exactly as taken. Empty when there is no copy
+    that is a photograph (none, or a PDF that came as a PDF)."""
+    if not row or not row["copy_filename"]:
+        return []
+    try:
+        with open(os.path.join(UPLOAD_DIR, row["copy_filename"]), "rb") as fh:
+            pdf = fh.read()
+    except OSError:
+        return []
+    if hashlib.sha256(pdf).hexdigest() != row["copy_sha256"]:
+        return []
+    import zlib
+    from PIL import Image
+    pages = []
+    for hit in _RECEIPT_COPY_IMAGE.finditer(pdf):
+        no, w, h = int(hit.group(1)), int(hit.group(2)), int(hit.group(3))
+        stream = pdf[hit.end():hit.end() + int(hit.group(6))]
+        if hit.group(5) == b"DCTDecode":
+            pages.append((no, stream))
+            continue
+        mode = {b"RGB": "RGB", b"Gray": "L", b"CMYK": "CMYK"}[hit.group(4)]
+        img = Image.frombytes(mode, (w, h), zlib.decompress(stream))
+        if mode == "CMYK":
+            pages.append((no, None))
+            continue
+        turned = re.search(rb"%d 0 obj\n<< /Length \d+ >>\nstream\nq ([-\d. ]+) cm" % (no - 1), pdf)
+        exif = Image.Exif()
+        if turned:
+            exif[0x0112] = _receipt_copy_orientation(turned.group(1).decode("ascii"), w, h)
+        out = io.BytesIO()
+        img.save(out, "PNG", exif=exif.tobytes())
+        pages.append((no, out.getvalue()))
+    if any(p is None for _no, p in pages):
+        return []
+    return [p for _no, p in sorted(pages)]
+
+
+def _receipt_copy_orientation(matrix, w, h):
+    """Which EXIF orientation a page's matrix draws (receipt_copy_matrix, read
+    backwards)."""
+    got = [float(v) for v in matrix.split()]
+    for orientation in range(1, 9):
+        want, _turned = receipt_copy_matrix(orientation, w, h, 72.0 / RECEIPT_COPY_DPI)
+        if all(abs(a - round(b, 4)) < 0.01 for a, b in zip(got, want)):
+            return orientation
+    return 1
+
+
+def receipt_keep_joined_copy(snap_id, piece_ids, *, user_id=None):
+    """A receipt made by joining the photographs of its pieces (a long receipt
+    taken as separate photographs) gets its copy from theirs: their
+    photographs, top piece first, exactly as taken. It counts only if every
+    piece's did; one taken before copies that count began leaves it none.
+    The fingerprint, or None."""
+    conn = get_db()
+    rows = {r["id"]: r for r in conn.execute(
+        "SELECT * FROM receipt_snaps WHERE id IN (%s)" % ",".join("?" * len(piece_ids)),
+        list(piece_ids)).fetchall()} if piece_ids else {}
+    conn.close()
+    pieces = [rows.get(i) for i in piece_ids]
+    if not pieces or any(p is None or not p["copy_kind"] or p["copy_kind"] == "email"
+                         for p in pieces):
+        return None
+    raws = []
+    for p in pieces:
+        got = receipt_copy_photographs(p)
+        if not got:
+            return None
+        raws.extend(got)
+    kind = "whole" if all(p["copy_kind"] == "whole" for p in pieces) else "smaller"
+    return receipt_keep_copy(snap_id, raws, kind, user_id=user_id,
+                             detail={"joined_from": list(piece_ids), "parts": len(raws),
+                                     "parts_sha256": [hashlib.sha256(r).hexdigest()
+                                                      for r in raws]})
+
+
+def receipt_copy_problem(row, witness):
+    """What is wrong with one copy as it is on the disk now, or None."""
+    path = os.path.join(UPLOAD_DIR, row["copy_filename"])
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return "its copy is missing from the server", None
+    sha = digest.hexdigest()
+    if sha != row["copy_sha256"]:
+        return "its copy is no longer the file that was made", sha
+    if not witness:
+        return "the log holds no fingerprint for its copy", sha
+    if witness != sha:
+        return "its copy's fingerprint is not the one the log kept", sha
+    return None, sha
+
+
+def check_receipt_copies(conn, *, everything=False, budget=RECEIPT_COPY_CHECK_SECONDS):
+    """Each copy's fingerprint taken again and compared with the one it was
+    made with and the one the log kept: oldest-checked first, each at least
+    once a day, for no longer than `budget` seconds (all of them, however
+    long, when `everything`). A problem found or cleared goes in the log. The
+    number checked."""
+    now = datetime.now(timezone.utc)
+    due = (now - timedelta(hours=RECEIPT_COPY_CHECK_HOURS)).isoformat()
+    rows = conn.execute(
+        """SELECT id, copy_filename, copy_sha256, copy_problem FROM receipt_snaps
+            WHERE copy_filename IS NOT NULL AND parent_id IS NULL
+              AND (? OR copy_checked_at IS NULL OR copy_checked_at < ?)
+            ORDER BY copy_checked_at IS NOT NULL, copy_checked_at, id""",
+        (1 if everything else 0, due)).fetchall()
+    witness = {}
+    for w in conn.execute("SELECT snap_id, file_sha256 FROM receipt_log WHERE file_sha256 "
+                          "IS NOT NULL AND event IN ('arrived', 'copy') ORDER BY id"):
+        witness[w["snap_id"]] = w["file_sha256"]
+    conn.commit()
+    started, checked = time.monotonic(), 0
+    for r in rows:
+        if not everything and time.monotonic() - started > budget:
+            break
+        problem, sha = receipt_copy_problem(r, witness.get(r["id"]))
+        conn.execute("UPDATE receipt_snaps SET copy_checked_at = ?, copy_problem = ? "
+                     "WHERE id = ? OR parent_id = ?",
+                     (datetime.now(timezone.utc).isoformat(), problem, r["id"], r["id"]))
+        if problem and problem != r["copy_problem"]:
+            receipt_log(conn, "copy_problem", snap_id=r["id"], detail={"problem": problem},
+                        file_sha256=sha)
+        elif not problem and r["copy_problem"]:
+            receipt_log(conn, "copy_fine", snap_id=r["id"], file_sha256=sha)
+        conn.commit()
+        checked += 1
+    return checked
+
+
+def receipt_copy_archive_path(conn, row):
+    """Receipts/Copies/2026/12 December/Receipt 1234 photographed 2026-12-12 14.03.pdf,
+    by when the copy was made, on the house's clock."""
+    root = (receipt_setting(conn, "receipts_onedrive_folder") or "Receipts").strip("/ ")
+    when = (parse_datetime_iso(row["copy_made_at"]) or datetime.now(timezone.utc)) \
+        .astimezone(LOCAL_TZ)
+    return (f"{root}/{RECEIPT_COPY_FOLDER}/{when.year}/{when.month:02d} "
+            f"{RECEIPT_MONTHS[when.month - 1]}/Receipt {row['id']} photographed "
+            f"{when.strftime('%Y-%m-%d %H.%M')}.pdf")
+
+
+def archive_receipt_copies(*, budget=120):
+    """Each copy filed in the house's library, where it is kept the ten years:
+    the server's volume is where it is made, not where it should have to last.
+    Only a copy whose fingerprint is still the one it was made with; nothing
+    is ever taken out again. (filed, refused)."""
+    if not onedrive_configured():
+        return 0, 0
+    conn = get_db()
+    place = receipts_onedrive_place(conn)
+    retry = (datetime.now(timezone.utc)
+             - timedelta(hours=RECEIPT_COPY_ARCHIVE_RETRY_HOURS)).isoformat()
+    rows = conn.execute(
+        """SELECT id, copy_filename, copy_sha256, copy_made_at FROM receipt_snaps
+            WHERE copy_filename IS NOT NULL AND copy_archived_at IS NULL
+              AND parent_id IS NULL AND copy_problem IS NULL
+              AND (copy_archive_tried_at IS NULL OR copy_archive_tried_at < ?)
+            ORDER BY id LIMIT 200""", (retry,)).fetchall()
+    paths = {r["id"]: receipt_copy_archive_path(conn, r) for r in rows}
+    conn.close()
+    started, filed, refused = time.monotonic(), 0, 0
+    for r in rows:
+        if time.monotonic() - started > budget:
+            break
+        try:
+            with open(os.path.join(UPLOAD_DIR, r["copy_filename"]), "rb") as fh:
+                pdf = fh.read()
+        except OSError:
+            continue
+        if hashlib.sha256(pdf).hexdigest() != r["copy_sha256"]:
+            # Not filed as though it were the copy: the check says what happened.
+            continue
+        ok, item = onedrive_put(place["folder"], paths[r["id"]], pdf)
+        now = datetime.now(timezone.utc).isoformat()
+        conn = get_db()
+        if ok:
+            folder = paths[r["id"]].rsplit("/", 1)[0]
+            filed_as = f"{folder}/{(item or {}).get('name') or paths[r['id']].rsplit('/', 1)[1]}"
+            conn.execute("UPDATE receipt_snaps SET copy_archived_at = ?, copy_archive_path = ?, "
+                         "copy_archive_error = NULL, copy_archive_tried_at = ? WHERE id = ?",
+                         (now, f"{place['label']}: {filed_as}"[:500], now, r["id"]))
+            receipt_log(conn, "archived", snap_id=r["id"],
+                        detail={"place": place["label"], "path": filed_as},
+                        file_sha256=r["copy_sha256"])
+            filed += 1
+        else:
+            conn.execute("UPDATE receipt_snaps SET copy_archive_error = ?, "
+                         "copy_archive_tried_at = ? WHERE id = ?",
+                         (str(item)[:300], now, r["id"]))
+            refused += 1
+        conn.commit()
+        conn.close()
+    if filed:
+        seal_receipt_log()
+    return filed, refused
+
+
+def receipt_copy_problems(conn):
+    """Everything wrong with the copies and the log, as lines for the owner:
+    empty when nothing is. From the last check: it closes itself once that is
+    no longer true."""
+    found = []
+    chain = {}
+    try:
+        chain = json.loads(receipt_setting(conn, "receipts_log_check") or "{}")
+    except ValueError:
+        chain = {}
+    if chain.get("broken_at"):
+        found.append(f"The receipts log stops adding up at entry {chain['broken_at']}: "
+                     f"{chain.get('why')}.")
+    for r in conn.execute(
+            """SELECT id, vendor, copy_problem FROM receipt_snaps
+                WHERE copy_problem IS NOT NULL AND parent_id IS NULL
+                  AND set_aside_at IS NULL ORDER BY id"""):
+        found.append(f"Receipt {r['id']}{' (' + r['vendor'] + ')' if r['vendor'] else ''}: "
+                     f"{r['copy_problem']}.")
+    return found
+
+
+def run_receipt_copies_job(conn):
+    """Hourly: the log sealed, new copies filed in the library, each copy's
+    fingerprint taken again once a day, and the log worked through from its
+    first entry. What it found is on the owner home and the Paper receipts
+    page until it is no longer so."""
+    conn.commit()
+    seal_receipt_log()
+    filed, refused = archive_receipt_copies()
+    checked = check_receipt_copies(conn)
+    chain = verify_receipt_log(conn)
+    _receipt_setting_put(conn, "receipts_log_check", json.dumps(chain))
+    conn.commit()
+    problems = receipt_copy_problems(conn)
+    # Once a day, the check itself goes in the log: the internal control,
+    # written where it cannot be taken back.
+    day_ago = (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat()
+    last = conn.execute("SELECT at FROM receipt_log WHERE event = 'check' "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+    if not last or last["at"] < day_ago:
+        checked_today = conn.execute(
+            "SELECT COUNT(*) FROM receipt_snaps WHERE copy_filename IS NOT NULL "
+            "AND parent_id IS NULL AND copy_checked_at > ?",
+            ((datetime.now(timezone.utc) - timedelta(hours=RECEIPT_COPY_CHECK_HOURS)).isoformat(),)
+        ).fetchone()[0]
+        receipt_log(conn, "check", detail={"copies": checked_today, "entries": chain["entries"],
+                                           "head": chain["head"], "broken_at": chain["broken_at"],
+                                           "problems": len(problems)})
+        conn.commit()
+        seal_receipt_log()
+    said = [f"{checked} copies checked", f"log of {chain['entries']} entries "
+            + ("adds up" if not chain["broken_at"] else f"breaks at {chain['broken_at']}")]
+    if filed or refused:
+        said.append(f"{filed} filed in the library" + (f", {refused} refused" if refused else ""))
+    if problems:
+        said.append(f"{len(problems)} problems")
+    return "; ".join(said)
+
+
+# --- the paper: when it can go ----------------------------------------------
+
+def receipt_paper_passed(conn):
+    """The spot-checks that passed, oldest first, each with who did it."""
+    return conn.execute(
+        """SELECT receipt_paper_checks.*, u.name AS by_name FROM receipt_paper_checks
+             LEFT JOIN users u ON u.id = receipt_paper_checks.finished_by_user_id
+            WHERE receipt_paper_checks.result = 'passed'
+            ORDER BY receipt_paper_checks.upto""").fetchall()
+
+
+def receipt_paper_covered_by(passed, made_at):
+    """The passed spot-check that covers a copy made at this moment, or None."""
+    if not made_at:
+        return None
+    for c in passed:
+        if (not c["since"] or made_at > c["since"]) and made_at <= c["upto"]:
+            return c
+    return None
+
+
+def receipt_paper_state(row, passed, *, parent=None):
+    """What one receipt's paper may do: (RECEIPT_PAPER_WORDS key, words)."""
+    problem = row["copy_problem"] or (parent["copy_problem"] if parent else None)
+    differs = row["paper_differs"] or (parent["paper_differs"] if parent else None)
+    kind = row["copy_kind"]
+    if row["source"] == "mail" or kind == "email":
+        return "none", "Came by email, so there is no paper. The file is kept as it came."
+    if differs:
+        return "keep", f"Not the same as the paper when it was spot-checked: {differs}. Keep the paper."
+    if problem:
+        return "keep", f"Its copy failed a check: {problem}. Keep the paper."
+    if not kind:
+        return "keep", (f"Photographed before copies that count began on "
+                        f"{RECEIPT_COPIES_BEGAN}. Keep the paper.")
+    if kind == "smaller":
+        return "keep", ("The phone sent a smaller copy rather than the photograph itself, so "
+                        "its copy does not count. Keep the paper.")
+    covered = receipt_paper_covered_by(passed, row["copy_made_at"])
+    if covered:
+        return "can_go", (f"Its copy counts, and the spot-check of "
+                          f"{local_datetime_str(covered['finished_at'])} covered it. "
+                          f"The paper can go.")
+    return "wait", "Its copy counts. The paper can go once a spot-check covers it."
+
+
+def receipt_paper_candidates(conn, since, upto):
+    """Receipts whose copies count, made after `since` (a passed check's end,
+    or None for the first) up to `upto`: what one spot-check covers."""
+    return conn.execute(
+        """SELECT s.* FROM receipt_snaps s LEFT JOIN receipt_snaps p ON p.id = s.parent_id
+            WHERE s.copy_kind = 'whole' AND s.copy_filename IS NOT NULL
+              AND s.copy_problem IS NULL AND s.paper_differs IS NULL
+              AND p.copy_problem IS NULL AND p.paper_differs IS NULL
+              AND s.split_count IS NULL AND s.set_aside_at IS NULL
+              AND COALESCE(s.source, '') != 'mail'
+              AND s.copy_made_at <= ? AND (? IS NULL OR s.copy_made_at > ?)
+            ORDER BY s.copy_made_at, s.id""", (upto, since, since)).fetchall()
+
+
+def receipt_paper_open_check(conn):
+    return conn.execute("SELECT * FROM receipt_paper_checks WHERE finished_at IS NULL "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def receipt_paper_since(conn):
+    """Where the next spot-check starts: the end of the last one that passed."""
+    last = conn.execute("SELECT upto FROM receipt_paper_checks WHERE result = 'passed' "
+                        "ORDER BY upto DESC LIMIT 1").fetchone()
+    return last["upto"] if last else None
+
+
+def start_receipt_paper_check(user_id):
+    """A spot-check of every copy that counts made since the last one passed:
+    RECEIPT_PAPER_SAMPLE of them picked at random, to be found in the pile and
+    compared with their paper. (check id, why not)."""
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        open_check = receipt_paper_open_check(conn)
+        if open_check:
+            conn.rollback()
+            return open_check["id"], None
+        since = receipt_paper_since(conn)
+        upto = datetime.now(timezone.utc).isoformat()
+        rows = receipt_paper_candidates(conn, since, upto)
+        if not rows:
+            conn.rollback()
+            return None, ("Nothing new to check: every copy that counts is already covered "
+                          "by a spot-check.")
+        picked = secrets.SystemRandom().sample(list(rows), min(RECEIPT_PAPER_SAMPLE, len(rows)))
+        picked.sort(key=lambda r: (r["copy_made_at"], r["id"]))
+        cur = conn.execute(
+            "INSERT INTO receipt_paper_checks (started_at, started_by_user_id, since, upto, "
+            "covers) VALUES (?, ?, ?, ?, ?)", (upto, user_id, since, upto, len(rows)))
+        check_id = cur.lastrowid
+        conn.executemany("INSERT INTO receipt_paper_check_items (check_id, snap_id) "
+                         "VALUES (?, ?)", [(check_id, r["id"]) for r in picked])
+        receipt_log(conn, "spot_start", user_id=user_id,
+                    detail={"check": check_id, "since": since, "upto": upto,
+                            "covers": len(rows), "picked": [r["id"] for r in picked]})
+        conn.commit()
+    finally:
+        conn.close()
+    seal_receipt_log()
+    return check_id, None
+
+
+def mark_receipt_paper_check(check_id, snap_id, verdict, note, user_id):
+    """One copy compared with its paper: 'same' or 'differs'. When the last
+    one is said, the check is over -- passed only if every one was the same.
+    Words for the owner, and whether it went well."""
+    if verdict not in ("same", "differs"):
+        return "Say whether the copy is the same as the paper.", False
+    note = (note or "").strip()[:300]
+    if verdict == "differs" and not note:
+        note = "no reason given"
+    now = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    try:
+        check = conn.execute("SELECT * FROM receipt_paper_checks WHERE id = ?",
+                             (check_id,)).fetchone()
+        if not check or check["finished_at"]:
+            return "That spot-check is already finished.", False
+        changed = conn.execute(
+            "UPDATE receipt_paper_check_items SET verdict = ?, note = ?, at = ?, by_user_id = ? "
+            "WHERE check_id = ? AND snap_id = ?",
+            (verdict, note or None, now, user_id, check_id, snap_id)).rowcount
+        if not changed:
+            return "That receipt is not one this spot-check picked.", False
+        receipt_log(conn, "spot_item", snap_id=snap_id, user_id=user_id,
+                    detail={"check": check_id, "verdict": verdict, "note": note or None})
+        if verdict == "differs":
+            conn.execute("UPDATE receipt_snaps SET paper_differs = ? WHERE id = ?",
+                         (f"{note} ({house_date(now).strftime('%d %b %Y')})"[:300], snap_id))
+        items = conn.execute("SELECT verdict FROM receipt_paper_check_items WHERE check_id = ?",
+                             (check_id,)).fetchall()
+        said, good = "Noted.", True
+        if all(i["verdict"] for i in items):
+            result = "passed" if all(i["verdict"] == "same" for i in items) else "failed"
+            conn.execute("UPDATE receipt_paper_checks SET finished_at = ?, finished_by_user_id = ?, "
+                         "result = ? WHERE id = ?", (now, user_id, result, check_id))
+            receipt_log(conn, "spot_done", user_id=user_id,
+                        detail={"check": check_id, "result": result, "covers": check["covers"],
+                                "since": check["since"], "upto": check["upto"]})
+            if result == "passed":
+                said = (f"Spot-check passed: the paper of all {check['covers']} receipts it "
+                        f"covers can go.")
+            else:
+                said, good = ("Spot-check failed: a copy was not the same as its paper, so none "
+                              "of the paper it covers can go yet. Look at why on the receipt; "
+                              "the next spot-check covers the same receipts again."), False
+        conn.commit()
+    finally:
+        conn.close()
+    seal_receipt_log()
+    return said, good
+
+
+def receipt_paper_rows(conn):
+    """Every receipt with paper behind it (not an email's, not a photograph
+    cut into others, not set aside), each with what its paper may do."""
+    passed = receipt_paper_passed(conn)
+    rows = conn.execute(
+        """SELECT s.*, l.label AS link_label, p.copy_problem AS parent_problem,
+                  p.paper_differs AS parent_differs
+             FROM receipt_snaps s
+             LEFT JOIN receipt_snaps p ON p.id = s.parent_id
+             LEFT JOIN receipt_links l ON l.id = s.link_id
+            WHERE s.split_count IS NULL AND s.set_aside_at IS NULL
+              AND COALESCE(s.source, '') != 'mail'
+            ORDER BY s.received_at DESC, s.id DESC""").fetchall()
+    out = []
+    for r in rows:
+        parent = ({"copy_problem": r["parent_problem"], "paper_differs": r["parent_differs"]}
+                  if r["parent_id"] else None)
+        key, words = receipt_paper_state(r, passed, parent=parent)
+        d = dict(r)
+        d["paper"], d["paper_words"] = key, words
+        out.append(d)
+    return out
+
+
+def receipt_log_entries(conn, snap_id):
+    """One receipt's history, oldest first, in words: [{at, what, said, fingerprint}]."""
+    people = {u["id"]: u["name"] for u in conn.execute("SELECT id, name FROM users")}
+    rows = conn.execute("SELECT * FROM receipt_log WHERE snap_id = ? ORDER BY id",
+                        (snap_id,)).fetchall()
+    return [receipt_log_words(r, people) for r in rows]
+
+
+def _receipt_log_value(field, value, people):
+    if value is None or value == "":
+        return "nothing"
+    if field.endswith("_user_id"):
+        return people.get(value) or f"user {value}"
+    if field.endswith("_at"):
+        return local_datetime_str(value)
+    if field == "total" or field == "tax" or field == "amount_due":
+        try:
+            return f"{float(value):.2f}"
+        except (TypeError, ValueError):
+            return str(value)
+    if field == "paid_cash" or field == "pl_no_bank" or field == "credit_note":
+        return "yes" if value else "no"
+    return str(value)[:120]
+
+
+def receipt_log_words(row, people):
+    """One log entry as the receipt page says it."""
+    try:
+        detail = json.loads(row["detail"]) if row["detail"] else {}
+    except ValueError:
+        detail = {}
+    what = RECEIPT_LOG_EVENTS.get(row["event"], row["event"])
+    said = []
+    if row["event"] == "changed":
+        for field, pair in detail.items():
+            if isinstance(pair, list) and len(pair) == 2:
+                said.append(f"{RECEIPT_LOG_FIELD_WORDS.get(field, field)}: "
+                            f"{_receipt_log_value(field, pair[0], people)} → "
+                            f"{_receipt_log_value(field, pair[1], people)}")
+    elif row["event"] in ("arrived", "copy"):
+        if detail.get("from"):
+            said.append(f"from {detail['from']}")
+        if detail.get("parts"):
+            said.append(f"one long receipt in {detail['parts']} parts")
+        if detail.get("copy_kind"):
+            said.append("the copy is " + RECEIPT_COPY_KIND_WORDS.get(detail["copy_kind"],
+                                                                     detail["copy_kind"]))
+        if detail.get("copy_error"):
+            said.append(detail["copy_error"])
+    elif row["event"] == "archived":
+        said.append(f"{detail.get('place')}: {detail.get('path')}")
+    elif row["event"] in ("copy_problem",):
+        said.append(detail.get("problem") or "")
+    elif row["event"] == "spot_item":
+        said.append("the same as the paper" if detail.get("verdict") == "same"
+                    else f"not the same as the paper: {detail.get('note') or 'no reason given'}")
+    who = people.get(row["by_user_id"]) if row["by_user_id"] else None
+    return {"id": row["id"], "at": row["at"], "what": what, "said": "; ".join(s for s in said if s),
+            "who": who, "fingerprint": row["file_sha256"], "sealed": row["entry_hash"]}
+
+
+def receipt_arrival_detail(raw, digest, source, link_id, user_id, copy_of, photo_parts):
+    """What the log says of a receipt as it arrives: where from, how big, and
+    its fingerprint as it came -- each part's, for a long receipt."""
+    conn = get_db()
+    link = conn.execute("SELECT label FROM receipt_links WHERE id = ?",
+                        (link_id,)).fetchone() if link_id else None
+    who = conn.execute("SELECT name FROM users WHERE id = ?",
+                       (user_id,)).fetchone() if user_id else None
+    conn.close()
+    came = ((link["label"] if link else None)
+            or (f"dropped on the page by {who['name']}" if who else None)
+            or RECEIPT_SOURCE_WORDS.get(source, source))
+    detail = {"source": source, "from": came, "bytes": len(raw), "sha256": digest}
+    if copy_of and (len(copy_of) > 1 or photo_parts):
+        detail["parts"] = photo_parts or len(copy_of)
+        detail["parts_sha256"] = [hashlib.sha256(p).hexdigest() for p in copy_of]
+    return detail
+
+
 def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_box=None,
-                          mail_id=None, original=None, photo_parts=None):
+                          mail_id=None, original=None, photo_parts=None, whole=None,
+                          copy_of=None):
     """Keep one photograph of a receipt. (receipt id, already had it).
 
     `source` is where it came from -- 'phone', 'upload', 'mail' or 'scanner'
@@ -118164,6 +119258,13 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
     the same picture chosen again from the phone's photos: `original` is the
     phone's fingerprint of the photograph before it made it smaller (SHA-256,
     hex), which holds even when the smaller copy comes out a byte different.
+
+    `whole` is the phone saying it sent the photograph exactly as it was taken
+    rather than a smaller copy, and `copy_of` the photographs themselves when
+    `raw` is the house's own working PDF of them (a long receipt's parts):
+    what its copy that counts is made from (COPIES THAT COUNT). The same
+    photograph arriving whole after a smaller copy of it gives that receipt
+    the copy it lacked.
     """
     if not raw:
         raise ValueError("The photograph arrived empty. Try it again.")
@@ -118175,12 +119276,21 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
     original = (original or "").strip().lower() if isinstance(original, str) else ""
     if not re.fullmatch(r"[0-9a-f]{64}", original):
         original = None
+    source = source or ("phone" if link_id else "upload")
+    kind = receipt_copy_kind(source, whole)
     conn = get_db()
-    seen = conn.execute("SELECT id, mail_id FROM receipt_snaps WHERE sha256 = ?",
+    seen = conn.execute("SELECT id, mail_id, copy_kind FROM receipt_snaps WHERE sha256 = ?",
                         (digest,)).fetchone()
     if not seen and original:
-        seen = conn.execute("SELECT id, mail_id FROM receipt_snaps WHERE original_sha256 = ? "
-                            "ORDER BY id LIMIT 1", (original,)).fetchone()
+        seen = conn.execute("SELECT id, mail_id, copy_kind FROM receipt_snaps "
+                            "WHERE original_sha256 = ? ORDER BY id LIMIT 1",
+                            (original,)).fetchone()
+    if not seen and kind == "whole":
+        # The photograph itself, after a smaller copy of it: what the phone
+        # fingerprinted before it shrank it is these very bytes.
+        seen = conn.execute("SELECT id, mail_id, copy_kind FROM receipt_snaps "
+                            "WHERE original_sha256 = ? ORDER BY id LIMIT 1",
+                            (digest,)).fetchone()
     if seen and mail_id and not seen["mail_id"]:
         # The same document, photographed or dropped already, now come by
         # email too: the email is tagged when that receipt reaches Pennylane.
@@ -118189,6 +119299,13 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
         conn.commit()
     conn.close()
     if seen:
+        if kind == "whole" and seen["copy_kind"] in (None, "smaller"):
+            # The photograph whole, for a receipt that had only a smaller copy
+            # of it, or none: the copy that counts, made now.
+            receipt_keep_copy(seen["id"], copy_of or [raw], kind, event="copy",
+                              detail=receipt_arrival_detail(raw, digest, source, link_id,
+                                                            user_id, copy_of, photo_parts),
+                              user_id=user_id)
         return seen["id"], True
     stack = None if raw[:5] == b"%PDF-" else receipt_tiff_pages_as_pdf(raw)
     if raw[:5] == b"%PDF-":
@@ -118211,8 +119328,7 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
             "INSERT INTO receipt_snaps (link_id, uploaded_by_user_id, filename, sha256, "
             "received_at, source, mail_box, mail_id, original_sha256, photo_parts) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (link_id, user_id, stored, digest, now,
-             source or ("phone" if link_id else "upload"), mail_box, mail_id, original,
+            (link_id, user_id, stored, digest, now, source, mail_box, mail_id, original,
              photo_parts))
     except sqlite3.IntegrityError:
         # The same photograph, arriving twice at the same moment.
@@ -118231,6 +119347,10 @@ def receive_receipt_photo(raw, *, link_id=None, user_id=None, source=None, mail_
                      (now, link_id))
     conn.commit()
     conn.close()
+    receipt_keep_copy(new_id, copy_of or [raw], kind,
+                      detail=receipt_arrival_detail(raw, digest, source, link_id, user_id,
+                                                    copy_of, photo_parts),
+                      user_id=user_id)
     wake_receipt_worker()
     return new_id, False
 
@@ -118260,7 +119380,8 @@ def receipt_camera(token):
                                                  switched_off=bool(link)), 404)
     who = ((link["made_by"] or "").split() or ["The office"])[0]
     return receipt_link_page(render_template("receipt_camera.html", token=token, link=link,
-                                             who=who, parts_max=RECEIPT_PARTS_MAX))
+                                             who=who, parts_max=RECEIPT_PARTS_MAX,
+                                             whole_max=RECEIPT_MAX_BYTES))
 
 
 receipt_camera.staff_only = True
@@ -118436,19 +119557,27 @@ def receipt_camera_photo(token):
     # One long receipt, a piece to a photograph, sent together: joined here
     # into one receipt. A single part is simply a photograph.
     pieces = request.files.getlist("part")
+    # The phone saying it sent the photograph exactly as it was taken.
+    whole = request.form.get("whole") == "1"
     try:
         if len(pieces) > RECEIPT_PARTS_MAX:
             raise ValueError(f"That is {len(pieces)} parts. One receipt can be at most "
                              f"{RECEIPT_PARTS_MAX}: send the rest as a receipt of its own.")
         if len(pieces) > 1:
+            raws = [p.read() for p in pieces]
+            for n, part in enumerate(raws, 1):
+                if len(part) > RECEIPT_MAX_BYTES:
+                    raise ValueError(f"Part {n} of that receipt is too big to send. "
+                                     "Take that part again.")
             snap_id, had = receive_receipt_photo(
-                receipt_parts_as_pdf([p.read() for p in pieces]), link_id=link["id"],
-                photo_parts=len(pieces))
+                receipt_parts_as_pdf(raws), link_id=link["id"], photo_parts=len(raws),
+                whole=whole, copy_of=raws)
         else:
             upload = pieces[0] if pieces else upload
             snap_id, had = receive_receipt_photo(upload.read() if upload else b"",
                                                  link_id=link["id"],
-                                                 original=request.form.get("original"))
+                                                 original=request.form.get("original"),
+                                                 whole=whole)
     except ValueError as e:
         return jsonify(error=str(e)), 400
     check = receipt_phone_check(request.form.get("check"))
@@ -118474,6 +119603,13 @@ def receipt_camera_photo(token):
         except (TypeError, ValueError):
             received_ms = None
     return jsonify(id=snap_id, already_had_it=had, replaced=replaced, received_ms=received_ms)
+
+
+# Whole photographs, as copies that count need them, and a long receipt's
+# parts in one sending: room for the most there can be, on this door alone,
+# set before anything reads the form (UPLOAD_ROOM). MAX_CONTENT_LENGTH holds
+# everywhere else.
+UPLOAD_ROOM["receipt_camera_photo"] = RECEIPT_PARTS_MAX * RECEIPT_MAX_BYTES + 1024 * 1024
 
 
 def receipt_replace(link_id, old_id, new_id):
@@ -118665,6 +119801,10 @@ def admin_receipt(snap_id):
         "AND message_id = ?", (row["mail_box"], row["mail_id"])).fetchone() \
         if row["mail_id"] else None
     category = receipt_category_view(conn, row, bank)
+    parent = (conn.execute("SELECT copy_problem, paper_differs FROM receipt_snaps WHERE id = ?",
+                           (row["parent_id"],)).fetchone() if row["parent_id"] else None)
+    paper = receipt_paper_state(row, receipt_paper_passed(conn), parent=parent)
+    history = receipt_log_entries(conn, snap_id)
     # A long receipt the house did not see was one (15 Dec 2026): what it was
     # joined from, what it went into, and the next photograph's receipt
     # offered to join it with.
@@ -118688,7 +119828,15 @@ def admin_receipt(snap_id):
         note_site_error("page", "a receipt's retreat card", e)
         retreat = None
     conn.close()
+    copy_size = None
+    if row["copy_filename"]:
+        try:
+            copy_size = os.path.getsize(os.path.join(UPLOAD_DIR, row["copy_filename"]))
+        except OSError:
+            copy_size = None
     return render_template("admin_receipt.html", snap=snap, bank=bank, choices=choices,
+                           paper=paper, paper_words=RECEIPT_PAPER_WORDS, history=history,
+                           copy_size=copy_size, copy_kind_words=RECEIPT_COPY_KIND_WORDS,
                            nearly=nearly, company=company,
                            retreat=retreat, retreat_rows=RETREAT_PLACE_ROWS,
                            mail_seen=mail_seen, category=category,
@@ -118731,6 +119879,183 @@ def admin_receipt_photo(snap_id):
                 abort(404)
         return send_file(os.path.join(UPLOAD_DIR, row["filename"]), mimetype="application/pdf")
     return send_file(os.path.join(UPLOAD_DIR, row["filename"]), mimetype="image/jpeg")
+
+
+@app.route("/admin/receipts/<int:snap_id>/copy")
+@owner_required
+def admin_receipt_copy(snap_id):
+    """A receipt's copy that counts, exactly as it was made: the PDF, or one
+    of its pages as a picture for the spot-check."""
+    conn = get_db()
+    row = _receipt_row(conn, snap_id)
+    conn.close()
+    if not row["copy_filename"]:
+        abort(404)
+    path = os.path.join(UPLOAD_DIR, row["copy_filename"])
+    if request.args.get("preview"):
+        if not pdf_library():
+            abort(404)
+        try:
+            with open(path, "rb") as fh:
+                img = receipt_pdf_page_image(
+                    fh.read(), max(1, request.args.get("page", 1, type=int) or 1), max_side=1600)
+        except Exception as e:
+            log_line(f"[receipts] #{snap_id} copy preview failed: {e}")
+            abort(404)
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=85)
+        out.seek(0)
+        return send_file(out, mimetype="image/jpeg")
+    return send_file(path, mimetype="application/pdf",
+                     download_name=f"Receipt {snap_id} copy.pdf")
+
+
+@app.route("/admin/receipts/paper")
+@owner_required
+def admin_receipts_paper():
+    """Paper receipts (COPIES THAT COUNT): which paper can go and which must
+    be kept, the spot-check before any goes, the checks on the copies and the
+    log, and the procedure written down from what this code does."""
+    conn = get_db()
+    rows = receipt_paper_rows(conn)
+    counts = {k: sum(1 for r in rows if r["paper"] == k) for k in RECEIPT_PAPER_WORDS}
+    lv = list_view(
+        rows, request.args,
+        search=("vendor", "spent_on", "link_label", lambda r: str(r["id"]),
+                lambda r: f"{r['total']:.2f}" if r["total"] else ""),
+        facets=(facet("paper", "Paper", lambda r: r["paper"],
+                      order=["can_go", "wait", "keep"], labels=RECEIPT_PAPER_WORDS),
+                facet("month", "Photographed", lambda r: house_date_iso(r["received_at"])[:7] or None,
+                      limit=14)),
+        sorts=(sort_option("newest", "Newest photographed", lambda r: r["received_at"] or "",
+                           reverse=True),
+               sort_option("oldest", "Oldest photographed", lambda r: r["received_at"] or ""),
+               sort_option("date", "Date on the receipt", lambda r: r["spent_on"] or "",
+                           reverse=True)),
+        search_hint="Search a shop, a date, a total or a receipt's number")
+    lv = list_page(lv, request.args)
+    open_check = receipt_paper_open_check(conn)
+    picked = []
+    if open_check:
+        picked = conn.execute(
+            """SELECT i.*, s.vendor, s.spent_on, s.total, s.currency, s.received_at,
+                      s.copy_made_at, s.photo_parts, l.label AS link_label, u.name AS by_name
+                 FROM receipt_paper_check_items i
+                 JOIN receipt_snaps s ON s.id = i.snap_id
+                 LEFT JOIN receipt_links l ON l.id = s.link_id
+                 LEFT JOIN users u ON u.id = i.by_user_id
+                WHERE i.check_id = ? ORDER BY s.copy_made_at, s.id""",
+            (open_check["id"],)).fetchall()
+    since = receipt_paper_since(conn)
+    waiting = 0 if open_check else len(
+        receipt_paper_candidates(conn, since, datetime.now(timezone.utc).isoformat()))
+    checks = conn.execute(
+        """SELECT receipt_paper_checks.*, a.name AS started_by_name,
+                  b.name AS finished_by_name
+             FROM receipt_paper_checks
+             LEFT JOIN users a ON a.id = receipt_paper_checks.started_by_user_id
+             LEFT JOIN users b ON b.id = receipt_paper_checks.finished_by_user_id
+            WHERE receipt_paper_checks.finished_at IS NOT NULL
+            ORDER BY receipt_paper_checks.id DESC LIMIT 12""").fetchall()
+    try:
+        chain = json.loads(receipt_setting(conn, "receipts_log_check") or "{}")
+    except ValueError:
+        chain = {}
+    log_count = conn.execute("SELECT COUNT(*) FROM receipt_log").fetchone()[0]
+    head = conn.execute("SELECT id, at, entry_hash FROM receipt_log WHERE entry_hash IS NOT NULL "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+    copies = conn.execute(
+        """SELECT COUNT(*) AS n, COALESCE(SUM(copy_archived_at IS NOT NULL), 0) AS filed,
+                  MIN(copy_checked_at) AS oldest_check
+             FROM receipt_snaps WHERE copy_filename IS NOT NULL AND parent_id IS NULL""").fetchone()
+    last_check = conn.execute("SELECT at FROM receipt_log WHERE event = 'check' "
+                              "ORDER BY id DESC LIMIT 1").fetchone()
+    links = [r["label"] for r in conn.execute(
+        "SELECT label FROM receipt_links WHERE revoked_at IS NULL ORDER BY id")]
+    place = receipts_onedrive_place(conn)["label"] if onedrive_configured() else None
+    folder = (receipt_setting(conn, "receipts_onedrive_folder") or "Receipts").strip("/ ")
+    problems = receipt_copy_problems(conn)
+    conn.close()
+    return render_template(
+        "admin_receipts_paper.html", lv=lv, rows=lv["rows"], counts=counts,
+        paper_words=RECEIPT_PAPER_WORDS, kind_words=RECEIPT_COPY_KIND_WORDS,
+        open_check=open_check, picked=picked, waiting=waiting, since=since, checks=checks,
+        chain=chain, log_count=log_count, head=head, copies=copies, last_check=last_check,
+        links=links, place=place, folder=f"{folder}/{RECEIPT_COPY_FOLDER}", problems=problems,
+        sample=RECEIPT_PAPER_SAMPLE, began=RECEIPT_COPIES_BEGAN,
+        check_hours=RECEIPT_COPY_CHECK_HOURS, pdf_preview=bool(pdf_library()))
+
+
+@app.route("/admin/receipts/paper/check", methods=["POST"])
+@owner_required
+def admin_receipts_paper_check():
+    """Begin a spot-check: a few copies picked at random, to find in the pile."""
+    user = current_user()
+    _check_id, why = start_receipt_paper_check(user["id"] if user else None)
+    if why:
+        flash(why, "info")
+    return redirect(url_for("admin_receipts_paper") + "#spot")
+
+
+@app.route("/admin/receipts/paper/check/<int:check_id>/<int:snap_id>", methods=["POST"])
+@owner_required
+def admin_receipts_paper_mark(check_id, snap_id):
+    """One copy compared with its paper."""
+    user = current_user()
+    said, good = mark_receipt_paper_check(check_id, snap_id, request.form.get("verdict"),
+                                          request.form.get("note"), user["id"] if user else None)
+    flash(said, "success" if good else "error")
+    return redirect(url_for("admin_receipts_paper") + "#spot")
+
+
+@app.route("/admin/receipts/paper/verify", methods=["POST"])
+@owner_required
+def admin_receipts_paper_verify():
+    """Every copy's fingerprint taken again now, and the log worked through."""
+    user = current_user()
+    seal_receipt_log()
+    conn = get_db()
+    checked = check_receipt_copies(conn, everything=True)
+    chain = verify_receipt_log(conn)
+    _receipt_setting_put(conn, "receipts_log_check", json.dumps(chain))
+    problems = receipt_copy_problems(conn)
+    receipt_log(conn, "check", user_id=user["id"] if user else None,
+                detail={"copies": checked, "entries": chain["entries"], "head": chain["head"],
+                        "broken_at": chain["broken_at"], "problems": len(problems)})
+    conn.commit()
+    conn.close()
+    seal_receipt_log()
+    if problems:
+        flash(f"{checked} copies checked. Not all is well: " + " ".join(problems[:3]), "error")
+    else:
+        flash(f"{checked} copies checked, each still exactly what it was made as, and the log's "
+              f"{chain['entries']} entries all add up.", "success")
+    return redirect(url_for("admin_receipts_paper") + "#checks")
+
+
+@app.route("/admin/receipts/paper/log.csv")
+@owner_required
+def admin_receipts_paper_log():
+    """The whole receipts log, with each entry's seal, to be checked anywhere."""
+    conn = get_db()
+    people = {u["id"]: u["name"] for u in conn.execute("SELECT id, name FROM users")}
+    rows = conn.execute("SELECT * FROM receipt_log ORDER BY id").fetchall()
+    conn.close()
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["entry", "at_utc", "receipt", "event", "what", "detail", "file_sha256",
+                "by", "by_user_id", "prev_hash", "entry_hash"])
+    for r in rows:
+        w.writerow([r["id"], r["at"], r["snap_id"] if r["snap_id"] is not None else "",
+                    r["event"], RECEIPT_LOG_EVENTS.get(r["event"], r["event"]), r["detail"] or "",
+                    r["file_sha256"] or "", people.get(r["by_user_id"], "") if r["by_user_id"] else "",
+                    r["by_user_id"] if r["by_user_id"] is not None else "",
+                    r["prev_hash"] or "", r["entry_hash"] or ""])
+    resp = app.make_response(out.getvalue())
+    resp.headers["Content-Type"] = "text/csv; charset=utf-8"
+    resp.headers["Content-Disposition"] = \
+        f'attachment; filename="receipts-log-{house_today_iso()}.csv"'
+    return resp
 
 
 def _receipt_back(snap_id):
@@ -120967,6 +122292,7 @@ WATCH_TASK_KINDS = {
     "newsletter": "An occasion's newsletter drafted and waiting for you to send it",
     "site_error": "A page of the site that keeps failing, or a payment page that failed",
     "bill": "A supplier invoice to pay, due this week or overdue",
+    "receipt_copies": "A receipt's copy fails its check",
     "early_checkin": "A guest's early check-in request with no answer, near their arrival",
 }
 
@@ -124270,6 +125596,19 @@ def watch_task_findings(conn, today=None):
             + backup_job_failure_note(conn)
             + "Admin → Backup takes one now. Admin → Automation says whether the "
               "scheduled one is switched on and whether it is failing.",
+            today.isoformat(), "high"))
+
+    # A receipt's copy that fails its check (COPIES THAT COUNT). Closes itself
+    # once the next check finds it well, or the receipt is set aside.
+    copy_problems = receipt_copy_problems(conn)
+    if copy_problems:
+        found.append((
+            "receipt_copies", "A receipt's copy fails its check",
+            "A receipt's copy is what lets its paper be thrown away, and these no longer "
+            "prove what they were made to:\n\n"
+            + "\n".join(f"- {p}" for p in copy_problems[:20])
+            + "\n\nKeep the paper of each until it is looked into. Receipts → Paper "
+              "receipts says more, and checks every copy again on the spot.",
             today.isoformat(), "high"))
 
     # Jobs that have failed more than once running. Excludes the backups while
@@ -133505,6 +134844,7 @@ TASK_SUBJECTS = (
 # subject is a page of its own: (the page, the words on the link).
 WATCH_TASK_PAGES = {
     BOOKING_PRICES_TASK: ("channel_booking_prices", "Open the price list"),
+    "A receipt's copy fails its check": ("admin_receipts_paper", "Open Paper receipts"),
 }
 
 
@@ -147055,6 +148395,10 @@ AUTOMATION_JOBS = [
     # it).
     ("receipt_category_report", "automation_receipt_category_report_enabled", None, 24 * 3600,
      run_receipt_category_report_job),
+    # Hourly: the copies that count filed in the library, each one's
+    # fingerprint taken again once a day, and the receipts log worked through.
+    ("receipt_copies", "automation_receipt_copies_enabled", None, 3600,
+     run_receipt_copies_job),
     ("photo_mirror", "automation_photo_mirror_enabled", None, 3600,
      run_photo_mirror_job),
 ]
@@ -147730,6 +149074,13 @@ AUTOMATION_SWITCHES = [
              "line and the category it was given; categories moved to new ones; and what was "
              "set aside, and why. Each with a button to change it. Nothing on a morning with "
              "nothing to tell. Switched off on the Receipts page too."},
+    {"key": "automation_receipt_copies_enabled", "job": "receipt_copies",
+     "runs": ("run_receipt_copies_job",), "group": "records", "reaches": (),
+     "label": "Keep the receipts' copies that count",
+     "what": "Hourly: each new copy of a receipt filed in the library the receipts go to, "
+             "each copy's fingerprint taken again once a day, and the receipts log worked "
+             "through from its first entry. Anything wrong shows on your home page. Files "
+             "copies and never takes one away."},
     {"key": "automation_photo_mirror_enabled", "job": "photo_mirror",
      "runs": ("run_photo_mirror_job",), "group": "records", "reaches": (),
      "label": "Keep the house's own copy of the site's photographs",

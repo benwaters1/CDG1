@@ -198,11 +198,15 @@ STAND_IN = """<script>
 // phone that will not keep anything -- the same path, minus the wait.
 try { Object.defineProperty(window, "indexedDB", { value: null, configurable: true }); } catch (e) {}
 window.__errors = []; window.__posts = []; window.__recent = { items: [] };
+// What each sending carried, as sent: whether it said the photograph went whole,
+// and the photograph itself, to compare with the one chosen.
+window.__bodies = [];
 window.addEventListener("error", function (e) { window.__errors.push(String(e.message)); });
 window.fetch = function (url, opts) {
   if (opts && opts.method === "POST") {
     var fd = opts.body, check = fd.get("check");
     window.__posts.push({ check: check ? JSON.parse(check) : null, replaces: fd.get("replaces") });
+    window.__bodies.push({ whole: fd.get("whole"), photo: fd.get("photo"), parts: fd.getAll("part") });
     return Promise.resolve(new Response(JSON.stringify({ id: 9000 + window.__posts.length }),
                                         { status: 200 }));
   }

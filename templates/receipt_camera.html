@@ -7,8 +7,8 @@
   invoices side by side -- and the house cuts them apart. On a computer the
   same link takes photographs and PDFs dropped anywhere on the page.
 
-  Everything after the tap happens without her: the photograph is made
-  smaller here, kept on the phone until the house has it (IndexedDB, so a
+  Everything after the tap happens without her: the photograph is kept on
+  the phone exactly as it was taken until the house has it (IndexedDB, so a
   photograph taken in the cellar with no signal goes when the signal comes
   back, even if the page was closed), and then the list underneath says what
   became of it in a sentence. One the house cannot read is said to be so the
@@ -16,6 +16,13 @@
   bit of paper to pick up, and a button to take it again; the retake replaces
   it. It never shows a bank line or a figure the house did not read off her
   own photograph, and the only pictures are her own (10 Dec 2026).
+
+  Sent whole (12 Dec 2026). The house's copy of a receipt lets its paper be
+  thrown away only if it is the photograph exactly as it was taken -- nothing
+  made smaller, cropped or saved again (COPIES THAT COUNT in app.py). So a
+  photograph goes as the phone took it, and the form says so (`whole`). Only
+  one too big to send at all is made smaller here, and then it goes without
+  that word, and the house keeps its paper.
 
   Photographs already taken are chosen from the phone's own photos, as many
   as she likes at a time (11 Dec 2026). A batch says how far it has got at
@@ -475,6 +482,9 @@
   // A piece of one long receipt needs less: it is one receipt's width, and
   // all its pieces go in one sending.
   var PART_SIDE = 2400, PARTS_MAX = {{ parts_max|int }};
+  // The biggest photograph the house takes whole. Anything bigger is made
+  // smaller to go at all -- and its paper is kept.
+  var WHOLE_MAX = {{ whole_max|int }};
   var DB = "gudanes-receipts", STORE = "queue";
   var list = document.getElementById("list");
   var sending = false, stopped = false, retryTimer = null;
@@ -727,10 +737,11 @@
       el("live-hint").hidden = true;
       best.canvas.toBlob(function (blob) {
         if (!blob) { live.busy = false; shutterState(); return; }
+        // The frame, as the camera gave it, is the photograph itself: whole.
         if (longReceipt) { addPart(blob, check); live.busy = false; shutterState(); return; }
         var replaces = claim();
         if (replaces) hideRetake();
-        accept({ blob: blob, check: check }, "receipt.jpg", replaces, null, false).then(function (went) {
+        accept({ blob: blob, check: check, whole: true }, "receipt.jpg", replaces, null, false).then(function (went) {
           live.busy = false;
           if (went) {
             live.sent += 1;
@@ -774,7 +785,7 @@
     shutterState();
   }
   function addPart(blob, check) {
-    longReceipt.parts.push({ blob: blob, check: check });
+    longReceipt.parts.push({ blob: blob, check: check, whole: true });
     lastPart(blob);
     var n = longReceipt.parts.length;
     var doubt = check && check.verdict ? (CHECKED[check.verdict] || CHECKED.blurred)[0] : null;
@@ -813,7 +824,8 @@
     }
     live.sent += 1;
     liveStatus();
-    return enqueueParts(parts.map(function (p) { return p.blob; }), replaces).then(function () {
+    return enqueueParts(parts.map(function (p) { return p.blob; }), replaces,
+                        parts.every(function (p) { return p.whole; })).then(function () {
       return true;
     });
   }
@@ -892,9 +904,9 @@
     });
   }
   var memory = [], memoryId = 0;   // only if the phone will not keep anything
-  function enqueue(blob, name, replaces, check, original, parts) {
+  function enqueue(blob, name, replaces, check, original, parts, whole) {
     var item = { blob: blob, name: name, replaces: replaces || null, added: Date.now(),
-                 check: check || null, original: original || null };
+                 check: check || null, original: original || null, whole: !!whole };
     if (parts) item.parts = parts;
     return tx("readwrite", function (s) { return s.add(item); })
       .catch(function () { memoryId += 1; item.id = "m" + memoryId; memory.push(item); return item.id; });
@@ -915,14 +927,17 @@
       .catch(function () { return memory.slice(); });
   }
 
-  // --- making it smaller here, so it goes on one bar of signal ---
-  // Made smaller, and looked at: {blob, check}. check is what the phone
-  // measured and what it made of it, or null when it could not look (a PDF,
-  // a kind of photograph this browser cannot draw). It never stops one
-  // going: a measurement that fails is no measurement.
+  // --- made ready: looked at, and sent whole ---
+  // {blob, check, whole}. The photograph goes exactly as the phone took it
+  // (whole), so the house's copy of it counts and its paper can go. Only one
+  // too big to send at all is made smaller here, and says so (whole: false).
+  // check is what the phone measured and what it made of it, or null when it
+  // could not look (a PDF, a kind of photograph this browser cannot draw). It
+  // never stops one going: a measurement that fails is no measurement.
   function shrink(file, side) {
     side = side || MAX_SIDE;
-    if (file.type === "application/pdf") return Promise.resolve({ blob: file, check: null });
+    if (file.type === "application/pdf") return Promise.resolve({ blob: file, check: null, whole: true });
+    var small = typeof file.size === "number" && file.size <= WHOLE_MAX;
     return new Promise(function (ok) {
       var url = URL.createObjectURL(file), img = new Image();
       img.onload = function () {
@@ -932,10 +947,15 @@
           if (q) check = { sharp: q.sharp, even: q.even, light: q.light,
                            verdict: window.receiptPhotoCheck.verdict(q) };
         } catch (e) { check = null; }
-        // Made smaller on a canvas, let go the moment it has given its
-        // picture up. A phone that will not give one (an iPhone out of room
-        // for them) sends the photograph as it was taken: never stuck there,
-        // never holding up the rest of a batch.
+        if (small) {
+          URL.revokeObjectURL(url);
+          ok({ blob: file, check: check, whole: true });
+          return;
+        }
+        // Too big to send whole: made smaller on a canvas, let go the moment
+        // it has given its picture up. A phone that will not give one (an
+        // iPhone out of room for them) sends the photograph as it was taken:
+        // never stuck there, never holding up the rest of a batch.
         try {
           var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, side / Math.max(w, h));
           var c = document.createElement("canvas");
@@ -944,16 +964,16 @@
           URL.revokeObjectURL(url);
           c.toBlob(function (b) {
             c.width = 0; c.height = 0;
-            ok({ blob: b || file, check: check });
+            ok({ blob: b || file, check: check, whole: !b });
           }, "image/jpeg", 0.86);
         } catch (e) {
           URL.revokeObjectURL(url);
-          ok({ blob: file, check: check });
+          ok({ blob: file, check: check, whole: true });
         }
       };
       // A photograph this browser cannot draw goes as it was taken; the
       // house can open more kinds than a phone's browser can.
-      img.onerror = function () { URL.revokeObjectURL(url); ok({ blob: file, check: null }); };
+      img.onerror = function () { URL.revokeObjectURL(url); ok({ blob: file, check: null, whole: true }); };
       img.src = url;
     });
   }
@@ -986,8 +1006,8 @@
 
   // One long receipt's parts, queued as one receipt: they go together or
   // not at all, so the house never has a piece without the rest.
-  function enqueueParts(blobs, replaces) {
-    return enqueue(null, "receipt.jpg", replaces, null, null, blobs).then(function (id) {
+  function enqueueParts(blobs, replaces, whole) {
+    return enqueue(null, "receipt.jpg", replaces, null, null, blobs, whole).then(function (id) {
       if (replaces) retakeQueued[replaces] = 1;
       mark(id, "sending", "Waiting to send…", blobs[0]);
       pump();
@@ -1014,6 +1034,8 @@
       // what real photographs do rather than drawn ones.
       if (item.check) form.append("check", JSON.stringify(item.check));
       if (item.original) form.append("original", item.original);
+      // Sent exactly as it was taken: its copy can count (COPIES THAT COUNT).
+      if (item.whole) form.append("whole", "1");
       fetch(PHOTO_URL, { method: "POST", body: form, credentials: "omit", cache: "no-store" })
         .then(function (r) {
           return r.json().catch(function () { return {}; }).then(function (body) {
@@ -1093,10 +1115,10 @@
   function accept(got, name, replaces, original, pdf) {
     if (got.check && got.check.verdict) {
       held.push({ blob: got.blob, name: name, replaces: replaces, check: got.check,
-                  original: original, thumb: URL.createObjectURL(got.blob) });
+                  original: original, whole: got.whole, thumb: URL.createObjectURL(got.blob) });
       return Promise.resolve(false);
     }
-    return enqueue(got.blob, name, replaces, got.check, original).then(function (id) {
+    return enqueue(got.blob, name, replaces, got.check, original, null, got.whole).then(function (id) {
       if (replaces) retakeQueued[replaces] = 1;
       mark(id, "sending", "Waiting to send…", pdf ? null : got.blob);
       // The first goes now, while the rest are still being made ready.
@@ -1163,18 +1185,19 @@
       note.hidden = false;
       return;
     }
-    var blobs = [], chain = Promise.resolve(), replaces = claim();
+    var blobs = [], wholes = [], chain = Promise.resolve(), replaces = claim();
     if (replaces) hideRetake();
     progress(0, wanted.length);
     wanted.forEach(function (file) {
       chain = chain.then(function () { return shrink(file, PART_SIDE); }).then(function (got) {
         blobs.push(got.blob);
+        wholes.push(!!got.whole);
         progress(blobs.length, wanted.length);
       });
     });
     chain.then(function () {
       progress(null);
-      return enqueueParts(blobs, replaces);
+      return enqueueParts(blobs, replaces, wholes.every(Boolean));
     }).then(function () { flash(1); });
   }
   document.getElementById("pick-parts").addEventListener("change", function (e) {
@@ -1224,7 +1247,7 @@
     if (againFor === h) againFor = null;
     var check = h.check;
     check.sent_anyway = true;
-    enqueue(h.blob, h.name, h.replaces, check, h.original).then(function (id) {
+    enqueue(h.blob, h.name, h.replaces, check, h.original, null, h.whole).then(function (id) {
       mark(id, "sending", "Waiting to send…", h.blob);
       try { URL.revokeObjectURL(h.thumb); } catch (e) {}
       if (live.open) live.sent += 1;

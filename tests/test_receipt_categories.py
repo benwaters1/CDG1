@@ -1127,6 +1127,13 @@ def run():
             subject = ours[0]["subject"] if ours else said
             s.check("one email, to the accounts address",
                     len(ours) == 1 and ours[0]["to"] == m.receipts_email_to(db()), detail=said)
+            seal = db().execute("SELECT entry_hash FROM receipt_log WHERE entry_hash IS NOT NULL "
+                                "ORDER BY id DESC LIMIT 1").fetchone()
+            # COPIES THAT COUNT: the log's newest seal, written down outside the
+            # database every morning, so a later change to the log would show.
+            s.check("and it carries the receipts log's newest seal, written down outside the house",
+                    seal is not None and f"sealed as {seal['entry_hash']}." in body,
+                    detail=body[-300:])
             s.check("its subject says what was done",
                     all(w in subject for w in ("put on bank lines", "moved to a new category",
                                                "a poor fit", "set aside")), detail=subject)

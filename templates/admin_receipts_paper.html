@@ -1,0 +1,253 @@
+{% extends "base.html" %}
+{% block title %}Paper receipts{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <h1>Paper receipts</h1>
+  <div class="filter-bar">
+    <a href="{{ url_for('admin_receipts') }}" class="btn-ghost">Receipts</a>
+    <a href="#procedure" class="btn-ghost">How the copies are made</a>
+    <a href="{{ url_for('admin_receipts_paper_log') }}" class="btn-ghost">Download the log</a>
+  </div>
+</div>
+<p class="page-intro">A receipt's paper can be thrown away once the house keeps a copy of it that counts in law:
+  the photograph exactly as it was taken, kept as a PDF with its fingerprint and the moment it was made written
+  where they cannot be changed. Before any paper goes, a few copies picked at random are compared with their
+  paper. Copies that count began on {{ began }}: the paper of anything photographed before has to be kept.
+  Ask your accountant to confirm once, before the first box goes.</p>
+
+{% if problems %}
+<div class="detail-card receipt-copy-alarm" id="problems">
+  <h2 class="section-heading">Not all is well</h2>
+  <ul class="plain-list">
+    {% for p in problems %}<li>{{ p }}</li>{% endfor %}
+  </ul>
+  <p class="upload-hint">Keep the paper of each of these. Check every copy again below once it is looked into.</p>
+</div>
+{% endif %}
+
+<div class="detail-card" id="spot">
+  <h2 class="section-heading">The spot-check</h2>
+  <p class="upload-hint">Now: {{ counts.can_go }} can go · {{ counts.wait }} waiting for a spot-check ·
+    {{ counts.keep }} to keep.</p>
+  {% if open_check %}
+  <p>Begun {{ local_datetime_str(open_check.started_at) }}. Find these {{ picked|length }} in the pile of paper and
+    compare each with its copy: the shop, the date, every line and every figure. It covers
+    {{ open_check.covers }} receipt{{ '' if open_check.covers == 1 else 's' }} photographed
+    {% if open_check.since %}between {{ local_datetime_str(open_check.since) }} and{% else %}up to{% endif %}
+    {{ local_datetime_str(open_check.upto) }}. All the same, and all of their paper can go. One not the same,
+    and none of it goes yet.</p>
+  <div class="spot-items">
+    {% for p in picked %}
+    <div class="spot-item" id="spot-{{ p.snap_id }}">
+      <a href="{{ url_for('admin_receipt_copy', snap_id=p.snap_id) }}" target="_blank" rel="noopener" class="spot-copy">
+        {% if pdf_preview %}<img src="{{ url_for('admin_receipt_copy', snap_id=p.snap_id, preview=1) }}" alt="The copy of receipt {{ p.snap_id }}" loading="lazy">
+        {% else %}Open the copy{% endif %}
+      </a>
+      <div class="spot-facts">
+        <p><a href="{{ url_for('admin_receipt', snap_id=p.snap_id) }}">{{ p.vendor or 'Not read yet' }}</a>
+          {% if p.spent_on %} · {{ p.spent_on|date_short }}{% endif %}
+          {% if p.total %} · {% if (p.currency or 'EUR') == 'EUR' %}{{ p.total|money }}{% else %}{{ '%.2f'|format(p.total) }} {{ p.currency }}{% endif %}{% endif %}</p>
+        <p class="upload-hint">Receipt {{ p.snap_id }}, photographed {{ local_datetime_str(p.received_at) }}{% if p.link_label %} on {{ p.link_label }}{% endif %}{% if (p.photo_parts or 0) > 1 %}, in {{ p.photo_parts }} parts{% endif %}.</p>
+        {% if p.verdict %}
+        <p><span class="mini-status status-{{ 'confirmed' if p.verdict == 'same' else 'overdue' }}">{{ 'The same' if p.verdict == 'same' else 'Not the same' }}</span>
+          {% if p.note %}{{ p.note }}{% endif %}<span class="upload-hint"> {{ p.by_name or '' }} {{ local_datetime_str(p.at) }}</span></p>
+        {% endif %}
+        <form method="post" action="{{ url_for('admin_receipts_paper_mark', check_id=open_check.id, snap_id=p.snap_id) }}" class="spot-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" name="verdict" value="same" class="btn-mini">The same as the paper</button>
+          <label class="field-label" for="spot-note-{{ p.snap_id }}">If not, what is different</label>
+          <input id="spot-note-{{ p.snap_id }}" type="text" name="note" maxlength="300" placeholder="e.g. the total is cut off">
+          <button type="submit" name="verdict" value="differs" class="btn-mini btn-mini-danger">Not the same</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% elif waiting %}
+  <p>{{ waiting }} receipt{{ '' if waiting == 1 else 's' }} with copies that count
+    {{ 'waits' if waiting == 1 else 'wait' }} for a spot-check{% if since %}, photographed since
+    {{ local_datetime_str(since) }}{% endif %}.</p>
+  <form method="post" action="{{ url_for('admin_receipts_paper_check') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn-primary">Start a spot-check of {{ [sample, waiting]|min }}</button>
+  </form>
+  <p class="upload-hint">The house picks {{ [sample, waiting]|min }} of them at random. Keep their paper together
+    until it is done: you find each one in the pile and say whether its copy shows everything the paper does.</p>
+  {% else %}
+  <p class="upload-hint">Nothing is waiting for a spot-check. Receipts photographed from now on will be.</p>
+  {% endif %}
+  {% if checks %}
+  <h3 class="sub-heading">Spot-checks done</h3>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th scope="col">Finished</th><th scope="col">By</th><th scope="col">Covered</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        {% for c in checks %}
+        <tr>
+          <th scope="row">{{ local_datetime_str(c.finished_at) }}</th>
+          <td>{{ c.finished_by_name or '—' }}</td>
+          <td>{{ c.covers }} receipt{{ '' if c.covers == 1 else 's' }}, photographed {% if c.since %}{{ local_datetime_str(c.since) }} to{% else %}up to{% endif %} {{ local_datetime_str(c.upto) }}</td>
+          <td><span class="mini-status status-{{ 'confirmed' if c.result == 'passed' else 'overdue' }}">{{ 'Passed: the paper can go' if c.result == 'passed' else 'Failed: keep the paper' }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<h2 class="section-heading" id="list">Every receipt with paper</h2>
+{% include "_list_toolbar.html" %}
+{% if not rows %}
+<div class="empty-state">
+  {% if lv.filtered %}No receipt matches that. <a href="{{ url_for('admin_receipts_paper') }}">Show all {{ lv.total }}</a>
+  {% else %}No receipts yet.{% endif %}
+</div>
+{% else %}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr><th scope="col">Receipt</th><th scope="col">Date</th><th scope="col" class="num">Total</th>
+        <th scope="col">Photographed</th><th scope="col">Its paper</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <th scope="row"><a href="{{ url_for('admin_receipt', snap_id=r.id) }}">{{ r.vendor or 'Not read yet' }}</a>
+          <div class="upload-hint">Receipt {{ r.id }}</div></th>
+        <td>{{ r.spent_on|date_short if r.spent_on else '—' }}</td>
+        <td class="num">{% if r.total %}{% if (r.currency or 'EUR') == 'EUR' %}{{ r.total|money }}{% else %}{{ '%.2f'|format(r.total) }} {{ r.currency }}{% endif %}{% else %}—{% endif %}</td>
+        <td>{{ local_datetime_str(r.received_at) }}{% if r.link_label %}<div class="upload-hint">{{ r.link_label }}</div>{% endif %}</td>
+        <td><span class="mini-status status-{{ {'can_go': 'confirmed', 'wait': 'pending', 'keep': 'overdue'}.get(r.paper, 'pending') }}">{{ paper_words[r.paper] }}</span>
+          <div class="upload-hint">{{ r.paper_words }}</div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% with lv = lv %}{% include "_list_pager.html" %}{% endwith %}
+{% endif %}
+
+<div class="detail-card" id="checks">
+  <h2 class="section-heading">The checks on the copies</h2>
+  <div class="mail-health__row">
+    <span class="mini-status status-{{ 'overdue' if problems else 'confirmed' }}">Copies</span>
+    <span>{{ copies.n }} cop{{ 'y' if copies.n == 1 else 'ies' }} kept{% if place %}, {{ copies.filed }} of them filed in {{ place }} under {{ folder }}{% else %}; the library is not connected, so none is filed there yet{% endif %}.
+      Each one's fingerprint is taken again at least every {{ check_hours }} hours by itself{% if last_check %}, and the last daily check was {{ local_datetime_str(last_check.at) }}{% endif %}.</span>
+  </div>
+  <div class="mail-health__row">
+    <span class="mini-status status-{{ 'overdue' if chain.broken_at else ('confirmed' if chain.at else 'pending') }}">Log</span>
+    <span>{% if chain.broken_at %}At the last check it stopped adding up at entry {{ chain.broken_at }}: {{ chain.why }}.
+      {% elif chain.at %}{{ log_count }} entries. At the last check, {{ local_datetime_str(chain.at) }}, all {{ chain.sealed }} sealed ones added up, each from the one before.
+      {% else %}{{ log_count }} entries, not checked yet: the first check runs within the hour.{% endif %}
+      {% if head %}Its newest seal is entry {{ head.id }}: <code class="fingerprint">{{ head.entry_hash }}</code>.{% endif %}</span>
+  </div>
+  <div class="filter-bar">
+    <form method="post" action="{{ url_for('admin_receipts_paper_verify') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn-mini">Check every copy now</button>
+    </form>
+    <a href="{{ url_for('admin_receipts_paper_log') }}" class="btn-mini">Download the log (CSV)</a>
+  </div>
+  <details>
+    <summary class="small-link">Checking the log without this app</summary>
+    <p class="upload-hint">Each entry's seal is the SHA-256 of a JSON array, written with no spaces:
+      the seal of the entry before (empty for the first), then the entry's number, its time, its receipt, its event,
+      its detail, its file's fingerprint and the user's number, each empty one as null. Worked through from the
+      first entry, every seal in the download should come out the same. The morning email to accounts carries the
+      newest seal each day, so a copy of it sits outside this database.</p>
+  </details>
+</div>
+
+<div class="detail-card" id="procedure">
+  <div class="procedure-head">
+    <h2 class="section-heading">How the copies are made</h2>
+    <button type="button" class="btn-mini" id="print-procedure">Print this</button>
+  </div>
+  <p class="upload-hint">The house's written procedure for its receipts, as article A102 B-2 of the Livre des
+    procédures fiscales asks of a business that keeps copies instead of paper. It describes what the app does; it is
+    drawn from the app as it runs, so it changes when the app does.</p>
+  <ol class="procedure">
+    <li><strong>Who photographs them.</strong> The house's staff, on a phone opened at a camera link
+      {%- if links %} ({{ links|join(', ') }}){% endif %}, on the scanner at the house, or by dropping a file on the
+      receipts page. Each link belongs to one phone and can be switched off on its own.</li>
+    <li><strong>How.</strong> One receipt flat on a plain surface, in good light, the whole of it in the picture.
+      A receipt too long for one photograph is taken in parts from the top, overlapping, up to six, and kept as
+      one: with the camera's Long receipt button, or as one photograph after another, which the house joins.
+      The phone says at once when a photograph looks blurred or dark, so it is taken again while the paper is in
+      hand.</li>
+    <li><strong>What is kept.</strong> The photograph exactly as the phone took it, sent whole, and kept as a PDF
+      made once, as it arrives, and never written again. Nothing is done to the image: it is not made smaller,
+      cropped, straightened or saved again with loss. A JPEG goes into the PDF as itself, byte for byte, and is
+      turned upright by the page rather than by changing a pixel; anything else is kept without loss. Reading the
+      receipt is done on a separate working copy.</li>
+    <li><strong>Its fingerprint and its time.</strong> As the copy is made, its SHA-256 fingerprint and the moment,
+      from the server's clock in UTC, go into the receipts log, with where it came from and the fingerprint of the
+      photograph as it arrived. Every later change to what the receipt says, where it went and what was decided
+      about it goes into the log too, written by the database itself. The database refuses to delete or change an entry; each entry is sealed with the one
+      before, so one altered would show; and the newest seal goes out each morning in the email to accounts.</li>
+    <li><strong>Where, and for how long.</strong> On the server's volume, and filed in
+      {{ place or "the house's Microsoft 365 library" }} under {{ folder }}, by the month it was photographed. Kept
+      ten years from the end of the year, as the Code de commerce asks (article L123-22; the tax rule, article
+      L102 B of the Livre des procédures fiscales, is six). Nothing in the app deletes a copy, from either place.
+      The whole server is copied to OneDrive every night as well.</li>
+    <li><strong>The checks.</strong> Every copy's fingerprint is taken again at least every {{ check_hours }}
+      hours and compared with the one it was made with and the one in the log, and the log is worked through from
+      its first entry. A copy that fails, or a log that stops adding up, is put on the owner's home page and made a
+      task until it is put right; each day's check is written in the log.</li>
+    <li><strong>Before paper goes.</strong> A spot-check covers every copy that counts made since the last one
+      passed. {{ sample }} of them, picked at random, are found in the paper and compared with their copies by the
+      person doing the check, whose name the log keeps. If all are the same, the paper of all the receipts it covers
+      may be thrown away. If any is not, none of it goes: the difference is looked into, and the next spot-check
+      covers the same receipts again.</li>
+    <li><strong>Paper that is always kept.</strong> Receipts photographed before {{ began }}; any whose phone sent a
+      smaller copy rather than the photograph itself; any whose copy has failed a check; and any found not the same
+      as its paper.</li>
+    <li><strong>Invoices that come by email</strong> have no paper. The file is kept exactly as it came, with its
+      fingerprint in the log the same way.</li>
+  </ol>
+  <p class="upload-hint">The rules: Livre des procédures fiscales, articles A102 B-2 and L102 B; the tax office's
+    reading of them, BOI-CF-COM-10-10-30; Code de commerce, article L123-22.</p>
+</div>
+
+<style>
+  .receipt-copy-alarm { border-left: 4px solid var(--danger, #b3261e); }
+  .plain-list { margin: 0 0 8px; padding-left: 1.2em; }
+  .spot-items { display: grid; gap: 14px; }
+  .spot-item { display: grid; grid-template-columns: minmax(0, 160px) minmax(0, 1fr); gap: 14px; align-items: start;
+    border-top: 1px solid var(--line, #ddd); padding-top: 12px; }
+  .spot-copy img { width: 100%; height: auto; border: 1px solid var(--line, #ddd); border-radius: 6px; }
+  .spot-facts p { margin: 0 0 6px; }
+  .spot-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .spot-form .field-label { flex-basis: 100%; margin: 4px 0 0; }
+  .spot-form input[type=text] { flex: 1 1 200px; min-width: 0; }
+  .sub-heading { font-size: 1rem; margin: 18px 0 6px; }
+  code.fingerprint { word-break: break-all; font-size: 0.85em; }
+  .procedure-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  ol.procedure { padding-left: 1.3em; }
+  ol.procedure li { margin-bottom: 8px; line-height: 1.5; }
+  @media (max-width: 520px) {
+    .spot-item { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media print {
+    html.only-procedure body * { visibility: hidden; }
+    html.only-procedure #procedure, html.only-procedure #procedure * { visibility: visible; }
+    html.only-procedure #procedure { position: absolute; left: 0; top: 0; width: 100%; border: 0; box-shadow: none; }
+    html.only-procedure #print-procedure { display: none; }
+  }
+</style>
+<script>
+  (function () {
+    var b = document.getElementById("print-procedure");
+    if (!b) return;
+    b.addEventListener("click", function () {
+      document.documentElement.classList.add("only-procedure");
+      window.print();
+    });
+    window.addEventListener("afterprint", function () {
+      document.documentElement.classList.remove("only-procedure");
+    });
+  })();
+</script>
+{% endblock %}
