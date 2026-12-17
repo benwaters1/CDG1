@@ -276,6 +276,7 @@ SHARP_STEPS = """
     $("live-done").click();
     await wait(300);
     out.steps.done = seen();
+    out.wholes = window.__bodies.map(function (b) { return b.whole; });
 """
 
 BLURRED_STEPS = """
@@ -415,6 +416,27 @@ LONG_STEPS = LONG_LOOK + """
     choose([0, 1, 2, 0, 1, 2, 0].map(function (n) { return files[n]; }));
     await wait(800);
     out.steps.tooMany = look();
+    out.wholes = window.__bodies.map(function (b) { return b.whole; });
+"""
+
+# One photograph chosen from the phone's photos: what went, beside what was chosen.
+PICK_WHOLE_STEPS = """
+    var file = await new Promise(function (ok) {
+      var x = new XMLHttpRequest(); x.open("GET", "whole.jpg"); x.responseType = "blob";
+      x.onload = function () { ok(new File([x.response], "whole.jpg", { type: "image/jpeg" })); };
+      x.send();
+    });
+    var input = $("pick"), dt = new DataTransfer();
+    dt.items.add(file); input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await until(function () { return window.__bodies.length > 0; }, 15000);
+    await wait(300);
+    var b = window.__bodies[0] || {};
+    var sent = b.photo ? new Uint8Array(await b.photo.arrayBuffer()) : new Uint8Array(0);
+    var chosen = new Uint8Array(await file.arrayBuffer());
+    var same = sent.length === chosen.length && sent.every(function (v, i) { return v === chosen[i]; });
+    out.pick = { whole: b.whole || null, same: same, sent: sent.length, chosen: chosen.length,
+                 bodies: window.__bodies.length };
 """
 
 LONG_BLURRED_STEPS = LONG_LOOK + """
@@ -528,6 +550,9 @@ def _run(s, workdir):
     s.check("and each was measured, and passed", all(
         isinstance(c.get("sharp"), int) and c.get("verdict") is None for c in checks),
         detail=json.dumps(checks))
+    s.check("every frame from the camera in the page goes whole, so its copy counts",
+            got.get("wholes") and all(w == "1" for w in got["wholes"]),
+            detail=json.dumps(got.get("wholes")))
     s.check("the top says how many, and the last one is shown in the corner",
             t["count"] == "3 photos" and t["last"] and not t["hintShown"],
             detail=f"{t['count']!r} {t['last']} {t['hintShown']}")
@@ -661,6 +686,28 @@ def _run(s, workdir):
             len(st["tooMany"]["sent"]) == 5
             and f"at most {m.RECEIPT_PARTS_MAX}" in st["tooMany"]["batch"],
             detail=json.dumps(st["tooMany"])[:300])
+    s.check("a long receipt's parts go whole, from the camera and from the phone's photos alike",
+            got.get("wholes") == ["1"] * 5, detail=json.dumps(got.get("wholes")))
+
+    s.section("Chosen from the phone's photos, sent whole")
+    with open(os.path.join(workdir, "whole.jpg"), "wb") as fh:
+        fh.write(images["sharp"][0])
+    got, said = in_chrome(browser, workdir, flow(PICK_WHOLE_STEPS))
+    p = (got or {}).get("pick") or {}
+    s.check("a photograph chosen from the phone's photos goes exactly as it was, byte for byte, "
+            "and says so", p.get("whole") == "1" and p.get("same") and p.get("bodies") == 1,
+            detail=json.dumps(got)[:300] if got else said)
+    biggest = f"var WHOLE_MAX = {m.RECEIPT_MAX_BYTES};"
+    s.check("the page is told the biggest photograph the house takes whole",
+            page.count(biggest) == 1, detail=biggest)
+    small = page.replace(biggest, "var WHOLE_MAX = 1000;", 1)
+    got, said = in_chrome(browser, workdir, small.replace(
+        "<head>", "<head>" + STAND_IN + SEEN, 1).replace(
+        "</body>", probe(PICK_WHOLE_STEPS) + "</body>", 1))
+    p = (got or {}).get("pick") or {}
+    s.check("one too big to send whole is made smaller, and goes without saying it is whole",
+            p.get("bodies") == 1 and p.get("whole") is None and not p.get("same")
+            and 0 < p.get("sent", 0), detail=json.dumps(got)[:300] if got else said)
 
     got, said = in_chrome(browser, workdir, flow(LONG_BLURRED_STEPS, PARTS_SEEN),
                           camera=blurred_cam)

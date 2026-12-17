@@ -324,7 +324,9 @@ def _run(s, workdir):
     s.check("'Got it' counts what went", got["gotSub"] == "4 sent. Reading them now.",
             detail=got["gotSub"])
     canvases = got["canvases"]
-    s.check("every canvas the phone made is let go", len(canvases) >= 2 * len(BATCH)
+    # One to measure each photograph. None to make it smaller since 12 Dec 2026:
+    # a photograph goes whole, so its copy counts (COPIES THAT COUNT).
+    s.check("every canvas the phone made is let go", len(canvases) >= len(BATCH)
             and all(c == [0, 0] for c in canvases), detail=json.dumps(canvases))
     lines = got["lines"]
     again = [ln for ln in lines if "Sent before" in ln["words"]]

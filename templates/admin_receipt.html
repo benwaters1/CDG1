@@ -266,6 +266,40 @@
       {% endif %}
     </div>
 
+    <div class="detail-card" id="copy">
+      <h2 class="section-heading">Its copy, and its paper</h2>
+      <div class="mail-health__row">
+        <span class="mini-status status-{{ {'can_go': 'confirmed', 'wait': 'pending', 'keep': 'overdue', 'none': 'confirmed'}.get(paper[0], 'pending') }}">{{ paper_words[paper[0]] }}</span>
+        <span>{{ paper[1] }} <a href="{{ url_for('admin_receipts_paper') }}" class="small-link">Paper receipts</a></span>
+      </div>
+      {% if snap.copy_filename %}
+      <p class="upload-hint">The copy is {{ copy_kind_words.get(snap.copy_kind, 'kept') }}, as a PDF{% if copy_size %} of {{ '%.1f'|format(copy_size / 1048576) }} MB{% endif %}, made {{ local_datetime_str(snap.copy_made_at) }}{% if snap.parent_id %}: the copy of the photograph it was cut from, <a href="{{ url_for('admin_receipt', snap_id=snap.parent_id) }}">receipt {{ snap.parent_id }}</a>{% endif %}.
+        Its fingerprint is <code class="fingerprint">{{ snap.copy_sha256 }}</code>.
+        {% if snap.copy_archived_at %}Filed in {{ snap.copy_archive_path }}.{% elif snap.copy_archive_error %}Not filed in the library yet: {{ snap.copy_archive_error }}.{% elif not snap.parent_id %}Filed in the library within the hour.{% endif %}</p>
+      <p><a href="{{ url_for('admin_receipt_copy', snap_id=snap.id) }}" target="_blank" rel="noopener" class="small-link">Open the copy</a></p>
+      {% endif %}
+      {% if history %}
+      <details>
+        <summary class="small-link">Its history in the receipts log ({{ history|length }})</summary>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Seal</th></tr></thead>
+            <tbody>
+              {% for h in history %}
+              <tr>
+                <th scope="row">{{ local_datetime_str(h.at) }}</th>
+                <td>{{ h.what }}{% if h.said %}: {{ h.said }}{% endif %}{% if h.who %} <span class="upload-hint">({{ h.who }})</span>{% endif %}
+                  {% if h.fingerprint %}<div class="upload-hint">File <code class="fingerprint">{{ h.fingerprint[:16] }}…</code></div>{% endif %}</td>
+                <td>{% if h.sealed %}<code class="fingerprint">{{ h.sealed[:12] }}…</code>{% else %}<span class="upload-hint">sealing</span>{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      {% endif %}
+    </div>
+
     <div class="detail-card">
       <h2 class="section-heading">What it says</h2>
       {% if snap.pl_sent_at %}
@@ -430,6 +464,7 @@
 <style>
   .receipt-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; align-items: start; }
   .receipt-photo img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line, #ddd); }
+  code.fingerprint { word-break: break-all; font-size: 0.85em; }
   /* A long receipt in parts: one strip of paper, top to bottom. */
   .receipt-photo img.receipt-part { display: block; border-radius: 0; margin-bottom: -1px; }
   .receipt-photo img.receipt-part:first-child { border-radius: 8px 8px 0 0; }
