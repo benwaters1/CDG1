@@ -311,7 +311,9 @@ m = _harness.m
 # off the site (owner: no cats, the standing rule): "Bruce, our French bulldog, lives here". Against d126d52 that
 # listed /book, /book/1 to /book/5, /workshops, /story, /facilities, /gallery and /contact, each at the Bruce line,
 # and nothing else. Was: "d126d52"
-COPY_BASE = "0aa4da8"
+# 17 Dec 2026: moved to f70ede8, the home button under the rooms: "Les Chambres" for "Meet all five rooms"
+# (owner: "meet all five isnt nice"). Against 0aa4da8 that listed / alone, at that button. Was: "0aa4da8"
+COPY_BASE = "f70ede8"
 
 # Words the brief adds, each only inside its own element.
 ALLOWED = {
