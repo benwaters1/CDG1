@@ -80781,12 +80781,29 @@ def workshop_register_url(session_id, private_token=None, _external=False, **arg
     return url_for("workshop_register", session_id=session_id, _external=_external, **args)
 
 
+# How a private stay's pages tell the browser to refer. The key is in the
+# address, so the address must never be handed on -- and strict-origin never
+# hands it on: whatever the page asks for, our own pages and Stripe's alike,
+# is told only "https://www.chateaugudanes.com/", never the path.
+#
+# It was "no-referrer", which sends nothing at all. On https the anti-forgery
+# check refuses a post that carries no Referer (Flask-WTF's SSL strict check,
+# live since ProxyFix made the site know it is on https), and since 16 Dec
+# 2026 the form posts back to /p/<token> under this header. So every press
+# of Register on a private link was refused, and the guest was told "Your
+# session timed out" and sent to the home page. A guest wrote in on 19 Dec;
+# the tests had CSRF off and ran over http, so nothing went red.
+PRIVATE_REFERRER_POLICY = "strict-origin"
+
+
 def private_page(body):
     """A private stay's page as sent: never indexed, and its address -- which is
-    the key to it -- never passed on in a Referer to whatever it links to."""
+    the key to it -- never passed on in a Referer to whatever it links to
+    (PRIVATE_REFERRER_POLICY: the site's own address only, which the form's
+    own post needs)."""
     resp = app.make_response(body)
     resp.headers["X-Robots-Tag"] = "noindex, nofollow"
-    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Referrer-Policy"] = PRIVATE_REFERRER_POLICY
     return resp
 
 

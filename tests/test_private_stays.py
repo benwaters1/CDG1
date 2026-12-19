@@ -289,7 +289,7 @@ def run():
         s.check("while a public atelier's page stays indexable", not NOINDEX.search(live_public))
     finally:
         m.SITE_IS_LIVE = was_live
-    s.check("the key never leaves in a Referer", r.headers.get("Referrer-Policy") == "no-referrer")
+    s.check("the key never leaves in a Referer", r.headers.get("Referrer-Policy") == m.PRIVATE_REFERRER_POLICY)
     s.check("a wrong token is a 404", anon.get(f"/p/{token}x").status_code == 404)
     text = visible_text(page)
     s.check("it says who arranged it, under the title", f"Arranged by {ORGANISER}" in text)
@@ -323,7 +323,7 @@ def run():
     s.check("with the right key it answers", r.status_code == 200, detail=str(r.status_code))
     s.check("never indexed, never referred",
             r.headers.get("X-Robots-Tag") == "noindex, nofollow"
-            and r.headers.get("Referrer-Policy") == "no-referrer")
+            and r.headers.get("Referrer-Policy") == m.PRIVATE_REFERRER_POLICY)
     s.check("the key rides in the form, so the POST carries it",
             f'name="k" value="{token}"' in form)
     # No "Back to" since 12 Dec 2026: with one date open the link is this form,
@@ -342,7 +342,7 @@ def run():
     s.check("the guest is sent to the card page", r.status_code == 303
             and r.headers.get("Location") == FAKE_URL, detail=f"{r.status_code} {r.headers.get('Location')}")
     s.check("and the hand-off to Stripe sends no Referer either",
-            r.headers.get("Referrer-Policy") == "no-referrer")
+            r.headers.get("Referrer-Policy") == m.PRIVATE_REFERRER_POLICY)
     s.check("the registration exists", row is not None)
     if row is None:
         _cleanup()

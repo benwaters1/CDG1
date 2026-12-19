@@ -161,6 +161,26 @@ def _post(path, who, extra=None, party=1):
     return r, row
 
 
+# The site as a guest reaches it, for the anti-forgery check's https rule.
+HTTPS = "https://www.chateaugudanes.com"
+
+# Policies that never put a page's path in a Referer sent to another site.
+# The ones that send nothing at all are left off on purpose: on https the
+# anti-forgery check refuses a post with no Referer.
+KEY_SAFE_POLICIES = {"strict-origin", "origin", "same-origin",
+                     "strict-origin-when-cross-origin", "origin-when-cross-origin"}
+
+
+def _referer_under(policy, page_url):
+    """The Referer a browser sends when a page posts a form back to its own
+    address over https, under that page's Referrer-Policy. None for none."""
+    origin = re.match(r"https://[^/]+", page_url).group(0) + "/"
+    return {"no-referrer": None, "origin": origin, "strict-origin": origin,
+            "same-origin": page_url, "strict-origin-when-cross-origin": page_url,
+            "origin-when-cross-origin": page_url, "no-referrer-when-downgrade": page_url,
+            "unsafe-url": page_url}.get(policy or "strict-origin-when-cross-origin")
+
+
 def _main(html):
     return html[html.find("<main"):html.find("</main>")]
 
@@ -366,7 +386,43 @@ def run():
                                (b["id"],)).fetchone()["n"] for b in (via_link, via_old)]
         conn.close()
         s.check("with its party list, the same way", guests == [1, 1], detail=str(guests))
-    s.check("the hand-off to Stripe sends no Referer", r_new.headers.get("Referrer-Policy") == "no-referrer")
+    s.check("the hand-off to Stripe never sends the link in a Referer",
+            r_new.headers.get("Referrer-Policy") == m.PRIVATE_REFERRER_POLICY)
+
+    s.section("A guest on a phone can press Register: the anti-forgery check, on https")
+    # A guest, 19 Dec 2026: "It keeps saying my session timed out." The page
+    # said no-referrer, so the browser posted the form with no Referer, and on
+    # https the anti-forgery check refuses exactly that. This suite runs with
+    # the check off and over http, so it never saw it. Here the check is on,
+    # the site is on https, and the post carries the Referer the page's own
+    # header lets a browser send -- read off the header, not assumed.
+    policy = _r0 = None
+    was_csrf = m.app.config.get("WTF_CSRF_ENABLED")
+    m.app.config["WTF_CSRF_ENABLED"] = True
+    try:
+        phone = m.app.test_client()
+        _r0 = phone.get(link, base_url=HTTPS)
+        policy = _r0.headers.get("Referrer-Policy")
+        form_tok = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', _r0.get_data(as_text=True))
+        sent = _referer_under(policy, HTTPS + link)
+        data = {"csrf_token": form_tok.group(1) if form_tok else "", "k": one["private_token"],
+                "guest_name": ""}
+        pressed = phone.post(link, base_url=HTTPS, data=data,
+                             headers={"Referer": sent} if sent else {})
+        bare = phone.post(link, base_url=HTTPS, data=data)
+    finally:
+        m.app.config["WTF_CSRF_ENABLED"] = was_csrf
+    s.check("the form carries its token", form_tok is not None)
+    s.check("posted as the phone posts it, the form is taken, not refused as timed out",
+            pressed.status_code == 200 and "Name and email are required" in pressed.get_data(as_text=True),
+            detail=f"policy {policy!r}, sent Referer {sent!r}: {pressed.status_code} "
+                   f"{pressed.headers.get('Location')}")
+    s.check("while a post with no Referer at all is refused, so the check above was armed",
+            bare.status_code == 302 and bare.headers.get("Location", "").rstrip("/") in ("", HTTPS),
+            detail=f"{bare.status_code} {bare.headers.get('Location')}")
+    s.check("and what the page lets a browser send never holds the key",
+            policy in KEY_SAFE_POLICIES and one["private_token"] not in (sent or ""),
+            detail=f"{policy!r} -> {sent!r}")
 
     r, nobody = _post(link, "Nameless", {"k": one["private_token"], "guest_name": ""})
     body = r.get_data(as_text=True)
@@ -406,7 +462,15 @@ def run():
     confirmation = (anon.get(f"/workshops/confirmation/{confirmed['manage_token']}").get_data(as_text=True)
                     if confirmed else "")
     hrefs = urls + re.findall(r'href="([^"]+)"', _main(manage)) + re.findall(r'href="([^"]+)"', _main(confirmation))
-    marketing = [h for h in hrefs if re.search(r"^(https?://[^/]+)?/(workshops/\d+|retreats/)", h)]
+    # A retreat page is /workshops/<number> and nothing after but a separator:
+    # the calendar link is /workshops/<random key>/calendar.ics, and a key that
+    # happened to start with a digit read as a retreat page (red one run in six).
+    retreat_page = re.compile(r"^(https?://[^/]+)?/(workshops/\d+(?=[/?#]|$)|retreats/)")
+    s.check("the scan tells a retreat page from a calendar link",
+            retreat_page.search("/workshops/12") and retreat_page.search("https://x.fr/workshops/12?y=1")
+            and retreat_page.search("/retreats/four-nights")
+            and not retreat_page.search("/workshops/2tzhASM55WqTF/calendar.ics"))
+    marketing = [h for h in hrefs if retreat_page.search(h)]
     s.check("nothing in the letters, the confirmation or the manage page goes to a retreat page",
             letters and manage and not marketing, detail=f"{len(letters)} letters; {marketing}")
     for u in [h for h in hrefs if h.startswith("/p/") or "/p/" in h]:
@@ -452,7 +516,7 @@ def run():
     s.section("Every answer from a private link is never indexed and never referred")
     bad = [f"{what} -> {r.status_code}" for what, r in _answers
            if r.headers.get("X-Robots-Tag") != "noindex, nofollow"
-           or r.headers.get("Referrer-Policy") != "no-referrer"]
+           or r.headers.get("Referrer-Policy") != m.PRIVATE_REFERRER_POLICY]
     kinds = {what.split(" ")[0] for what, _r in _answers}
     s.check("both headers on all of them: the form, the list, the closed page, the posts",
             len(_answers) >= 15 and kinds == {"GET", "POST"} and not bad,
